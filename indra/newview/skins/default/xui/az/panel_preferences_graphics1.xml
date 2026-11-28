@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <panel label="Qrafika" name="Display panel">
+	<string name="texture_compression_metal_tip">Metal: teksturlar yüksək keyfiyyətli BC7 kimi saxlanılır (PBR materiallarının normal xəritələri BC5 kimi) və tekstur yaddaşının təxminən dörddə birini tutur. Fərqin görünəcəyi teksturlar sıxılmadan qalır.</string> <!-- <Luminous/> -->
 	<tab_container label="Qrafika seçimləri" name="tabs">
 		<panel label="Ümumi" name="General">
 			<text name="preset_label">

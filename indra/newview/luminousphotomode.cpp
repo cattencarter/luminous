@@ -59,6 +59,8 @@
 #include "llviewershadermgr.h"
 #include "pipeline.h"
 #include "llvoavatarself.h"
+#include "llviewerobjectlist.h"
+#include "rlvactions.h"
 #include "llinventorymodel.h"
 #include "llinventoryobserver.h"
 #include "llnotificationsutil.h"
@@ -68,6 +70,7 @@
 #include "llcallbacklist.h"
 #include "lumenfolders.h"
 #include "luminoushdrsnapshot.h"
+#include "luminousprintframes.h"
 #include "luminousmetal.h"
 #include "luminousmetalparams.h"
 #include "llinventoryfunctions.h"
@@ -2239,6 +2242,15 @@ namespace LuminousPhotoMode
         shader.uniform1i(s_steps, params.contactSteps);
         static LLStaticHashedString s_all("luminous_contact_all");
         shader.uniform1i(s_all, params.contactAll);
+        // The light's disc for the march, spread over the frames of a render
+        // that averages several (luminousContactSpread); the live view and a
+        // single frame march toward the light's centre.
+        static LLStaticHashedString s_soft("luminous_contact_soft");
+        static LLStaticHashedString s_frames("luminous_contact_frames");
+        static LLCachedControl<F32> softness(gSavedSettings, "LuminousPhotoContactShadowsSoftness", 0.1f);
+        const bool spread = sAccumulationFrame >= 0 && sAccumulationFrames > 1;
+        shader.uniform1f(s_soft, spread ? llclamp((F32)softness(), 0.f, 1.f) : 0.f);
+        shader.uniform1i(s_frames, llmax(sAccumulationFrames, 1));
     }
 
     namespace
@@ -3620,8 +3632,12 @@ namespace LuminousPhotoMode
         p.grainSize = llclamp(grain_size(), 1.f, 4.f);
         p.worn = worn_on && screen_here && !sGrainAfterSharpening ? worn_amount : 0.f;
         p.casWorn = worn_on && screen_here && sharpening ? worn_amount : 0.f;
+        // A print frame (Insta print, Slide...): no worn edges, as a framed picture's edge lies inside its frame (the
+        // GL program, the Metal tonemap and MetalFX temporal's present all take them from here)
         p.wornParts = simd_make_float4(llclamp((F32)dust(), 0.f, 1.f), llclamp((F32)scratches(), 0.f, 1.f),
-                                       llclamp((F32)stains(), 0.f, 1.f), llclamp((F32)edges(), 0.f, 1.f));
+                                       llclamp((F32)stains(), 0.f, 1.f),
+                                       LuminousHDRSnapshot::printFrame() != LuminousPrintFrames::NONE ? 0.f
+                                                                                                    : llclamp((F32)edges(), 0.f, 1.f));
         p.wornPaper = llclamp((F32)paper(), 0.f, 1.f);
         p.wornSeed = (F32)ll_round(llclamp((F32)worn_variation(), 0.f, 1.f) * 100.f);
 
@@ -4338,7 +4354,7 @@ namespace LuminousPhotoMode
     // Trash first, which keeps them.
     namespace
     {
-        constexpr S32 ENVIRONMENTS_VERSION = 6; // raise when the shipped styles change
+        constexpr S32 ENVIRONMENTS_VERSION = 7; // raise when the shipped styles change
         const std::string ENVIRONMENTS_FOLDER = "#Environments";
         const std::string OLD_ENVIRONMENTS_FOLDER = "Environments"; // version 1's, one sky per environment
         // version 2's items: a sky per style and two waters, of the styles
@@ -4839,7 +4855,7 @@ namespace LuminousPhotoMode
             return false;
         }
         // Keys at sun heights, if the environment's light changes with the
-        // sun's height (Blue hour's belongs only at the horizon)
+        // sun's height
         std::vector<std::pair<F32, LLSettingsSky::ptr_t>> keys;
         for (const LLSD& key : llsd::inArray(doc["keys"]))
         {
@@ -5078,6 +5094,37 @@ namespace LuminousPhotoMode
         LLVector3d sFramedEye;
         bool sArrived = false;     // the camera has reached the framed place (it glides there)
         F32 sFramedAt = 0.f;
+        LLUUID sFramedSubject;     // whom the framing was of: depth of field follows them, not the menu
+        bool sFocusLogged = false; // the log has said, once a framing, that depth of field follows the eyes
+
+        // My gaze as my pose or a framing set it. Setting the camera's focus
+        // turns my head to the focus point; this puts the gaze back after.
+        struct KeptGaze
+        {
+            ELookAtType type = LOOKAT_TARGET_NONE;
+            LLPointer<LLViewerObject> object;
+            LLVector3 position;
+
+            KeptGaze()
+            {
+                if (gAgentCamera.mLookAt && !gAgentCamera.mLookAt->isDead())
+                {
+                    type = gAgentCamera.mLookAt->getLookAtType();
+                    object = gAgentCamera.mLookAt->getTargetObject();
+                    const LLVector3d target = gAgentCamera.mLookAt->getTargetOffset();
+                    position = object ? LLVector3(target) : gAgent.getPosAgentFromGlobal(target);
+                }
+            }
+
+            void restore() const
+            {
+                gAgentCamera.setLookAt(LOOKAT_TARGET_CLEAR);
+                if (type != LOOKAT_TARGET_NONE && type != LOOKAT_TARGET_CLEAR)
+                {
+                    gAgentCamera.setLookAt(type, object, position);
+                }
+            }
+        };
 
         // Keep the focused plane's size and position in the image while
         // changing the lens. Using the camera target also handles several
@@ -5107,26 +5154,13 @@ namespace LuminousPhotoMode
 
             // Setting camera focus also changes her gaze. Keep the gaze
             // chosen by her pose or framing, including views from behind.
-            ELookAtType look_type = LOOKAT_TARGET_NONE;
-            LLPointer<LLViewerObject> look_object;
-            LLVector3 look_position;
-            if (gAgentCamera.mLookAt && !gAgentCamera.mLookAt->isDead())
-            {
-                look_type = gAgentCamera.mLookAt->getLookAtType();
-                look_object = gAgentCamera.mLookAt->getTargetObject();
-                const LLVector3d target = gAgentCamera.mLookAt->getTargetOffset();
-                look_position = look_object ? LLVector3(target) : gAgent.getPosAgentFromGlobal(target);
-            }
+            const KeptGaze gaze;
             gAgentCamera.unlockView();
             gAgentCamera.setFocusOnAvatar(false, false);
             gAgentCamera.setCameraPosAndFocusGlobal(new_eye, focus, LLUUID::null);
             gAgentCamera.stopCameraAnimation();
             gAgentCamera.stopCameraSmoothing();
-            gAgentCamera.setLookAt(LOOKAT_TARGET_CLEAR);
-            if (look_type != LOOKAT_TARGET_NONE && look_type != LOOKAT_TARGET_CLEAR)
-            {
-                gAgentCamera.setLookAt(look_type, look_object, look_position);
-            }
+            gaze.restore();
             if (sFramed)
             {
                 sFramedFocus = focus;
@@ -5177,17 +5211,201 @@ namespace LuminousPhotoMode
         }
     }
 
+    namespace
+    {
+        // Avatars besides mine are offered within 30 m; a chosen one is kept
+        // out to 64 m, so that a step back does not drop it.
+        constexpr F32 SUBJECT_LIST_RANGE = 30.f;
+        constexpr F32 SUBJECT_KEEP_RANGE = 64.f;
+
+        // How far from mine an avatar is drawn. The pause (FreezeTime)
+        // holds what is drawn while the server's positions go on, and the
+        // picture is of what is drawn.
+        F32 drawnDistance(LLVOAvatar* avatar)
+        {
+            const LLVector3 mine = isAgentAvatarValid() && gAgentAvatarp->mDrawable.notNull()
+                ? gAgentAvatarp->getRenderPosition() : gAgent.getPositionAgent();
+            return dist_vec(avatar->getRenderPosition(), mine);
+        }
+
+        // How far by the server's positions, as Firestorm's radar measures
+        F32 serverDistance(LLVOAvatar* avatar)
+        {
+            return (F32)(avatar->getPositionGlobal() - gAgent.getPositionGlobal()).magVec();
+        }
+
+        // In range by either: a held subject whose server position has moved
+        // on stays, and one the radar has near is offered even if the drawn
+        // position were off (riders on a moving vehicle, say).
+        F32 subjectDistance(LLVOAvatar* avatar)
+        {
+            return llmin(drawnDistance(avatar), serverDistance(avatar));
+        }
+
+        // Why an avatar is or is not offered as a subject
+        enum class SubjectCheck { USABLE, NOT_A_PERSON, NOT_DRAWN, SEATED_ON_UNLOADED, FRIENDS_ONLY, NO_JOINTS, HIDDEN_BY_RLV, TOO_FAR, COUNT };
+
+        // Another person's avatar, drawn (as LLVOAvatar::isVisible, but also
+        // out of view), with the joints a framing needs, not an animesh or a
+        // preview's, within range of mine. RLV's @shownearby hides nearby
+        // people, as in Firestorm's radar, and @shownames their names, which
+        // the menu shows; @shownametags hides only name tags (the radar shows
+        // names under it) and is left to them.
+        SubjectCheck checkSubject(LLVOAvatar* avatar, F32 range)
+        {
+            static LLCachedControl<bool> friends_only(gSavedSettings, "RenderAvatarFriendsOnly", false);
+            if (!avatar || avatar->isDead() || avatar->isSelf() || avatar->isControlAvatar() || avatar->isUIAvatar())
+            {
+                return SubjectCheck::NOT_A_PERSON;
+            }
+            if (avatar->mDrawable.isNull())
+            {
+                return SubjectCheck::NOT_DRAWN;
+            }
+            if (avatar->isOrphaned())
+            {
+                // Seated on an object this viewer has not got yet: not drawn,
+                // and its position is the seat's offset, not a place
+                return SubjectCheck::SEATED_ON_UNLOADED;
+            }
+            if (friends_only() && !avatar->isBuddy())
+            {
+                return SubjectCheck::FRIENDS_ONLY;
+            }
+            if (!avatar->mHeadp || !avatar->mPelvisp)
+            {
+                return SubjectCheck::NO_JOINTS;
+            }
+            if (RlvActions::isRlvEnabled()
+                && (!RlvActions::canShowNearbyAgents() || !RlvActions::canShowName(RlvActions::SNC_DEFAULT, avatar->getID())))
+            {
+                return SubjectCheck::HIDDEN_BY_RLV;
+            }
+            return subjectDistance(avatar) <= range ? SubjectCheck::USABLE : SubjectCheck::TOO_FAR;
+        }
+
+        bool usableSubject(LLVOAvatar* avatar, F32 range)
+        {
+            return checkSubject(avatar, range) == SubjectCheck::USABLE;
+        }
+
+        LLVOAvatar* avatarById(const LLUUID& id)
+        {
+            LLViewerObject* object = id.notNull() ? gObjectList.findObject(id) : nullptr;
+            return object ? object->asAvatar() : nullptr;
+        }
+    }
+
+    LLVOAvatar* portraitSubject()
+    {
+        LLVOAvatar* mine = isAgentAvatarValid() ? gAgentAvatarp.get() : nullptr;
+        const std::string chosen = gSavedSettings.getString("LuminousPortraitSubject");
+        if (chosen.empty())
+        {
+            return mine;
+        }
+        LLUUID id;
+        if (LLUUID::validate(chosen))
+        {
+            id.set(chosen);
+        }
+        if (id.notNull() && id != gAgentID)
+        {
+            LLVOAvatar* avatar = avatarById(id);
+            if (usableSubject(avatar, SUBJECT_KEEP_RANGE))
+            {
+                return avatar;
+            }
+            // Said once, without a name (RLV may be what hides them): a
+            // style or a framing chosen next is of me.
+            LL_INFOS("LuminousPhotoMode") << "Portrait subject gone or out of reach: back to your own avatar" << LL_ENDL;
+            LLNotificationsUtil::add("LuminousPortraitSubjectGone");
+        }
+        gSavedSettings.setString("LuminousPortraitSubject", std::string());
+        return mine;
+    }
+
+    void portraitSubjects(std::vector<LLVOAvatar*>& avatars)
+    {
+        avatars.clear();
+        const LLVOAvatar* chosen = portraitSubject();
+        std::vector<std::pair<F32, LLVOAvatar*>> found;
+        // Why the others are not offered, in the log when that changes (no
+        // names): a menu with only Me can then be told from an empty place.
+        S32 counts[(S32)SubjectCheck::COUNT] = {};
+        S32 tags_hidden = 0; // RLV @shownametags, no longer a reason (the radar shows names under it), counted to tell
+        LLVOAvatar* nearest_far = nullptr;
+        for (LLCharacter* character : LLCharacter::sInstances)
+        {
+            LLVOAvatar* avatar = dynamic_cast<LLVOAvatar*>(character);
+            const SubjectCheck check = checkSubject(avatar, avatar == chosen ? SUBJECT_KEEP_RANGE : SUBJECT_LIST_RANGE);
+            ++counts[(S32)check];
+            if (avatar && !avatar->isDead() && !avatar->isSelf() && RlvActions::isRlvEnabled() && !RlvActions::canShowNameTag(avatar))
+            {
+                ++tags_hidden;
+            }
+            if (check == SubjectCheck::USABLE)
+            {
+                found.emplace_back(subjectDistance(avatar), avatar);
+            }
+            else if (check == SubjectCheck::TOO_FAR && (!nearest_far || subjectDistance(avatar) < subjectDistance(nearest_far)))
+            {
+                nearest_far = avatar;
+            }
+        }
+        // At most every 10 s (a busy place changes the counts all the
+        // time); a change waits for the next call after that.
+        static std::string sLastCounts;
+        static F64 sLastLogged = -100.0;
+        std::string tally;
+        for (S32 count : counts)
+        {
+            tally += llformat("%d,", count);
+        }
+        tally += llformat("%d", tags_hidden);
+        const F64 now = LLFrameTimer::getElapsedSeconds();
+        if (tally != sLastCounts && now - sLastLogged >= 10.0)
+        {
+            sLastCounts = tally;
+            sLastLogged = now;
+            LL_INFOS("LuminousPhotoMode") << "Portrait subjects: " << counts[(S32)SubjectCheck::USABLE] << " offered; not: "
+                << counts[(S32)SubjectCheck::NOT_A_PERSON] << " me, gone, animesh or preview, "
+                << counts[(S32)SubjectCheck::NOT_DRAWN] << " not drawn, "
+                << counts[(S32)SubjectCheck::SEATED_ON_UNLOADED] << " seated on something not loaded, "
+                << counts[(S32)SubjectCheck::FRIENDS_ONLY] << " friends only, "
+                << counts[(S32)SubjectCheck::NO_JOINTS] << " without joints, "
+                << counts[(S32)SubjectCheck::HIDDEN_BY_RLV] << " hidden by RLV, "
+                << counts[(S32)SubjectCheck::TOO_FAR] << " too far"
+                << (tags_hidden ? llformat("; RLV hides %d name tags (not a reason)", tags_hidden) : std::string())
+                << (nearest_far ? llformat(" (the nearest drawn %.1f m away, %.1f m by the server's position)", drawnDistance(nearest_far),
+                                           serverDistance(nearest_far))
+                                : std::string())
+                << LL_ENDL;
+        }
+        std::sort(found.begin(), found.end(),
+                  [](const std::pair<F32, LLVOAvatar*>& a, const std::pair<F32, LLVOAvatar*>& b) { return a.first < b.first; });
+        for (const auto& near_one : found)
+        {
+            avatars.push_back(near_one.second);
+        }
+    }
+
     bool eyeFocus(LLVector3& focus_agent)
     {
         if (!sFramed)
         {
             return false;
         }
+        // The avatar framed, wherever the menu points now: the camera looks at them.
+        LLVOAvatar* avatar = avatarById(sFramedSubject);
         if (gAgentCamera.getFocusOnAvatar() || (gAgentCamera.getFocusTargetGlobal() - sFramedFocus).magVec() > 0.01
-            || !isAgentAvatarValid() || !gAgentAvatarp->mEyeLeftp || !gAgentAvatarp->mEyeRightp
-            || !gAgentAvatarp->mHeadp)
+            || !avatar || avatar->isDead() || !avatar->mEyeLeftp || !avatar->mEyeRightp || !avatar->mHeadp)
         {
-            sFramed = false; // the camera has been moved since
+            // The camera has been moved since, or they have gone: depth of
+            // field focuses where the camera looks, where their eyes were.
+            sFramed = false;
+            LL_INFOS("LuminousPhotoMode") << "Depth of field stops following the framed eyes: "
+                                          << (!avatar || avatar->isDead() ? "the avatar has gone" : "the camera has moved") << LL_ENDL;
             return false;
         }
         // The eye joints are the eyeballs' centres; the iris and the lashes,
@@ -5195,7 +5413,7 @@ namespace LuminousPhotoMode
         // at a portrait's distance and f-number more than a full-size
         // render's depth of field.
         static LLCachedControl<F32> surface(gSavedSettings, "LuminousEyeFocusDepth", 0.012f);
-        LLVector3 eyes = (gAgentAvatarp->mEyeLeftp->getWorldPosition() + gAgentAvatarp->mEyeRightp->getWorldPosition()) * 0.5f;
+        LLVector3 eyes = (avatar->mEyeLeftp->getWorldPosition() + avatar->mEyeRightp->getWorldPosition()) * 0.5f;
         LLVector3 toward = LLViewerCamera::getInstance()->getOrigin() - eyes;
         toward.normVec();
         focus_agent = eyes + toward * surface();
@@ -5203,7 +5421,7 @@ namespace LuminousPhotoMode
         // the back of her head -- is up to a head's depth nearer, and would
         // be out of focus. Turned away, the focus moves to the side of her
         // head that faces the camera.
-        LLVector3 face = LLVector3::x_axis * gAgentAvatarp->mHeadp->getWorldRotation();
+        LLVector3 face = LLVector3::x_axis * avatar->mHeadp->getWorldRotation();
         face.normVec();
         const F32 away = llclamp((0.3f - face * toward) / 0.5f, 0.f, 1.f);
         if (away > 0.f)
@@ -5211,15 +5429,25 @@ namespace LuminousPhotoMode
             const LLVector3 near_side = eyes - face * 0.08f + toward * 0.09f;
             focus_agent = lerp(focus_agent, near_side, away);
         }
+        if (!sFocusLogged)
+        {
+            sFocusLogged = true;
+            // (no distance: the camera is still gliding to the framing)
+            LL_INFOS("LuminousPhotoMode") << "Depth of field follows the framed eyes (" << (avatar->isSelf() ? "mine" : "another avatar's")
+                                          << ")" << LL_ENDL;
+        }
         return true;
     }
 
     bool frameAvatar(const LLSD& camera, LLVector3* view_direction)
     {
-        if (!isAgentAvatarValid() || !gAgentAvatarp->mHeadp || !gAgentAvatarp->mPelvisp)
+        // Mine, or the avatar chosen as the subject while it is still here
+        LLVOAvatar* avatar = isAgentAvatarValid() ? portraitSubject() : nullptr;
+        if (!avatar || !avatar->mHeadp || !avatar->mPelvisp)
         {
             return false;
         }
+        const bool mine = avatar->isSelf();
         LuminousMetal::resetTemporalHistory(); // the camera goes to the framing
         // A named framing, its numbers changed by what the style gives
         Framing framing = FRAMINGS[1];
@@ -5253,7 +5481,6 @@ namespace LuminousPhotoMode
         // looks at the depth of her eyes, which is where depth of field
         // focuses: at f/1.8 a metre off, the head's middle -- ten
         // centimetres behind the face -- leaves the face blurred.
-        LLVOAvatarSelf* avatar = gAgentAvatarp;
         const LLVector3 head = avatar->mHeadp->getWorldPosition();
         const LLVector3 pelvis = avatar->mPelvisp->getWorldPosition();
         const std::string span = framing.span;
@@ -5262,7 +5489,8 @@ namespace LuminousPhotoMode
         forward.mV[VZ] = 0.f;
         if (forward.normVec() < 0.3f) // lying down, or looking straight up
         {
-            forward = gAgent.getAtAxis();
+            // the way the body faces: mine as I walk, another's as drawn
+            forward = mine ? gAgent.getAtAxis() : LLVector3::x_axis * avatar->getRenderRotation();
             forward.mV[VZ] = 0.f;
             if (forward.normVec() < 0.01f)
             {
@@ -5282,6 +5510,10 @@ namespace LuminousPhotoMode
             top = eyes.mV[VZ] + 0.2f;
             bottom = eyes.mV[VZ] - 0.45f;
         }
+        // At least a head's height: with the pelvis level with or above the
+        // eyes (lying head down, an animal's skeleton) the span would shrink
+        // to nothing or turn over, and the camera with it.
+        bottom = llmin(bottom, top - 0.3f);
         LLVector3 centre = eyes;
         centre.mV[VZ] = (top + bottom) * 0.5f + raise;
         // Far enough that the span fills the frame's height
@@ -5299,29 +5531,42 @@ namespace LuminousPhotoMode
         const LLVector3 focus = eye + axis * ((eyes - eye) * axis);
 
         // As the saved camera positions and Firestorm's camera commands do
+        const KeptGaze gaze;
         gAgentCamera.unlockView();
         gAgentCamera.setFocusOnAvatar(false, false);
         gAgentCamera.setCameraPosAndFocusGlobal(gAgent.getPosGlobalFromAgent(eye), gAgent.getPosGlobalFromAgent(focus), LLUUID::null);
-        // That also makes her look at the focus point, a point at her own
-        // face, which crosses her eyes and turns her head out of focus. She
-        // looks toward the camera instead, half as far up or down as it is:
-        // her animation holds the head, and looking the whole way her eyes
-        // would roll up to the whites from above and seem closed from below.
-        LLVector3 look = eye;
-        look.mV[VZ] = eyes.mV[VZ] + (eye.mV[VZ] - eyes.mV[VZ]) * 0.5f;
-        if (framing.ahead)
+        if (mine)
         {
-            // the way her face points, at the height of her eyes
-            LLVector3 face = LLVector3::x_axis * avatar->mHeadp->getWorldRotation();
-            face.mV[VZ] = 0.f;
-            if (face.normVec() < 0.3f)
+            // That also makes her look at the focus point, a point at her own
+            // face, which crosses her eyes and turns her head out of focus. She
+            // looks toward the camera instead, half as far up or down as it is:
+            // her animation holds the head, and looking the whole way her eyes
+            // would roll up to the whites from above and seem closed from below.
+            LLVector3 look = eye;
+            look.mV[VZ] = eyes.mV[VZ] + (eye.mV[VZ] - eyes.mV[VZ]) * 0.5f;
+            if (framing.ahead)
             {
-                face = forward;
+                // the way her face points, at the height of her eyes
+                LLVector3 face = LLVector3::x_axis * avatar->mHeadp->getWorldRotation();
+                face.mV[VZ] = 0.f;
+                if (face.normVec() < 0.3f)
+                {
+                    face = forward;
+                }
+                look = eyes + face * 10.f;
             }
-            look = eyes + face * 10.f;
+            gAgentCamera.setLookAt(LOOKAT_TARGET_FOCUS, nullptr, look);
         }
-        gAgentCamera.setLookAt(LOOKAT_TARGET_FOCUS, nullptr, look);
-        LLPipeline::FSFocusPointLocked = false; // depth of field focuses on her
+        else
+        {
+            // Someone else framed: my head would turn to stare at their face,
+            // which they and others see. My gaze stays as it was; theirs is
+            // their own viewer's.
+            gaze.restore();
+        }
+        LLPipeline::FSFocusPointLocked = false; // depth of field focuses on the subject
+        sFramedSubject = avatar->getID();
+        sFocusLogged = false;
         sFramedFocus = gAgentCamera.getFocusTargetGlobal();
         sFramed = true;
         sWatching = true;
@@ -5335,6 +5580,7 @@ namespace LuminousPhotoMode
         LL_INFOS("LuminousPhotoMode") << "Framed: " << name << ", " << distance << " m, around " << around << ", pitch " << pitch
                                       << ", at the view angle " << fov
                                       << (scale != 1.f || raise != 0.f ? llformat(", distance x%.3f, raised %.3f m", scale, raise) : std::string())
+                                      << (mine ? "" : ", of another avatar")
                                       << LL_ENDL;
         return true;
     }
@@ -6293,6 +6539,25 @@ namespace LuminousPhotoMode
             });
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.PortraitViewAngleDefault",
             [](LLUICtrl*, const LLSD&) { setPortraitViewAngle(DEFAULT_PORTRAIT_VIEW_ANGLE); });
+        // Whom styles and framings are of: the Portraits tab's Subject menu
+        // ("me", or an avatar's UUID), or a UUID from LEAP or a gesture.
+        LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.PortraitSubject",
+            [](LLUICtrl* ctrl, const LLSD& param)
+            {
+                std::string chosen = param.isUUID() ? param.asUUID().asString()
+                                     : param.isString() && !param.asString().empty() ? param.asString()
+                                     : ctrl ? ctrl->getValue().asString() : std::string();
+                if (chosen == "me")
+                {
+                    chosen.clear();
+                }
+                else if (LLUUID::validate(chosen))
+                {
+                    chosen = LLUUID(chosen).asString(); // as the menu's items have it
+                }
+                gSavedSettings.setString("LuminousPortraitSubject", chosen);
+                portraitSubject(); // one that is not here goes back to me at once
+            });
         // The Lighting tab's environment: the menu (or a name, from LEAP or a
         // gesture; "" the region's sky) and the sun's sliders.
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.Environment",
@@ -6324,7 +6589,7 @@ namespace LuminousPhotoMode
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.Frame",
             [](LLUICtrl* ctrl, const LLSD& param)
             {
-                // a name from LEAP or a gesture, or the Frame me menu's choice
+                // a name from LEAP or a gesture, or the Frame menu's choice
                 const std::string framing = param.isString() && !param.asString().empty() ? param.asString()
                                             : ctrl ? ctrl->getValue().asString() : std::string();
                 if (!framing.empty())
@@ -6383,8 +6648,15 @@ namespace LuminousPhotoMode
             }
         }
 
+        bool sSceneLetGo = false;    // paused, but let go on for a moment (letSceneGo)
+
         void setScenePaused(bool paused)
         {
+            // chosen while let go for a moment: the pause as it was first
+            if (sSceneLetGo)
+            {
+                letSceneGo(false);
+            }
             if (paused == sScenePaused)
             {
                 return;
@@ -6432,6 +6704,40 @@ namespace LuminousPhotoMode
     bool scenePaused()
     {
         return sScenePaused;
+    }
+
+    void letSceneGo(bool go)
+    {
+        if (go ? (!sScenePaused || sSceneLetGo) : !sSceneLetGo)
+        {
+            return;
+        }
+        sSceneLetGo = go;
+        sScenePaused = !go;
+        // the scene's clock, the clouds and FreezeTime as the pause itself sets them, its view angle left as it is
+        const F64 now = LLFrameTimer::getElapsedSeconds();
+        if (go)
+        {
+            sPausedFor += now - sPausedAt;
+            if (sPausedClouds)
+            {
+                LLEnvironment::instance().resumeCloudScroll();
+            }
+        }
+        else
+        {
+            sPausedAt = now;
+            if (sPausedClouds)
+            {
+                LLEnvironment::instance().pauseCloudScroll();
+            }
+        }
+        if (gSavedSettings.getBOOL("FreezeTime") != !go)
+        {
+            gSavedSettings.setBOOL("FreezeTime", !go);
+        }
+        applyAnimationSpeed();
+        LL_INFOS("LuminousPhotoMode") << (go ? "Scene let go on for a moment" : "Scene paused again") << LL_ENDL;
     }
 
     F64 sceneSeconds()

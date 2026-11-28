@@ -5432,6 +5432,7 @@ void LLViewerObject::setTE(const U8 te, const LLTextureEntry& texture_entry)
     const LLUUID& image_id = getTEref(te).getID();
     LLViewerTexture* bakedTexture = getBakedTextureForMagicId(image_id);
     mTEImages[te] = bakedTexture ? bakedTexture : LLViewerTextureManager::getFetchedTexture(image_id, FTT_DEFAULT, true, LLGLTexture::BOOST_NONE, LLViewerTexture::LOD_TEXTURE);
+    luminous_texture_role(mTEImages[te], LLImageGL::ROLE_COLOR); // <Luminous/>
 
     updateAvatarMeshVisibility(image_id, old_image_id);
 
@@ -5444,9 +5445,11 @@ void LLViewerObject::updateTEMaterialTextures(U8 te)
     {
         const LLUUID& norm_id = getTEref(te).getMaterialParams()->getNormalID();
         mTENormalMaps[te] = LLViewerTextureManager::getFetchedTexture(norm_id, FTT_DEFAULT, true, LLGLTexture::BOOST_NONE, LLViewerTexture::LOD_TEXTURE);
+        luminous_texture_role(mTENormalMaps[te], LLImageGL::ROLE_LEGACY_NORMAL); // <Luminous/>
 
         const LLUUID& spec_id = getTEref(te).getMaterialParams()->getSpecularID();
         mTESpecularMaps[te] = LLViewerTextureManager::getFetchedTexture(spec_id, FTT_DEFAULT, true, LLGLTexture::BOOST_NONE, LLViewerTexture::LOD_TEXTURE);
+        luminous_texture_role(mTESpecularMaps[te], LLImageGL::ROLE_SPECULAR); // <Luminous/>
     }
 
     LLFetchedGLTFMaterial* mat = (LLFetchedGLTFMaterial*) getTE(te)->getGLTFRenderMaterial();
@@ -5505,6 +5508,10 @@ void LLViewerObject::updateTEMaterialTextures(U8 te)
         mat->mNormalTexture = fetch_texture(mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_NORMAL]);
         mat->mMetallicRoughnessTexture = fetch_texture(mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_METALLIC_ROUGHNESS]);
         mat->mEmissiveTexture= fetch_texture(mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_EMISSIVE]);
+        luminous_texture_role(mat->mBaseColorTexture, LLImageGL::ROLE_COLOR); // <Luminous>
+        luminous_texture_role(mat->mNormalTexture, LLImageGL::ROLE_PBR_NORMAL);
+        luminous_texture_role(mat->mMetallicRoughnessTexture, LLImageGL::ROLE_ORM);
+        luminous_texture_role(mat->mEmissiveTexture, LLImageGL::ROLE_COLOR); // </Luminous>
     }
 }
 
@@ -5532,6 +5539,7 @@ void LLViewerObject::setTEImage(const U8 te, LLViewerTexture *imagep)
 
         LLViewerTexture* baked_texture = getBakedTextureForMagicId(imagep->getID());
         mTEImages[te] = baked_texture ? baked_texture : imagep;
+        luminous_texture_role(mTEImages[te], LLImageGL::ROLE_COLOR); // <Luminous/>
         updateAvatarMeshVisibility(imagep->getID(), old_image_id);
         setChanged(TEXTURE);
         if (mDrawable.notNull())
@@ -5552,6 +5560,7 @@ S32 LLViewerObject::setTETextureCore(const U8 te, LLViewerTexture *image)
         retval = LLPrimitive::setTETexture(te, uuid);
         LLViewerTexture* baked_texture = getBakedTextureForMagicId(uuid);
         mTEImages[te] = baked_texture ? baked_texture : image;
+        luminous_texture_role(mTEImages[te], LLImageGL::ROLE_COLOR); // <Luminous/>
         updateAvatarMeshVisibility(uuid,old_image_id);
         setChanged(TEXTURE);
         if (mDrawable.notNull())
@@ -5616,6 +5625,7 @@ void LLViewerObject::changeTEImage(S32 index, LLViewerTexture* new_image)
         return ;
     }
     mTEImages[index] = new_image ;
+    luminous_texture_role(new_image, LLImageGL::ROLE_COLOR); // <Luminous/>
 }
 
 void LLViewerObject::changeTENormalMap(S32 index, LLViewerTexture* new_image)

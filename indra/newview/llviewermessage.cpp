@@ -2165,6 +2165,32 @@ bool LLOfferInfo::inventory_task_offer_callback(const LLSD& notification, const 
         }
     }
 
+    // <Luminous> Block Object: the object's name is blocked for its owner, as Derender
+    // by name and owner does (listed in the Asset Blacklist). Its later offers are
+    // declined without a word, and it is hidden wherever it is rezzed.
+    if (IOR_BLOCK_OBJECT == button && mFromObject)
+    {
+        std::string owner_name;
+        if (mFromGroup)
+        {
+            gCacheName->getGroupName(mFromID, owner_name);
+        }
+        // mDesc: 'item'  ( http://slurl.com/secondlife/Region/x/y/z )
+        std::string region;
+        const std::string::size_type url_start = mDesc.find("( http");
+        if (url_start != std::string::npos)
+        {
+            const std::string::size_type url_end = mDesc.find(' ', url_start + 2);
+            const LLSLURL slurl(mDesc.substr(url_start + 2, url_end == std::string::npos ? std::string::npos : url_end - url_start - 2));
+            if (slurl.isSpatial())
+            {
+                region = slurl.getRegion();
+            }
+        }
+        LuminousNameBlock::getInstance()->addName(mFromName, mFromID, owner_name, region);
+    }
+    // </Luminous>
+
     std::string from_string; // Used in the pop-up.
     std::string chatHistory_string;  // Used in chat history.
 
@@ -2284,9 +2310,11 @@ bool LLOfferInfo::inventory_task_offer_callback(const LLSD& notification, const 
                 LLNotificationsUtil::add("SystemMessageTip", args);
             }
             break;
+        case IOR_BLOCK_OBJECT: // <Luminous> declined, as Mute Owner does
         case IOR_MUTE:
             // MUTE falls through to decline
             accept = false;
+            [[fallthrough]];
         case IOR_DECLINE:
         default:
             // close button probably (or any of the fall-throughs from above)
@@ -2300,6 +2328,17 @@ bool LLOfferInfo::inventory_task_offer_callback(const LLSD& notification, const 
                     RlvBehaviourNotifyHandler::sendNotification("declined inv_offer " + mDesc.substr(1, idxToken - 1));
             }
 // [/RLVa:KB]
+            // <Luminous> Block Object says what it blocked, not that it declined
+            if (IOR_BLOCK_OBJECT == button)
+            {
+                LLStringUtil::format_map_t block_args;
+                block_args["NAME"] = mFromName;
+                LLSD args;
+                args["MESSAGE"] = LLTrans::getString("LuminousOfferObjectBlocked", block_args);
+                LLNotificationsUtil::add("SystemMessageTip", args);
+            }
+            else
+            // </Luminous>
             // <FS:Ansariel> Leave this notification in
             if (gSavedSettings.getBOOL("LogInventoryDecline"))
             {

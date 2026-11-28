@@ -51,15 +51,13 @@
       <key>LuminousPhotoTonemapMix</key>
       <real>1.0</real>
       <key>LuminousPhotoExposure</key>
-      <real>0.45</real>
-      <key>LuminousPhotoContrast</key>
-      <real>0.98</real>
+      <real>-0.1</real>
       <key>LuminousPhotoShadows</key>
       <real>0.2</real>
       <key>LuminousPhotoBlacks</key>
       <real>0.25</real>
       <key>LuminousPhotoHighlights</key>
-      <real>-0.3</real>
+      <real>0.14</real>
       <key>LuminousPhotoWhites</key>
       <real>-0.1</real>
       <key>LuminousPhotoSaturation</key>
@@ -89,5 +87,5 @@
       <key>LuminousPhotoHalation</key>
       <real>0.07</real>
     </map>
-  </map>
+</map>
 </llsd>

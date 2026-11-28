@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <floater name="prefs_graphics_advanced" title="Préférences graphiques avancées">
+	<string name="texture_compression_metal_tip">Metal : les textures sont stockées en BC7 de haute qualité (les normal maps des matériaux PBR en BC5) et occupent environ un quart de la mémoire de texture. Les textures sur lesquelles cela se verrait restent non compressées.</string> <!-- <Luminous/> -->
 	<text name="GeneralText">
 		Général
 	</text>

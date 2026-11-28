@@ -31,6 +31,10 @@
 #include "llmath.h"
 #include "llmemory.h"
 #include "llsd.h"
+#include <atomic> // <Luminous/> the decode totals
+#if LL_DARWIN || LL_LINUX
+#include <time.h> // <Luminous/> the decoding thread's CPU time
+#endif
 
 // Declare the prototype for this factory function here. It is implemented in
 // other files which define a LLImageJ2CImpl subclass, but only ONE static
@@ -152,11 +156,40 @@ bool LLImageJ2C::decode(LLImageRaw *raw_imagep, F32 decode_time)
 }
 
 
+// <Luminous> getDecodeTotals' counts
+static std::atomic<U64> sDecodeCount{ 0 };
+static std::atomic<U64> sDecodeCpuUs{ 0 };
+static std::atomic<U64> sDecodePixels{ 0 };
+
+// The calling thread's CPU time (macOS and Linux; 0 elsewhere, where the totals count no CPU time)
+static U64 thread_cpu_us()
+{
+#if LL_DARWIN || LL_LINUX
+    timespec now{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+    return U64(now.tv_sec) * 1000000 + U64(now.tv_nsec) / 1000;
+#else
+    return 0;
+#endif
+}
+
+// static
+LLImageJ2C::DecodeTotals LLImageJ2C::getDecodeTotals()
+{
+    DecodeTotals totals;
+    totals.count = sDecodeCount.load();
+    totals.cpuUs = sDecodeCpuUs.load();
+    totals.pixels = sDecodePixels.load();
+    return totals;
+}
+// </Luminous>
+
 // Returns true to mean done, whether successful or not.
 bool LLImageJ2C::decodeChannels(LLImageRaw *raw_imagep, F32 decode_time, S32 first_channel, S32 max_channel_count )
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
     LLTimer elapsed;
+    const U64 cpu_start = thread_cpu_us(); // <Luminous/>
 
     resetLastError();
 
@@ -205,6 +238,15 @@ bool LLImageJ2C::decodeChannels(LLImageRaw *raw_imagep, F32 decode_time, S32 fir
     {
         LLImage::setLastError(mLastError);
     }
+
+    // <Luminous> the decode totals: CPU time of every call, an image counted when one came out
+    sDecodeCpuUs += thread_cpu_us() - cpu_start;
+    if (res && raw_imagep)
+    {
+        ++sDecodeCount;
+        sDecodePixels += U64(raw_imagep->getWidth()) * U64(raw_imagep->getHeight());
+    }
+    // </Luminous>
 
     LLImageCompressionTester* tester = (LLImageCompressionTester*)LLMetricPerformanceTesterBasic::getTester(sTesterName);
     if (tester)

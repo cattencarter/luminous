@@ -60,7 +60,9 @@
 #include "lldonotdisturbnotificationstorage.h"
 #include "llerrorcontrol.h"
 #include "llfloaterreg.h"
+#include "luminousbugreport.h" // <Luminous/>
 #include "luminousfloater.h" // <Luminous/>
+#include "luminousgridstatus.h" // <Luminous/>
 #include "luminousphotomode.h" // <Luminous/>
 #include "luminousupdatecheck.h" // <Luminous/>
 #include "llfocusmgr.h"
@@ -551,6 +553,11 @@ void downloadGridlistError( LLSD const &aData, std::string const &aURL )
             LLStringUtil::trim(newsTitle);
             LLStringUtil::trim(newsDesc);
             LLStringUtil::trim(newsLink);
+            // <Luminous> The feed's escaped HTML as plain text, the newest update only
+            newsTitle = LuminousGridStatus::titleText(newsTitle);
+            newsDesc = LuminousGridStatus::descriptionText(newsDesc);
+            newsLink = LuminousGridStatus::linkText(newsLink);
+            // </Luminous>
             FSCommon::report_to_nearby_chat("[ " + newsTitle + " ] " + newsDesc + " [ " + newsLink + " ]");
         }
         else
@@ -1608,6 +1615,7 @@ bool idle_startup()
 
         // Overwrite default user settings with user settings
         LLAppViewer::instance()->loadSettingsFromDirectory("Account");
+        luminous_log_changed_settings("after the login", false, true); // <Luminous/> for the log a bug report sends
 
         // <FS:Ansariel> Restore bottom toolbar layout now he have the user settings
         LLLayoutStack* chat_bar_stack = gToolBarView->findChild<LLLayoutStack>("chat_bar_stack");

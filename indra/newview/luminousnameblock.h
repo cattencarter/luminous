@@ -70,6 +70,10 @@ class LLViewerObject;
 /// attachments, orphaned prims and avatars are never hidden. Removing a name
 /// brings back the linksets it hid; temporary ones are forgotten five minutes
 /// after they were hidden.
+///
+/// Inventory offers from an object whose name is blocked for its owner are
+/// declined without a toast or a chat line (LLIMProcessing), wherever the
+/// object is; an offer's Block Object button adds its name for its owner.
 class LuminousNameBlock : public LLSingleton<LuminousNameBlock>
 {
     LLSINGLETON(LuminousNameBlock);

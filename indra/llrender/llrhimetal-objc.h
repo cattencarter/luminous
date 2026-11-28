@@ -595,6 +595,13 @@ Ref<Pipeline> createMetalPipeline(MetalDevice& device, Program& program, const P
 /// line and changes nothing.
 void metalUploadTexture(MetalDevice& device, Texture* texture, U32 level, U32 layer, const Region& region,
                         const PixelLayout& layout, std::span<const std::byte> data) API_AVAILABLE(macos(26.0));
+/// <Luminous> A TEXTURE_ENCODE_BC7 texture's staging texture: the uncompressed texture of the same size and levels
+/// (RGBA8Unorm, or RGBA8Unorm_sRGB for BC7_RGBA_sRGB) its uploads go to until generateMipmaps encodes it. Made at the
+/// first ask with create (any thread that may create textures); null without create when none was made, and for
+/// another texture. Kept by the texture until metalDropEncodeStaging or the texture's end.
+Ref<Texture> metalEncodeStaging(MetalDevice& device, Texture* texture, bool create) API_AVAILABLE(macos(26.0));
+/// <Luminous> Lets go of the texture's staging texture (released when the GPU has finished with it).
+void metalDropEncodeStaging(Texture* texture) API_AVAILABLE(macos(26.0));
 /// GL's storage for a texture made without data reads 0 where nothing has written it (the GL backend's
 /// glTexImage2D with no pixels; Apple's GL zeroes it), and Metal's new texture has no defined contents (MTLDevice.h:
 /// 703-707 promises only the allocation; API Validation shows magenta). So the first write of a level and slice that
@@ -1026,6 +1033,11 @@ public:
     void copyTexture(Texture* src, U32 srcLevel, U32 srcLayer, const Region& srcRegion, Texture* dst, U32 dstLevel,
                      U32 dstLayer, U32 dstX, U32 dstY) override;
     void generateMipmaps(Texture* texture) override;
+    /// <Luminous> A TEXTURE_ENCODE_BC7 texture's levels from its staging texture: the staging texture's mips (when the
+    /// texture has more than one level), one compute pass that encodes every level into BC7 blocks
+    /// (llrhimetalbc7.metal.inc), the blocks copied into the texture, the staging texture let go. False after one WARN
+    /// line when it has no staging texture, no encoder program or no memory; the texture's levels stay unwritten then.
+    bool encodeBC7(Texture* texture);
     /// MetalFX's spatial scaler on the frame's command buffer, after a pass break as for a copy and an encoder of its
     /// own that orders it after the queue's earlier work (its comment says how).
     bool upscale(Upscaler* upscaler, Texture* input, U32 width, U32 height, Texture* output) override;
@@ -1265,6 +1277,12 @@ private:
     void markNativeWrites(NativeStage stage);
     /// A dispatch of either kind after the tracker accepted it: the pipeline state, the bindings, a barrier when asked.
     void encodeDispatch(const char* call, DispatchSize size, DispatchSize threadsPerGroup, bool groups, bool barrier);
+    /// <Luminous> encodeBC7's second pass (llrhimetalbc7-objc.mm): a dispatch of the threadgroups an earlier dispatch
+    /// of the pass wrote at offset of arguments (MTLDispatchThreadgroupsIndirectArguments: x, y, z), encoded as
+    /// encodeDispatch encodes one: the tracker accepts it as a dispatch of one threadgroup and asks for the barrier its
+    /// bindings need, so arguments must be bound in the dispatch too (then the earlier dispatch's writes to it, the
+    /// arguments with them, come before it). False after one WARN line, and nothing is dispatched.
+    bool dispatchBC7Indirect(Buffer* arguments, U64 offset, DispatchSize threadsPerGroup);
     /// Ends the open compute encoder with the producer barrier.
     void closeCompute();
     /// Opens the compute pass's native encoder when none is open: the queue barrier, the compute table. False after
@@ -2628,6 +2646,88 @@ public:
     Ref<Pipeline> mipPipeline(Program& program, const PipelineDesc& desc);
     /// Tests: the mip programs made so far: 0 or 1.
     size_t mipPrograms() const { return mMipProgram.notNull() ? 1 : 0; }
+    /// <Luminous> The BC7 encoder's pipeline (llrhimetalbc7.metal.inc's bc7_encode) once it is compiled; null while it
+    /// compiles and after one WARN line when it failed (not tried again). Main thread; never waits.
+    ComputePipeline* bc7Pipeline();
+    /// <Luminous> The BC5 encoder's pipeline (bc5_encode in the same library), as bc7Pipeline; null when it failed
+    /// (BC7 still works then: bc5Ready stays false and PBR normal maps are made BC7).
+    ComputePipeline* bc5Pipeline();
+    /// <Luminous> The BC7 encoder's second pass (bc7_encode_two_simd: two-subset blocks for the level-0 colour blocks
+    /// the per-texture check counts against the texture), compiled with bc7_encode, before bc7Ready; null before
+    /// bc7Ready, and after one WARN line when it failed (BC7 works without it: those blocks keep their first encode).
+    ComputePipeline* bc7TwoPipeline();
+    /// <Luminous> Any thread: the BC5 encoder is compiled too.
+    bool bc5Ready() const { return mBC5Ready.load(); }
+    /// <Luminous> Main thread, once a frame while BC7 is wanted: starts the encoder's compilation in the background at
+    /// the first call and notes when it is ready (bc7Ready).
+    void pollBC7();
+    /// <Luminous> Any thread: the encoder is compiled, so a texture may be made TEXTURE_ENCODE_BC7.
+    bool bc7Ready() const { return mBC7Ready.load(); }
+    /// <Luminous> What the BC7 encoder has done: textures encoded, texels encoded (every level), BC7 bytes written,
+    /// encodes that failed. Any thread.
+    struct BC7Counts
+    {
+        U64 textures = 0;
+        U64 texels = 0;
+        U64 bytes = 0;
+        U64 failed = 0;
+    };
+    BC7Counts bc7Counts() const
+    {
+        return { mBC7Textures.load(), mBC7Texels.load(), mBC7Bytes.load(), mBC7Failed.load() };
+    }
+    void noteBC7(U64 texels, U64 bytes)
+    {
+        ++mBC7Textures;
+        mBC7Texels += texels;
+        mBC7Bytes += bytes;
+    }
+    void noteBC7Failed() { ++mBC7Failed; }
+    /// <Luminous> The encode staging textures alive (metalEncodeStaging's, held by their texture, a check or a
+    /// fallback until the verdict): bytes now and the most at any time since the device's start. Any thread.
+    void noteBC7Staging(S64 delta)
+    {
+        const U64 now = U64(S64(mBC7StagingBytes.fetch_add(U64(delta))) + delta);
+        U64 peak = mBC7StagingPeak.load();
+        while (now > peak && !mBC7StagingPeak.compare_exchange_weak(peak, now))
+        {
+        }
+    }
+    U64 bc7StagingBytes() const { return mBC7StagingBytes.load(); }
+    U64 bc7StagingPeak() const { return mBC7StagingPeak.load(); }
+    /// <Luminous> One encode's per-texture check, waiting for its frame to finish on the GPU (pollBC7 decides it):
+    /// the encoded texture, its staging texture, and the counts the kernel wrote after the blocks.
+    struct BC7Check
+    {
+        Ref<Texture> texture;
+        Ref<Texture> staging;
+        Ref<Buffer> blocks;
+        U64 statsOffset = 0;
+        U64 frame = 0;
+        U32 blocks0 = 0; ///< level 0's blocks
+        bool bc5 = false;
+        EncodeContent content = EncodeContent::Colour; ///< BC7: the rule it is judged by
+    };
+    bool bc7CheckOn() const { return mBC7CheckOn; }
+    void setBC7Check(bool on) { mBC7CheckOn = on; }
+    /// <Luminous> Test only (metalSetBC7FailTest): every Nth encode fails on purpose (0: never). Recording thread.
+    void setBC7FailTest(U32 every) { mBC7FailEvery = every; }
+    bool bc7FailTestDue() { return mBC7FailEvery > 0 && ++mBC7FailCount % mBC7FailEvery == 0; }
+    /// Main thread (the recording thread's encodeBC7).
+    void queueBC7Check(BC7Check&& check) { mBC7Checks.push_back(std::move(check)); }
+    /// Main thread: an encode that could not be made; its staging texture is given out as is.
+    void queueBC7Fallback(Texture* texture, const Ref<Texture>& staging)
+    {
+        MetalBC7Fallback fallback;
+        fallback.texture = texture;
+        fallback.uncompressed = staging;
+        fallback.hold = texture;
+        mBC7Fallbacks.push_back(std::move(fallback));
+    }
+    /// Main thread: the checks whose frame the GPU has finished, decided.
+    void pollBC7Checks();
+    std::vector<MetalBC7Fallback> takeBC7Fallbacks() { return std::exchange(mBC7Fallbacks, {}); }
+    MetalBC7CheckTotals bc7CheckTotals() const { return mBC7CheckTotals; }
     /// The present program (metalPresentProgramDesc), made through createProgram at the first ask as
     /// mipProgram, so the registered translator makes its MSL, and waited for. Null when it failed: createProgram
     /// wrote the WARN line, and a failed program is made again at the next ask.
@@ -2947,6 +3047,29 @@ private:
     PipelineCache mClearPipelines;
     /// The mip program (one for every format) and its pipelines; cleared with the clear programs.
     Ref<Program> mMipProgram;
+    // <Luminous> bc7Pipeline's library and pipeline, and bc7Counts'
+    Ref<NativeLibrary> mBC7Library;
+    Ref<ComputePipeline> mBC7Pipeline;
+    Ref<ComputePipeline> mBC5Pipeline;
+    Ref<ComputePipeline> mBC7TwoPipeline; // <Luminous/> bc7TwoPipeline
+    bool mBC7Broken = false;
+    bool mBC5Broken = false;
+    bool mBC7TwoBroken = false; // <Luminous/> settled before mBC7Ready is set, read after it
+    std::atomic<bool> mBC7Ready{ false };
+    std::atomic<bool> mBC5Ready{ false };
+    std::chrono::steady_clock::time_point mBC7Start;
+    std::atomic<U64> mBC7Textures{ 0 };
+    std::atomic<U64> mBC7Texels{ 0 };
+    std::atomic<U64> mBC7Bytes{ 0 };
+    std::atomic<U64> mBC7Failed{ 0 };
+    std::atomic<U64> mBC7StagingBytes{ 0 }; // <Luminous/> noteBC7Staging
+    std::atomic<U64> mBC7StagingPeak{ 0 };
+    bool mBC7CheckOn = true;
+    U32 mBC7FailEvery = 0; // <Luminous/> test only: bc7FailTestDue
+    U32 mBC7FailCount = 0;
+    std::vector<BC7Check> mBC7Checks;
+    std::vector<MetalBC7Fallback> mBC7Fallbacks;
+    MetalBC7CheckTotals mBC7CheckTotals;
     PipelineCache mMipPipelines;
     /// The present program and its pipelines; cleared with the mip programs.
     Ref<Program> mPresentProgram;

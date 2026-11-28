@@ -40,6 +40,7 @@
 class LLGLSLShader;
 class LLPanel;
 class LLRenderTarget;
+class LLVOAvatar;
 
 /**
  * Luminous's rendering for pictures: light, lens and colour effects added to
@@ -544,13 +545,22 @@ namespace LuminousPhotoMode
     /// settings (complete), and a framing of her.
     std::vector<std::string> styleNames();
     bool applyStyle(const std::string& name);
-    /// The camera framed on her from her skeleton: [framing] face, half,
-    /// low, tilted, behind or sidelow; [around] and [pitch] in degrees
+    /// The camera framed on the subject from its skeleton: [framing] face,
+    /// half, low, tilted, behind or sidelow; [around] and [pitch] in degrees
     /// change it. view_direction, if given, gets where it looks.
     bool frameAvatar(const LLSD& camera, LLVector3* view_direction);
-    // While the camera is the one a framing set: her eyes, in agent
-    // coordinates, for depth of field to focus on.
+    // While the camera is the one a framing set: the framed avatar's eyes,
+    // in agent coordinates, for depth of field to focus on.
     bool eyeFocus(LLVector3& focus_agent);
+    /// Whom styles and framings are of (LuminousPortraitSubject, an avatar's
+    /// UUID, "" for my own): that avatar while it is a person's, drawn, with
+    /// a head and a pelvis, drawn within 64 m of mine, and RLV lets nearby
+    /// people show; otherwise my own, and the setting goes back to "" with a
+    /// notice. nullptr only while my own avatar is not there either.
+    LLVOAvatar* portraitSubject();
+    /// The avatars the Portraits tab offers besides mine: drawn within 30 m
+    /// (the chosen one while portraitSubject keeps it), nearest first.
+    void portraitSubjects(std::vector<LLVOAvatar*>& avatars);
     /// True while only the sun of the sky showing is being moved: then
     /// LLEnvironment keeps the reflection probes, which catch up as they
     /// update, instead of emptying them all (emptied, they would turn the
@@ -580,6 +590,14 @@ namespace LuminousPhotoMode
     /// The camera moves freely, and everything worked out from it (light,
     /// shadows, reflections) follows it.
     bool scenePaused();
+    /// A paused scene let go on for a moment (go), then paused again: for a
+    /// photo booth's strip, the pose changing a little between its four
+    /// pictures. While let go it runs as unpaused -- FreezeTime off,
+    /// animations at the playback speed, the day, water, clouds and
+    /// particles -- but the pause's view angle stays, and so does the pause
+    /// button; the pause chosen or lifted meanwhile takes over. Nothing when
+    /// the scene is not paused.
+    void letSceneGo(bool go);
     /// Seconds since start, standing still while the scene is paused: for
     /// water's waves and the stars, in place of the clock.
     F64 sceneSeconds();

@@ -93,6 +93,8 @@ void LLDrawPoolWater::setNormalMaps(const LLUUID& normalMapId, const LLUUID& nex
     mWaterNormp[1] = LLViewerTextureManager::getFetchedTexture(!nextNormalMapId.isNull() ? nextNormalMapId : (!normalMapId.isNull() ? normalMapId : pwater->GetDefaultWaterNormalAssetId()));
     mWaterNormp[0]->addTextureStats(1024.f*1024.f);
     mWaterNormp[1]->addTextureStats(1024.f*1024.f);
+    luminous_keep_uncompressed(mWaterNormp[0]); // <Luminous> normal maps stay out of LuminousMetalTextureCompression
+    luminous_keep_uncompressed(mWaterNormp[1]); // </Luminous>
 }
 
 void LLDrawPoolWater::prerender()

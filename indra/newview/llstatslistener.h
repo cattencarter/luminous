@@ -36,6 +36,7 @@ public:
 
 private:
     void getPerfData(LLSD const & evt);
+    void getTextureRoles(LLSD const & evt); // <Luminous/>
 };
 
 #endif // LL_LLSTATSLISTENER_H

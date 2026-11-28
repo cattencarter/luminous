@@ -300,6 +300,11 @@ public:
     LLCircuitData* findCircuit(const LLHost& host) const;
     bool isCircuitAlive(const LLHost& host) const;
 
+    // <Luminous> Outside the message loop: every live circuit counts as heard from at this moment and sends its
+    // ping.
+    void pingAllNow(LLMessageSystem* msgsys);
+    // </Luminous>
+
     // MANIPULATORS
     LLCircuitData   *addCircuitData(const LLHost &host, TPACKETID in_id);
     void            removeCircuitData(const LLHost &host);

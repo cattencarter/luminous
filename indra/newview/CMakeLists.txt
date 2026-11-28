@@ -121,6 +121,8 @@ set(viewer_SOURCE_FILES
     luminousmetaltone.cpp
     luminousobjectmotion.cpp
     luminousphotomode.cpp
+    luminousprintframes.cpp
+    luminoussettingsimport.cpp
     luminousupdatecheck.cpp
     fsassetblacklist.cpp
     fsavatarrenderpersistence.cpp
@@ -998,11 +1000,14 @@ set(viewer_HEADER_FILES
     luminousnameblock.h
     luminousoptimise.h
     luminousfloater.h
+    luminousgridstatus.h
     luminoushdrsnapshot.h
     luminousmetal.h
     luminousmetalparams.h
     luminousobjectmotion.h
     luminousphotomode.h
+    luminousprintframes.h
+    luminoussettingsimport.h
     luminousupdatecheck.h
     fsassetblacklist.h
     fsavatarrenderpersistence.h
@@ -1970,6 +1975,16 @@ if (DARWIN)
     PROPERTIES
     SKIP_PRECOMPILE_HEADERS TRUE
   )
+
+  # <Luminous> Insta print's line of handwriting, and the print frames' text, drawn with CoreText
+  LIST(APPEND viewer_SOURCE_FILES luminousinstaprint-objc.mm)
+  LIST(APPEND viewer_HEADER_FILES luminousinstaprint.h)
+  set_source_files_properties(
+    luminousinstaprint-objc.mm
+    PROPERTIES
+    SKIP_PRECOMPILE_HEADERS TRUE
+  )
+  # </Luminous>
 
   # This should be compiled with the viewer.
   LIST(APPEND viewer_SOURCE_FILES llappdelegate-objc.mm)

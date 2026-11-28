@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <floater name="prefs_graphics_advanced" title="進階顯示偏好設定">
+	<string name="texture_compression_metal_tip">Metal：紋理以高品質 BC7 格式保存（PBR 材質的法線貼圖為 BC5），約佔紋理記憶體的四分之一。壓縮後看得出差別的紋理保持不壓縮。</string> <!-- <Luminous/> -->
 	<text name="GeneralText">
 		一般
 	</text>

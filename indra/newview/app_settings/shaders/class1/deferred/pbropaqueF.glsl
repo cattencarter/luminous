@@ -83,6 +83,10 @@ void main()
 
     // from mikktspace.com
     vec3 vNt = texture(bumpMap, normal_texcoord.xy).xyz*2.0-1.0;
+#ifdef LUMINOUS_NORMAL_Z_REBUILD
+    // <Luminous> Metal with texture compression: Z from X and Y (a BC5 normal map stores only those)
+    vNt.z = sqrt(max(0.0, 1.0 - dot(vNt.xy, vNt.xy)));
+#endif
     float sign = vary_sign;
     vec3 vN = vary_normal;
     vec3 vT = vary_tangent.xyz;

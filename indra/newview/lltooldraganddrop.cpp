@@ -971,6 +971,7 @@ void LLToolDragAndDrop::pick(const LLPickInfo& pick_info)
     // <Luminous>
     // A land pick without a position: LLPickInfo::fetchResults found the land beyond the draw distance.
     LLVector3d hit_pos = pick_info.mPosGlobal;
+    bool hit_on_water = false;
     if (target == DT_LAND && hit_pos.isExactlyZero())
     {
         target = DT_NONE;
@@ -988,11 +989,13 @@ void LLToolDragAndDrop::pick(const LLPickInfo& pick_info)
             target = DT_LAND;
             hit_face = -1;
             hit_pos = water_pos;
+            hit_on_water = true;
         }
     }
 
     // The drop functions below rez at mLastHitPos, seen from mLastCameraPos: this pick's, not the one before.
     mLastHitPos = hit_pos;
+    mLastHitOnWater = hit_on_water;
     mLastCameraPos = gAgentCamera.getCameraPositionGlobal();
     // </Luminous>
 
@@ -2070,6 +2073,17 @@ void LLToolDragAndDrop::dropObject(LLViewerObject* raycast_target,
         ray_end = ray_end - ray_direction;
     }
 
+    // <Luminous>
+    // A drop on open water: the water point is sent as the place itself (RayEndIsIntersection). Otherwise Second Life's
+    // server looks for something solid along the ray to the point, finds nothing at the water surface and refuses
+    // ("Can't rez object: failed to calculate rez position"), unless the sea floor or an object lies within its reach.
+    const bool ray_end_is_intersection = mLastHitOnWater && !raycast_target;
+    if (ray_end_is_intersection)
+    {
+        LL_INFOS("RezOnWater") << "drop on open water at " << ray_end << " in " << regionp->getName() << ", water "
+                               << regionp->getWaterHeight() << LL_ENDL;
+    }
+    // </Luminous>
 
     // Message packing code should be it's own uninterrupted block
     LLMessageSystem* msg = gMessageSystem;
@@ -2099,7 +2113,7 @@ void LLToolDragAndDrop::dropObject(LLViewerObject* raycast_target,
     msg->addVector3Fast(_PREHASH_RayStart, ray_start);
     msg->addVector3Fast(_PREHASH_RayEnd, ray_end);
     msg->addUUIDFast(_PREHASH_RayTargetID, ray_target_id );
-    msg->addBOOLFast(_PREHASH_RayEndIsIntersection, false);
+    msg->addBOOLFast(_PREHASH_RayEndIsIntersection, ray_end_is_intersection); // <Luminous/> true on open water
     msg->addBOOLFast(_PREHASH_RezSelected, rez_selected);
     msg->addBOOLFast(_PREHASH_RemoveItem, remove_from_inventory);
 

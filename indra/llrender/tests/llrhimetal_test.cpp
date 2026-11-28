@@ -63,8 +63,9 @@ namespace tut
     // t188 are tests 187 and 188 (P3-01k, its t184 and t185 before batch 3's merge; its review M1); t190-t192 are tests
     // 190-192 (P3-08b, a block of its own to 194); t195-t198 are tests 195-198 (P3-08 lane B); t200-t206 are tests
     // 200-206 (P3-04b, from 200 likewise); t210-t212 are tests 210-212 (P3-09b, from 210 likewise); t213 and t214 are tests
-    // 213 and 214 (P3-R4); t215-t217 are tests 215-217; t231 is test 231 (vsync-present2)
-    typedef test_group<rhimetal_data, 240> rhimetal_group;
+    // 213 and 214 (P3-R4); t215-t217 are tests 215-217; t231 is test 231 (vsync-present2); t241-t248 are tests 241-248
+    // (<Luminous> the BC7 and BC5 encoder, TEXTURE_ENCODE_BC7; 232 and 233 are the sky's in release/0.9.5)
+    typedef test_group<rhimetal_data, 250> rhimetal_group;
     typedef rhimetal_group::object object;
     rhimetal_group rhimetal_test_group("Metal backend");
 
@@ -1740,5 +1741,95 @@ namespace tut
         set_test_name("t240: drawIndexed with 16-bit indices from an odd first index (an address 2 bytes past a multiple "
                       "of 4) draws its list as written, from a static and a dynamic buffer");
         runMetalTest(240);
+    }
+
+    // <Luminous> TEXTURE_ENCODE_BC7: the BC7 and BC5 encoder (llrhimetalbc7-objc.mm, llrhimetalbc7.metal.inc)
+    template<> template<>
+    void object::test<241>()
+    {
+        set_test_name("t241: BC7 encoded on the GPU and sampled back: a gradient within 35 dB PSNR on every level with alpha "
+                      "254 or 255, a cut-out's holes and edges in place, 4x4, 8x8, 64x16, 256x256 and one level; the "
+                      "totals count each encode, and each passes the check");
+        runMetalTest(241);
+    }
+
+    template<> template<>
+    void object::test<242>()
+    {
+        set_test_name("t242: BC5 encoded on the GPU: R and G within 33 dB PSNR and 8 levels on every level, B and A 1 "
+                      "through the facade's swizzle and (0, 1) without it; both pass the check");
+        runMetalTest(242);
+    }
+
+    template<> template<>
+    void object::test<243>()
+    {
+        set_test_name("t243: BC7 sRGB encoded in the stored space: sampled and encoded back to sRGB it is within 35 dB "
+                      "PSNR of the sRGB texture's stored levels, a dark gradient included");
+        runMetalTest(243);
+    }
+
+    template<> template<>
+    void object::test<244>()
+    {
+        set_test_name("t244: the per-texture check: a gradient passes; noise fails with one fallback holding its pixels and "
+                      "levels, given once, the totals moving by one; as Data it fails as data; with the check off "
+                      "nothing is checked; no staging memory is left");
+        runMetalTest(244);
+    }
+
+    template<> template<>
+    void object::test<245>()
+    {
+        set_test_name("t245: metalSetBC7FailTest: with 1 the encode fails and its fallback comes at once with its "
+                      "pixels, failed counts one; with 0 encodes succeed; with 2 one of two fails");
+        runMetalTest(245);
+    }
+
+    template<> template<>
+    void object::test<246>()
+    {
+        set_test_name("t246: validate's rules for TEXTURE_ENCODE_BC7 and TextureDesc::encodeContent, with bcEncode as the "
+                      "capabilities give it and cleared; the device refuses at createTexture with the reason");
+        runMetalTest(246);
+    }
+
+    template<> template<>
+    void object::test<247>()
+    {
+        set_test_name("t247: a cut-out encoded as BC7 or BC7 sRGB keeps alpha 0 and 255 within 4 levels where its "
+                      "uncompressed levels have them (mode 6's fitted ends), every level, 8x8 to 256x256");
+        runMetalTest(247);
+    }
+
+    template<> template<>
+    void object::test<248>()
+    {
+        set_test_name("t248: the check's second pass (two-subset blocks): a three-colour cut-out that the first pass alone "
+                      "keeps off by more than 96 levels passes with the check on (one dispatch more, within 8 levels, "
+                      "holes 0, checked and not failed), the lower levels unchanged; with the check off or as Data no "
+                      "second pass; past the list's cap of 4096 blocks the others keep their first encode");
+        runMetalTest(248);
+    }
+
+    template<> template<>
+    void object::test<249>()
+    {
+        set_test_name("t249: the block format LLImageGL gives by roles on the viewer's Metal device: each of the 32 role sets "
+                      "(BC5 for a PBR normal map alone, uncompressed and counted BC7_MIXED for a PBR normal map with any other "
+                      "role, BC7 with encodeForRoles' alpha otherwise), none stale against its own roles; a role added later "
+                      "in either order makes the texture stale and its remake uncompressed (judge r3 should-fix 1)");
+        runMetalTest(249);
+    }
+
+    template<> template<>
+    void object::test<250>()
+    {
+        set_test_name("t250: LLImageGL::wantsRemake on the viewer's Metal device (judge r3's recheck R1): a stale block "
+                      "format or a block-compressed texture kept out after it was made (a readback) wants a remake, an "
+                      "uncompressed or still fitting one does not; made again at the same level each wants none after, "
+                      "whatever role or readback comes (no loop); unticked live, nothing block-compressed wants one until "
+                      "a new role or a readback, which remakes it once uncompressed");
+        runMetalTest(250);
     }
 }

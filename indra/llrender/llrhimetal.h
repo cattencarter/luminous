@@ -101,6 +101,64 @@ void metalWriteFailureLines(Device& device);
 /// first top groups. Empty for a device that is not Metal's. In llrhimetaldevice-objc.mm.
 std::string metalMemoryCensus(Device& device, size_t top);
 
+/// <Luminous> MTLDevice's currentAllocatedSize in bytes; 0 for a device that is not Metal's. In llrhimetaldevice-objc.mm.
+U64 metalAllocatedBytes(Device& device);
+
+/// <Luminous> What the BC7 encoder (TEXTURE_ENCODE_BC7) has done since the device's start: textures, texels of every
+/// level, BC7 bytes and failed encodes; zeros for a device that is not Metal's. In llrhimetalbc7-objc.mm.
+struct MetalBC7Totals
+{
+    U64 textures = 0;
+    U64 texels = 0;
+    U64 bytes = 0;
+    U64 failed = 0;
+    U64 stagingBytes = 0;     ///< the encodes' uncompressed staging textures alive now (until the check's verdict)
+    U64 stagingPeakBytes = 0; ///< the most of them at any time since the device's start
+};
+MetalBC7Totals metalBC7Totals(Device& device);
+/// <Luminous> Main thread, once a frame on Metal: with compile (BC7 is wanted) the encoder's compilation started and
+/// followed (no wait); always the per-texture checks of the encodes whose GPU work has finished decided, also after
+/// the setting went off with encodes in flight.
+void metalPollBC7(Device& device, bool compile = true);
+/// <Luminous> The per-texture check (LuminousMetalTextureCompression: "textures that would show it stay uncompressed"):
+/// the encoder counts level 0's blocks whose error is over its thresholds; once the GPU has finished the encode's frame,
+/// a texture over the limits fails, and its uncompressed staging texture (the uploaded pixels with every level made,
+/// kept until then) is given out once, for the image to copy into an uncompressed texture of its own.
+struct MetalBC7Fallback
+{
+    const Texture* texture = nullptr; ///< the block-compressed texture that failed its check
+    Ref<Texture> uncompressed;        ///< its staging texture
+    Ref<Texture> hold;                ///< <Luminous> texture held until the fallback is taken, so that no other texture
+                                      ///< made meanwhile can have its address (the image matches by pointer)
+};
+/// <Luminous> Main thread: the fallbacks decided since the last call (each once).
+std::vector<MetalBC7Fallback> metalTakeBC7Fallbacks(Device& device);
+/// <Luminous> Main thread: the check on (the default) or off (every encode kept, the staging texture let go at once).
+void metalSetBC7Check(Device& device, bool on);
+/// <Luminous> Main thread, test only: every Nth encode fails on purpose (0: never), so the encode-failure fallback
+/// runs (the texture gets its uncompressed staging texture through metalTakeBC7Fallbacks, as a failed check's).
+void metalSetBC7FailTest(Device& device, U32 every);
+/// <Luminous> What the check has done: textures checked, failed, and the failed ones' level-0 bytes as RGBA8.
+struct MetalBC7CheckTotals
+{
+    U64 checked = 0;
+    U64 failed = 0;
+    U64 failedBytes = 0;
+    U64 failedBC5 = 0;
+    // <Luminous> BC7 textures whose alpha is not coverage (TextureDesc::encodeContent): checked, failed, failed bytes
+    U64 checkedNormal = 0; // EncodeContent::LegacyNormal
+    U64 failedNormal = 0;
+    U64 failedNormalBytes = 0;
+    U64 checkedData = 0;   // EncodeContent::Data
+    U64 failedData = 0;
+    U64 failedDataBytes = 0;
+};
+MetalBC7CheckTotals metalBC7CheckTotals(Device& device);
+/// <Luminous> Any thread: the BC7 encoder is compiled; false for a device that is not Metal's.
+bool metalBC7Ready(Device& device);
+/// <Luminous> Any thread: the BC5 encoder (PBR normal maps) is compiled too; false for a device that is not Metal's.
+bool metalBC5Ready(Device& device);
+
 /// Frame capture for development and tests (the viewer setting MetalFrameCapture asks for it): the next
 /// frame a Metal device begins, from its first command buffer through its end's submit, goes to a GPU trace
 /// document (a .gputrace folder) at path, which must not exist. The process needs MTL_CAPTURE_ENABLED=1 before

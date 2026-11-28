@@ -73,6 +73,7 @@ public:
     void setTransparentTextures(const LLUUID& transparentTextureId, const LLUUID& nextTransparentTextureId);
     void setOpaqueTexture(const LLUUID& opaqueTextureId);
     void setNormalMaps(const LLUUID& normalMapId, const LLUUID& nextNormalMapId);
+    LLViewerTexture* getNormalMap(U32 i) const { return mWaterNormp[i & 1]; } // <Luminous/> getPerfData's BC7 check
 
     void pushWaterPlanes(int pass);
 

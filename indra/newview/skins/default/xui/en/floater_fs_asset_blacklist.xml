@@ -176,7 +176,7 @@
 	<button
 	 name="add_name_btn"
 	 label="Add name..."
-	 tool_tip="Hide and silence every rezzed object with a name you type."
+	 tool_tip="Hide and silence every rezzed object with a name you type, and decline its offers without a message."
 	 font="SansSerif"
 	 height="24"
 	 width="110"

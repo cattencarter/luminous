@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <sstream>
 
@@ -187,6 +188,10 @@ public:
 
     ~MetalTexture() override
     {
+        if (mEncodeStagingBytes > 0) // <Luminous> an encode staging texture: no longer held
+        {
+            mDevice.noteBC7Staging(-S64(mEncodeStagingBytes));
+        }
         // The texture leaves the residency set once the GPU has finished the frames that used it, and the main
         // encoder's shadows forget it and its level views before they are freed and their MTLResourceIDs can come
         // back (forgetTexture).
@@ -237,6 +242,41 @@ public:
         return view;
     }
 
+    /// <Luminous> TEXTURE_ENCODE_BC7's staging texture (metalEncodeStaging): made at the first ask with create, on the
+    /// thread that uploads (the main thread or the upload thread, one after the other through the upload fence).
+    Ref<Texture> encodeStaging(MetalDevice& device, bool create)
+    {
+        std::lock_guard<std::mutex> lock(mStagingMutex);
+        if (mStaging.isNull() && create && (mDesc.usage & TEXTURE_ENCODE_BC7))
+        {
+            TextureDesc staging;
+            staging.type = TextureType::Tex2D;
+            staging.format = mDesc.format == Format::BC7_RGBA_sRGB ? Format::RGBA8Unorm_sRGB : Format::RGBA8Unorm;
+            staging.width = mDesc.width;
+            staging.height = mDesc.height;
+            staging.mipLevels = mDesc.mipLevels;
+            staging.usage = TEXTURE_SAMPLED;
+            mStaging = device.createTexture(staging, "BC7 staging");
+            if (mStaging.notNull())
+            {
+                // counted while it lives (noteBC7Staging): RGBA8, every level
+                U64 bytes = 0;
+                for (U32 level = 0; level < staging.mipLevels; ++level)
+                {
+                    bytes += U64(std::max(1u, staging.width >> level)) * U64(std::max(1u, staging.height >> level)) * 4;
+                }
+                static_cast<MetalTexture*>(mStaging.get())->mEncodeStagingBytes = bytes;
+                device.noteBC7Staging(S64(bytes));
+            }
+        }
+        return mStaging;
+    }
+    void dropEncodeStaging()
+    {
+        std::lock_guard<std::mutex> lock(mStagingMutex);
+        mStaging = Ref<Texture>();
+    }
+
     const TextureDesc& desc() const override { return mDesc; }
     IdMTLTexture texture() const { return mTexture; }
     MTLResourceID resourceID() const { return mResourceID; }
@@ -278,7 +318,23 @@ private:
     const MTLResourceID mResourceID; ///< mTexture's gpuResourceID
     std::vector<bool> mWritten;
     std::unordered_map<U64, IdMTLTexture> mViews; ///< levelView's, by (first << 32 | end)
+    std::mutex mStagingMutex;                     ///< <Luminous> mStaging's
+    Ref<Texture> mStaging;                        ///< <Luminous> encodeStaging's
+    U64 mEncodeStagingBytes = 0;                  ///< <Luminous> this texture is an encode staging texture of so many bytes
 };
+
+Ref<Texture> metalEncodeStaging(MetalDevice& device, Texture* texture, bool create)
+{
+    return texture ? static_cast<MetalTexture*>(texture)->encodeStaging(device, create) : Ref<Texture>();
+}
+
+void metalDropEncodeStaging(Texture* texture)
+{
+    if (texture)
+    {
+        static_cast<MetalTexture*>(texture)->dropEncodeStaging();
+    }
+}
 
 IdMTLTexture metalTexture(Texture* texture)
 {
@@ -1763,6 +1819,17 @@ void MetalUploadContext::uploadTexture(Texture* texture, U32 level, U32 layer, c
     }
     if (from != Caller::Upload)
     {
+        return;
+    }
+    // <Luminous> TEXTURE_ENCODE_BC7: the pixels go to the staging texture, encoded by the main encoder's generateMipmaps
+    // at waitForFence
+    if (texture && (texture->desc().usage & TEXTURE_ENCODE_BC7))
+    {
+        Ref<Texture> staging = metalEncodeStaging(mDevice, texture, true);
+        if (staging.notNull())
+        {
+            uploadTexture(staging.get(), level, layer, region, layout, data);
+        }
         return;
     }
     @autoreleasepool // the upload thread has no run loop to drain Metal's autoreleased objects

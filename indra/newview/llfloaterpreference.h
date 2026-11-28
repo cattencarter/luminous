@@ -58,6 +58,22 @@ class LLLineEditor;
 
 // <FS:Zi> FIRE-19539 - Include the alert messages in Prefs>Notifications>Alerts in preference Search.
 class LLFilterEditor;
+// <Luminous>
+namespace LuminousSettingsImport
+{
+    struct Source;
+    struct Plan;
+}
+class LLPanel;
+// The "texture compression" checkbox of the graphics panel and the advanced graphics floater shows and changes the
+// setting of the renderer that runs: Metal's LuminousMetalTextureCompression (the device encodes BC7 and BC5), OpenGL's
+// RenderCompressTextures (the driver compresses). From postBuild, before the values are kept for Cancel; the tool tip
+// from the panel's strings texture_compression_metal_tip / texture_compression_gl_tip.
+void luminous_bind_texture_compression(LLPanel* panel);
+// Whether the checkbox can be used: on Metal the device encodes BC7 (bcEncode), on OpenGL the feature table allows
+// RenderCompressTextures.
+bool luminous_texture_compression_available();
+// </Luminous>
 
 namespace ll
 {
@@ -581,6 +597,13 @@ protected:
     void doRestoreSettings(const LLSD& notification, const LLSD& response); // callback for restore dialog
     void onQuitConfirmed(const LLSD& notification, const LLSD& response);   // callback for finished restore dialog
     // </FS:Zi>
+
+    // <Luminous> Import non-graphical settings from Firestorm or Second Life
+    void backupSettingsTo(const std::string& dir_name);                     // the backup of doBackupSettings, into dir_name
+    void onClickImportSettings();
+    void confirmImport(const LuminousSettingsImport::Source& source);
+    void doImportSettings(const LuminousSettingsImport::Plan& plan);
+    // </Luminous>
 
 private:
     LOG_CLASS(FSPanelPreferenceBackup);

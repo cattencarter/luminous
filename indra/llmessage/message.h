@@ -27,6 +27,8 @@
 #ifndef LL_MESSAGE_H
 #define LL_MESSAGE_H
 
+#include <deque>
+#include <vector>
 #include <cstring>
 #include <functional>
 #include <set>
@@ -717,6 +719,13 @@ public:
     bool    getCircuitTrust(const LLHost &host);
 
     void    setCircuitAllowTimeout(const LLHost &host, bool allow);
+
+    // <Luminous> Reads the packets that have come in: pings are answered and ping answers and acks taken at once,
+    // a reliable packet is acknowledged, and every other packet is held back unread. checkMessages() reads the
+    // held packets first, in the order they came.
+    void    servicePingsAndAcks();
+    S32     getNumHeldPackets() const { return (S32)mHeldPackets.size(); }
+    // </Luminous>
     void    setCircuitTimeoutCallback(const LLHost &host, void (*callback_func)(const LLHost &host, void *user_data), void *user_data);
 
     bool    checkCircuitBlocked(const U32 circuit);
@@ -863,6 +872,17 @@ private:
     U8  mEncodedRecvBuffer[MAX_BUFFER_SIZE];
     U8  mTrueReceiveBuffer[MAX_BUFFER_SIZE];
     S32 mTrueReceiveSize;
+
+    // <Luminous> the packets servicePingsAndAcks() held back, as they came from the socket
+    struct HeldPacket
+    {
+        std::vector<U8> mData;
+        LLHost mSender;
+        LLHost mReceivingIF;
+    };
+    std::deque<HeldPacket> mHeldPackets;
+    bool mHoldingPackets = false;
+    // </Luminous>
 
     // Must be valid during decode
 

@@ -67,8 +67,11 @@ enum InventoryOfferResponse
     // <FS:Ansariel> FIRE-3832: Silent accept/decline of inventory offers
     IOR_ACCEPT_SILENT,
     IOR_DECLINE_SILENT,
-    IOR_SHOW_SILENT
+    IOR_SHOW_SILENT,
     // </FS:Ansariel>
+    // <Luminous> object offers: block the object's name for its owner, then decline.
+    // Its value (7) is the Block Object button's index in ObjectGiveItem.
+    IOR_BLOCK_OBJECT
 };
 
 bool can_afford_transaction(S32 cost);

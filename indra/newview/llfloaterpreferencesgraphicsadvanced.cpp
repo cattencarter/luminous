@@ -107,6 +107,7 @@ bool LLFloaterPreferenceGraphicsAdvanced::postBuild()
         {
             updateIndirectMaxNonImpostors(new_val);
         });
+    luminous_bind_texture_compression(this); // <Luminous/> Metal's or OpenGL's setting
     return true;
 }
 
@@ -378,7 +379,7 @@ void LLFloaterPreferenceGraphicsAdvanced::refreshEnabledState()
         getChildView("vbo")->setEnabled(false);
     }
 
-    if (!LLFeatureManager::getInstance()->isFeatureAvailable("RenderCompressTextures"))
+    if (!luminous_texture_compression_available()) // <Luminous/> by the renderer that runs
     {
         getChildView("texture compression")->setEnabled(false);
     }

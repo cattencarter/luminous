@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <floater name="prefs_graphics_advanced" title="GELİŞMİŞ GRAFİK TERCİHLERİ">
+	<string name="texture_compression_metal_tip">Metal: dokular yüksek kaliteli BC7 olarak saklanır (PBR malzemelerinin normal haritaları BC5 olarak) ve doku belleğinin yaklaşık dörtte birini kaplar. Farkın görüleceği dokular sıkıştırılmadan kalır.</string> <!-- <Luminous/> -->
 	<text name="GeneralText">
 		Genel
 	</text>

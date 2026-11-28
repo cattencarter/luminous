@@ -425,6 +425,21 @@ Settings groups to be restored (backup will always save all):
     </layout_panel>
     </layout_stack>
 
+    <!-- <Luminous> Import from another viewer's settings folder (luminoussettingsimport.cpp) -->
+    <button
+     layout="topleft"
+     follows="left|bottom"
+     top="447"
+     left="30"
+     height="22"
+     width="440"
+     label="Import non-graphical settings from Firestorm or Second Life..."
+     tool_tip="Takes the settings of Firestorm or the Second Life viewer on this Mac, except graphics, window, login and skin settings. Your current settings are backed up first, and Restore puts them back."
+     name="import_settings">
+        <button.commit_callback
+         function="Pref.ImportSettings" />
+    </button>
+
     <!-- Enable only for debugging of show/hide warning text -->
     <!--
     <check_box

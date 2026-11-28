@@ -101,6 +101,7 @@ public:
 private:
     void refreshShapeButtons(); ///< the Render tab's lying / standing buttons, by the chosen shape
     void refreshCustomSize(bool typing_too); ///< Custom's width and height fields, from the size chosen
+    void refreshPrintFrame(); ///< the Portraits tab's Frame menu and its line of text, from the frame chosen
     void onCustomSide(bool width_side); ///< a width or height typed for Custom
     void refreshShots(const std::string& select = std::string());
     void refreshTonemapper();
@@ -119,6 +120,8 @@ private:
     void onDeleteShot();
     void refreshSkies();   // the Sky menu: the region's, Luminous's, the user's own PBR skies
     void scanSkies();
+    void refreshSubjects(bool force); // the Portraits tab's Subject menu: me and the avatars nearby
+    std::string mSubjectsShown;       // that menu's entries as built, to build it again only on a change
     void refreshPresets(const std::string& select = std::string());
     void onSavePreset();
     void onLoadPreset();
@@ -227,8 +230,13 @@ public:
     /// at once, from inside a render that holds up the viewer's main loop.
     static void setProgress(F32 fraction, const std::string& text, bool draw_now);
     /// Done: the picture, at path (temporary: removed on closing);
-    /// light_only: an EXR's, shown without the Look's tone.
-    static void showResult(const LLPointer<LLImageRaw>& picture, const std::string& path, bool temporary, bool light_only);
+    /// light_only: an EXR's, shown without the Look's tone. clear, for a
+    /// frame whose shape is not a rectangle: the picture as shown, RGBA,
+    /// clear past the shape as its PNG is and premultiplied (each colour
+    /// times its alpha), the overlay behind its corners; it is only shown,
+    /// and what is sent on is picture.
+    static void showResult(const LLPointer<LLImageRaw>& picture, const std::string& path, bool temporary, bool light_only,
+                           const LLPointer<LLImageRaw>& clear = LLPointer<LLImageRaw>());
     /// Done without a picture to show (saved to disk, failed or stopped).
     static void endRender();
     /// A note over the picture's top, while it renders and when done: a
@@ -251,7 +259,7 @@ public:
 private:
     enum class State { Idle, Rendering, Done };
     static LuminousPictureView* instance();
-    void setPicture(const LLPointer<LLImageRaw>& picture);
+    void setPicture(const LLPointer<LLImageRaw>& picture, bool premultiplied = false);
     void release();
     void requestClose();       // Close and Esc: asks first if the render would be lost
     void requestStop();        // Stop and Esc while rendering
@@ -291,6 +299,7 @@ private:
     LLPointer<LL::RHI::Texture> mTexture; // [Viewer Lab] a texture of the viewer's render device
     S32 mWidth = 0;
     S32 mHeight = 0;
+    bool mPremultiplied = false; // the texture's colours times its alpha: drawn blended so (a frame's clear corners)
     F32 mScale = 0.f;          // UI units per picture pixel; 0 until shown
     F32 mCentreX = 0.f;        // the picture pixel at the area's centre
     F32 mCentreY = 0.f;

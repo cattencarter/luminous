@@ -148,6 +148,7 @@ protected:
 
     LLVector3d      mLastCameraPos;
     LLVector3d      mLastHitPos;
+    bool            mLastHitOnWater = false; // <Luminous/> mLastHitPos is a point on open water (waterSurfaceUnderMouse)
 
     ECursorType     mCursor;
     EAcceptance     mLastAccept;

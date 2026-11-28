@@ -53,6 +53,7 @@
 #include "llviewerdisplay.h"
 #include "llviewershadermgr.h"
 #include "llviewerwindow.h"
+#include "luminousprintframes.h"
 #include "luminousphotomode.h"
 #include "luminousmetal.h"
 #include "luminousmetalrender.h"
@@ -556,6 +557,33 @@ namespace LuminousHDRSnapshot
         // for the finish.
         LLPipeline::RenderTargetPack sWhole;
         bool sFinishing = false;
+        // The network's share of a render whose frames hold the main thread (keepCircuits). Every second, or at
+        // once, the packets that have come in are read: pings answered, ping answers and acks taken, reliable
+        // packets acknowledged, the rest held back until the main loop reads again. Every five seconds, or at once,
+        // each circuit sends its own ping. sCircuitsKept: this render did either.
+        LLTimer sCircuitPing;
+        LLTimer sCircuitService;
+        LLTimer sCircuitRender; // since the render began: nothing is done in its first five seconds
+        bool sCircuitsKept = false;
+        void keepCircuits(bool at_once)
+        {
+            if (!at_once && sCircuitRender.getElapsedTimeF32() < 5.f)
+            {
+                return;
+            }
+            if (gMessageSystem && (at_once || sCircuitService.getElapsedTimeF32() >= 1.f))
+            {
+                sCircuitService.reset();
+                sCircuitsKept = true;
+                gMessageSystem->servicePingsAndAcks();
+            }
+            if (gMessageSystem && (at_once || sCircuitPing.getElapsedTimeF32() >= 5.f))
+            {
+                sCircuitPing.reset();
+                sCircuitsKept = true;
+                gMessageSystem->mCircuitInfo.pingAllNow(gMessageSystem);
+            }
+        }
         // From the exposure's metering to the finish: rawSnapshot reads no frame (frameReadSkipped).
         bool sPiecesDrawing = false;
         struct PieceStore
@@ -579,9 +607,56 @@ namespace LuminousHDRSnapshot
         // temporary file: an eight-bit copy of it to show over the viewer,
         // made as the file is written.
         LLPointer<LLImageRaw>* sShow = nullptr;
+        // With it, for a frame whose shape is not a rectangle, the frame's
+        // painter, kept once the file is written: the picture is shown clear
+        // past the shape as its PNG is (shownClear).
+        std::unique_ptr<LuminousPrintFrames::Painter>* sShowFrame = nullptr;
+        LLPointer<LLImageRaw> shownClear(const LLPointer<LLImageRaw>& shown, const LuminousPrintFrames::Painter& painter);
         // Set while a render from the Render image button runs: its frames
         // report how far it is to the overlay, which draws it at once.
         bool sProgress = false;
+
+        // A photo booth's strip (LuminousPrintFrames::PHOTO_BOOTH): four
+        // renders in a row, each picture before the last kept here
+        // (takeAndSave), the scene let go on for a moment between them so the
+        // pose changes a little (whenSharp), then the strip laid round the
+        // four and saved as one picture. A preview, and takePicture, lay the
+        // strip round one render four times.
+        struct Booth
+        {
+            bool on = false;                          // four renders being taken
+            U32 shot = 0;                             // the one rendering now, from 0
+            std::vector<LLPointer<LLImageRaw>> eight; // the pictures before it, eight-bit...
+            std::vector<std::vector<F32>> light;      // ...or a TIFF's or EXR's (RGB floats, top row first)
+            std::vector<U32> sizes;                   // the floats' width and height, two to a picture
+            std::vector<F32> scales;                  // an EXR's: what each one's light is multiplied by when written
+        };
+        Booth sBooth;
+        // How long the scene goes on between a photo booth's pictures, in seconds.
+        constexpr F32 BOOTH_BREATH = 1.5f;
+
+        U32 boothShots()
+        {
+            return LuminousPrintFrames::pictures(LuminousPrintFrames::PHOTO_BOOTH);
+        }
+
+        // A photo booth's picture kept and the next still to come.
+        bool boothWaiting()
+        {
+            return sBooth.on && sBooth.shot > 0 && sBooth.shot < boothShots();
+        }
+
+        // How far a render is, on the overlay: during a photo booth's strip, how far the four are.
+        void showProgress(F32 fraction, const std::string& text, bool draw_now)
+        {
+            if (sBooth.on && fraction >= 0.f)
+            {
+                LuminousPictureView::setProgress(((F32)sBooth.shot + fraction) / (F32)boothShots(),
+                                                 llformat("Picture %u of %u: ", sBooth.shot + 1, boothShots()) + text, draw_now);
+                return;
+            }
+            LuminousPictureView::setProgress(fraction, text, draw_now);
+        }
         // A preview renders (renderPreview), and its moment held after it
         // while its overlay shows: the playback speed to give back.
         bool sPreview = false;
@@ -622,9 +697,13 @@ namespace LuminousHDRSnapshot
         {
             std::string error;
             LLPointer<LLImageRaw> shown;
+            std::unique_ptr<LuminousPrintFrames::Painter> shown_frame;
             sShow = show == TEMPORARY ? &shown : nullptr;
+            sShowFrame = show == TEMPORARY ? &shown_frame : nullptr;
             sProgress = show != SAVE_ONLY;
             sSwapStoppedLarge = false;
+            // a photo booth's picture is kept (its count goes up) or is the last, made into the strip (it does not)
+            const U32 booth_shot = sBooth.shot;
             bool saved = takeAndSave(format, path, error);
             if (!saved && sSwapStoppedLarge)
             {
@@ -642,7 +721,14 @@ namespace LuminousHDRSnapshot
                 LuminousPictureView::pollStop(); // clicks made while it saved: dropped
             }
             sShow = nullptr;
+            sShowFrame = nullptr;
             sProgress = false;
+            if (saved && boothWaiting() && sBooth.shot != booth_shot)
+            {
+                // a photo booth's picture, kept for its strip: the next follows after a moment (whenSharp)
+                return true;
+            }
+            sBooth = Booth(); // the strip saved, or not: the pictures kept for it go
             if (!saved)
             {
                 const bool stopped = show != SAVE_ONLY && LuminousPictureView::stopAsked();
@@ -670,8 +756,13 @@ namespace LuminousHDRSnapshot
             if (show == TEMPORARY)
             {
                 // Shown over the viewer, to download or send on; the file is
-                // removed when the overlay closes.
-                LuminousPictureView::showResult(shown, path, true, format == EXR);
+                // removed when the overlay closes. A frame whose shape is not
+                // a rectangle (rounded corners) shows clear past it, as its
+                // PNG is, the overlay behind its corners; what is sent on from
+                // there is the picture itself, white past the shape.
+                const LLPointer<LLImageRaw> clear = shown_frame ? shownClear(shown, *shown_frame) : LLPointer<LLImageRaw>();
+                shown_frame.reset();
+                LuminousPictureView::showResult(shown, path, true, format == EXR, clear);
                 return true;
             }
             if (show == TO_DISK)
@@ -724,6 +815,8 @@ namespace LuminousHDRSnapshot
         bool piecesPossible(EFormat format, S32 frames);
         U64 piecesNeedBytes(U32 render_w, U32 render_h, U32 picture_h, U32 out_w, U32 out_h, U32 tiles, F64 bytes_a_pixel,
                             S64 shadow_bytes, EFormat format);
+        // What Insta print adds to a picture of that size (below).
+        U64 printBytes(U32 out_w, U32 out_h, EFormat format);
         bool lacksRoom(U64 footprint);
         // What a memory message suggests besides the Render tab.
         const char* const QUIT_OTHER_APPS =
@@ -832,6 +925,9 @@ namespace LuminousHDRSnapshot
                 return;
             }
             sWaiting = true;
+            // A photo booth's strip takes four renders, a moment apart (below)
+            sBooth = Booth();
+            sBooth.on = printFrame() == LuminousPrintFrames::PHOTO_BOOTH && !sPreview;
             // A render short of room at its size lets textures out of view go
             // first: the discard bias at ROOM_BIAS -- which leaves what is on
             // screen as it is -- and every texture weighed again at once, then
@@ -900,6 +996,13 @@ namespace LuminousHDRSnapshot
             const U64 start_mb = footprintMB();
             LLTimer started;
             LLTimer quiet;
+            // A photo booth's strip: between its pictures the scene goes on
+            // for BOOTH_BREATH seconds -- a paused scene let go for the moment
+            // (LuminousPhotoMode::letSceneGo), the overlay's renders' held
+            // animations at their speed again -- so the pose changes a little;
+            // then all is held again and the next is rendered.
+            bool breathing = false;
+            LLTimer breath;
             doOnIdleRepeating([=]() mutable
             {
                 // Not begun at all after a quit or a teleport during the wait:
@@ -912,6 +1015,17 @@ namespace LuminousHDRSnapshot
                     {
                         report("The render was stopped: a teleport began while it waited.");
                     }
+                    // Stopped between a photo booth's pictures: the scene held as it was, the pictures kept let go
+                    if (sBooth.on)
+                    {
+                        LL_INFOS("LuminousHDRSnapshot") << "Photo booth stopped after " << sBooth.shot << " of " << boothShots()
+                                                        << " pictures" << LL_ENDL;
+                    }
+                    if (breathing)
+                    {
+                        LuminousPhotoMode::letSceneGo(false);
+                    }
+                    sBooth = Booth();
                     // Stop while it waited for full detail: nothing rendered
                     if (wait_for_textures)
                     {
@@ -929,6 +1043,21 @@ namespace LuminousHDRSnapshot
                         on_stop();
                     }
                     return true;
+                }
+                if (breathing)
+                {
+                    if (breath.getElapsedTimeF32() < BOOTH_BREATH)
+                    {
+                        return false; // call again
+                    }
+                    // the moment taken: everything held again, drawn once so, then the next picture
+                    breathing = false;
+                    LuminousPhotoMode::letSceneGo(false);
+                    if (overlay)
+                    {
+                        setAnimationTime(0.f); // as saveWhenSharp holds the overlay's renders
+                    }
+                    return false; // call again
                 }
                 if (making_room)
                 {
@@ -1026,7 +1155,7 @@ namespace LuminousHDRSnapshot
                 }
                 if (overlay)
                 {
-                    LuminousPictureView::setProgress(0.f, sPreview ? "Rendering a preview..." : "Rendering...", true);
+                    showProgress(0.f, sPreview ? "Rendering a preview..." : "Rendering...", true);
                 }
                 try
                 {
@@ -1039,11 +1168,27 @@ namespace LuminousHDRSnapshot
                     sArmed = false;
                     sShow = nullptr;
                     sProgress = false;
+                    sBooth = Booth();
                     if (overlay)
                     {
                         LuminousPictureView::endRender();
                     }
                     report("Could not save the snapshot: not enough memory.");
+                }
+                if (boothWaiting())
+                {
+                    // a photo booth's picture kept: the scene goes on for a moment before the next
+                    LL_INFOS("LuminousHDRSnapshot") << "Photo booth: picture " << sBooth.shot << " of " << boothShots()
+                                                    << " kept; the scene goes on for " << BOOTH_BREATH << " s" << LL_ENDL;
+                    LuminousPhotoMode::letSceneGo(true);
+                    breathing = true;
+                    breath.reset();
+                    if (overlay)
+                    {
+                        LuminousPictureView::setProgress((F32)sBooth.shot / (F32)boothShots(),
+                                                         llformat("Picture %u of %u in a moment...", sBooth.shot + 1, boothShots()), false);
+                    }
+                    return false; // call again
                 }
                 if (wait_for_textures)
                 {
@@ -1344,7 +1489,12 @@ namespace LuminousHDRSnapshot
             mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
             if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS)
             {
-                return ((U64)vm.free_count + vm.inactive_count + vm.speculative_count + vm.purgeable_count) * (U64)vm_kernel_page_size;
+                const U64 bytes = ((U64)vm.free_count + vm.inactive_count + vm.speculative_count + vm.purgeable_count) * (U64)vm_kernel_page_size;
+                // Test tool: as if other apps had taken this much more (LuminousTestMemoryTakenMB, not saved)
+                static LLCachedControl<U32> test_taken_mb(gSavedSettings, "LuminousTestMemoryTakenMB", 0);
+                const U64 taken = (U64)test_taken_mb() << 20;
+                // at least 1 MB: memoryLimitFor reads 0 as unknown and would allow the whole share
+                return bytes > taken + (1ull << 20) ? bytes - taken : (1ull << 20);
             }
 #endif
             return 0;
@@ -1408,8 +1558,9 @@ namespace LuminousHDRSnapshot
             // TIFF and EXR: on OpenGL 20 bytes a pixel for the floats read
             // back; on Metal the render group's reads, counted (readBytes).
             const F64 bytes_a_pixel = llclamp((F64)bytes_setting(), 60.0, 300.0) + (eight_bit || LuminousMetal::metal() ? 0.0 : 20.0);
+            const EFormat format = format_setting() == 1 ? TIFF16 : format_setting() == 2 ? EXR : PNG8;
             S64 need = (S64)((F64)w * h * bytes_a_pixel) + (256LL << 20)
-                     + (S64)LuminousMetalRender::readBytes(w, h, eight_bit, format_setting() == 2);
+                     + (S64)LuminousMetalRender::readBytes(w, h, eight_bit, format_setting() == 2) + (S64)printBytes(w, h, format);
             S64 shadow_need = 0;
             if (shadow_detail() > 0 && LuminousPhotoMode::isOn()) // the sun's four, less the live view's they replace
             {
@@ -1422,7 +1573,6 @@ namespace LuminousHDRSnapshot
             // above 1). The room kept and made for a render is one piece's; whether the size fits counts pieces.
             static LLCachedControl<U32> frames_setting(gSavedSettings, "LuminousSnapshotFrames", 16);
             static LLCachedControl<U32> pieces_setting(gSavedSettings, "LuminousRenderPieces", 0);
-            const EFormat format = format_setting() == 1 ? TIFF16 : format_setting() == 2 ? EXR : PNG8;
             if (pieces && pieces_setting() != 1 && piecesPossible(format, (S32)llclamp((U32)frames_setting(), 1U, 256U)))
             {
                 const U32 n = pieces_setting() >= 2 ? llmin((U32)pieces_setting(), 8U) : 4U;
@@ -1453,12 +1603,15 @@ namespace LuminousHDRSnapshot
         // the room it was kept for -- unless it is making room itself.
         static LLFrameTimer timer;
         static bool short_now = false;
+        static bool skipped = false; // a render (or the start) took the room: the hold starts again after it
         if (sMakingRoom)
         {
+            skipped = true;
             return true;
         }
         if (sWaiting || LLStartUp::getStartupState() < STATE_STARTED)
         {
+            skipped = true;
             return false;
         }
         if (timer.getElapsedTimeF32() < 0.5f)
@@ -1479,7 +1632,37 @@ namespace LuminousHDRSnapshot
         const U64 need = roomNeededBytes();
         const bool never_fits = footprint > 0 && need > roomNeededBytes(2)
             && footprint + need > memoryLimitFor(footprint, 0);
-        short_now = !never_fits && lacksRoom(footprint);
+        // Short at once when the room is gone; room again only once there has
+        // been room with a gigabyte to spare for LuminousRenderRoomHoldSeconds,
+        // as sceneShort, so a swing in the other apps' memory (a render in
+        // Blender) does not let the textures out of view go and come back,
+        // decoded and compressed again, every few seconds.
+        static LLCachedControl<F32> hold_seconds(gSavedSettings, "LuminousRenderRoomHoldSeconds", 20.f);
+        static LLFrameTimer room_for;
+        if (skipped)
+        {
+            room_for.reset();
+            skipped = false;
+        }
+        if (never_fits)
+        {
+            short_now = false;
+        }
+        else if (!short_now || hold_seconds() <= 0.f)
+        {
+            short_now = lacksRoom(footprint);
+            room_for.reset();
+        }
+        else
+        {
+            const U64 spare = 1ull << 30;
+            const bool roomy = footprint == 0 || footprint + need + spare <= memoryLimitFor(footprint, availableBytes());
+            if (!roomy)
+            {
+                room_for.reset();
+            }
+            short_now = !(roomy && room_for.getElapsedTimeF32() >= hold_seconds());
+        }
         if (short_now != was_short)
         {
             LL_INFOS("LuminousHDRSnapshot") << (short_now ? "Short of room for a render at its size"
@@ -1632,7 +1815,8 @@ namespace LuminousHDRSnapshot
             const F64 pieces = (F64)piece * bytes_a_pixel + (F64)(256LL << 20) + (F64)llmax(shadow_bytes, 0LL) + whole;
             const F64 extra = eightBit(format) ? 7.0 : (format == TIFF16 ? 16.0 : 0.0);
             const F64 finish = whole + frame * (FINISH_BYTES_A_PIXEL + extra) + window * bytes_a_pixel + (F64)(256LL << 20)
-                             + (F64)LuminousMetalRender::readBytes(out_w, out_h, eightBit(format), format == EXR);
+                             + (F64)LuminousMetalRender::readBytes(out_w, out_h, eightBit(format), format == EXR)
+                             + (F64)printBytes(out_w, out_h, format);
             return (U64)llmax(pieces, finish);
         }
 
@@ -1782,6 +1966,238 @@ namespace LuminousHDRSnapshot
         }
     }
 
+    namespace
+    {
+        // A frame round the picture (the Portraits tab's Frame; LuminousPrintFrames), laid on the CPU after every
+        // effect, before the picture is kept, shown or written, the same in every format. The frame's painter for a
+        // picture of w x h, with the user's line of text; null without a frame.
+        std::unique_ptr<LuminousPrintFrames::Painter> framePainter(U32 frame, U32 w, U32 h)
+        {
+            static LLCachedControl<std::string> text(gSavedSettings, "LuminousInstaPrintText", "");
+            static LLCachedControl<std::string> font(gSavedSettings, "LuminousInstaPrintFont", "Bradley Hand");
+            return LuminousPrintFrames::painter(frame, w, h, text(), font());
+        }
+
+        void sayFramed(U32 frame, const LuminousPrintFrames::Layout& l)
+        {
+            // a camcorder's display lies on the picture, every other frame round it
+            LL_INFOS("LuminousHDRSnapshot") << LuminousPrintFrames::name(frame) << " " << l.width << "x" << l.height
+                                            << (frame == LuminousPrintFrames::CAMCORDER ? " on the " : " round the ") << l.pic_w << "x"
+                                            << l.pic_h << " picture" << LL_ENDL;
+        }
+
+        // An eight-bit picture (bottom row first, as images are) laid in its frame, in place of it; painter is kept
+        // for the PNG's clear copy (clearOutside).
+        bool frameEightBit(U32 frame, LLPointer<LLImageRaw>& raw, std::unique_ptr<LuminousPrintFrames::Painter>& painter,
+                           std::string& error)
+        {
+            const U32 w = (U32)raw->getWidth();
+            const U32 h = (U32)raw->getHeight();
+            const S32 c = raw->getComponents();
+            painter = framePainter(frame, w, h);
+            if (!painter)
+            {
+                return true;
+            }
+            const LuminousPrintFrames::Layout& l = painter->layout();
+            // The picture in each of the frame's places; a photo booth's strip has the pictures kept before it
+            // (takeAndSave) above it, each made this one's size if its render came out another
+            std::vector<const U8*> pictures(llmax(l.pictures, 1U), raw->getData());
+            for (size_t i = 0; sBooth.on && i < sBooth.eight.size() && i + 1 < pictures.size(); ++i)
+            {
+                LLPointer<LLImageRaw>& kept = sBooth.eight[i];
+                if (kept->getComponents() != c
+                    || ((kept->getWidth() != (S32)w || kept->getHeight() != (S32)h) && !kept->scale((S32)w, (S32)h)))
+                {
+                    error = "the photo booth's pictures could not be made one size";
+                    return false;
+                }
+                pictures[i] = kept->getData();
+            }
+            // made empty and allowed past 256 MB before its buffer is made
+            LLPointer<LLImageRaw> framed = new LLImageRaw;
+            framed->enableOverSize();
+            if (c < 3 || !framed->resize((U16)l.width, (U16)l.height, (S8)c)
+                || !LuminousPrintFrames::composeEightBit(*painter, pictures.data(), w, c, framed->getData()))
+            {
+                error = "not enough memory for the frame";
+                return false;
+            }
+            sayFramed(frame, l);
+            raw = framed;
+            return true;
+        }
+
+        // A framed picture's copy for a PNG: clear past the frame's shape (rounded corners), the frame's own colour
+        // where its edge crosses a pixel. Null for a rectangle, or when there is no room for it.
+        LLPointer<LLImageRaw> clearOutside(const LLPointer<LLImageRaw>& raw, const LuminousPrintFrames::Painter& painter)
+        {
+            const LuminousPrintFrames::Layout& l = painter.layout();
+            const S32 c = raw->getComponents();
+            if (!l.shaped || c < 3 || raw->getWidth() != (S32)l.width || raw->getHeight() != (S32)l.height)
+            {
+                return nullptr;
+            }
+            LLPointer<LLImageRaw> clear = new LLImageRaw;
+            clear->enableOverSize();
+            if (!clear->resize((U16)l.width, (U16)l.height, 4))
+            {
+                return nullptr;
+            }
+            LuminousPrintFrames::clearOutside(painter, raw->getData(), c, clear->getData());
+            return clear;
+        }
+
+        // The picture panel's copy of a framed picture shown (an eight-bit file's own picture, or a TIFF's or EXR's
+        // copy shown), for a frame whose shape is not a rectangle: RGBA, clear past the shape as the PNG is, its colour
+        // times its alpha for the panel's blending (clearShown). Made once the file is written, the render's own
+        // buffers gone. Null for a rectangle, or when there is no room for it: the picture itself is shown then.
+        LLPointer<LLImageRaw> shownClear(const LLPointer<LLImageRaw>& shown, const LuminousPrintFrames::Painter& painter)
+        {
+            const LuminousPrintFrames::Layout& l = painter.layout();
+            if (shown.isNull() || shown->isBufferInvalid() || !l.shaped || shown->getComponents() < 3
+                || shown->getWidth() != (S32)l.width || shown->getHeight() != (S32)l.height)
+            {
+                return nullptr;
+            }
+            LLPointer<LLImageRaw> clear = new LLImageRaw;
+            clear->enableOverSize();
+            if (!clear->resize((U16)l.width, (U16)l.height, 4))
+            {
+                LL_WARNS("LuminousHDRSnapshot") << "No memory to show the " << l.width << "x" << l.height
+                                                << " picture clear past its frame's shape; shown as sent on" << LL_ENDL;
+                return nullptr;
+            }
+            LuminousPrintFrames::clearShown(painter, shown->getData(), shown->getComponents(), clear->getData());
+            return clear;
+        }
+
+        // RGB floats (top row first), w x h, made to_w x to_h in place, each pixel between its four nearest; false
+        // without memory for it.
+        bool resizeFloat(std::vector<F32>& rgb, U32 w, U32 h, U32 to_w, U32 to_h)
+        {
+            if (w == to_w && h == to_h)
+            {
+                return true;
+            }
+            std::vector<F32> out;
+            try
+            {
+                out.resize((size_t)to_w * to_h * 3);
+            }
+            catch (const std::bad_alloc&)
+            {
+                return false;
+            }
+            for (U32 y = 0; y < to_h; ++y)
+            {
+                const F32 sy = llclamp(((F32)y + 0.5f) * (F32)h / (F32)to_h - 0.5f, 0.f, (F32)(h - 1));
+                const U32 y0 = (U32)sy;
+                const U32 y1 = llmin(y0 + 1, h - 1);
+                const F32 ty = sy - (F32)y0;
+                for (U32 x = 0; x < to_w; ++x)
+                {
+                    const F32 sx = llclamp(((F32)x + 0.5f) * (F32)w / (F32)to_w - 0.5f, 0.f, (F32)(w - 1));
+                    const U32 x0 = (U32)sx;
+                    const U32 x1 = llmin(x0 + 1, w - 1);
+                    const F32 tx = sx - (F32)x0;
+                    for (S32 k = 0; k < 3; ++k)
+                    {
+                        const F32 a0 = rgb[((size_t)y0 * w + x0) * 3 + k];
+                        const F32 a1 = rgb[((size_t)y0 * w + x1) * 3 + k];
+                        const F32 b0 = rgb[((size_t)y1 * w + x0) * 3 + k];
+                        const F32 b1 = rgb[((size_t)y1 * w + x1) * 3 + k];
+                        const F32 top = a0 + (a1 - a0) * tx;
+                        const F32 bottom = b0 + (b1 - b0) * tx;
+                        out[((size_t)y * to_w + x) * 3 + k] = top + (bottom - top) * ty;
+                    }
+                }
+            }
+            rgb.swap(out);
+            return true;
+        }
+
+        // A TIFF's or EXR's picture (RGB floats, top row first) laid in its frame, in place of it, and width and
+        // height made the whole's. light_scale: an EXR's, what its light is multiplied by when written, the frame then
+        // light divided by it; 0 for a TIFF's finished values. painter is kept for the copy shown (shownClear).
+        bool frameFloat(U32 frame, std::vector<F32>& picture, U32& width, U32& height, F32 light_scale,
+                        std::unique_ptr<LuminousPrintFrames::Painter>& painter, std::string& error)
+        {
+            painter = framePainter(frame, width, height);
+            if (!painter)
+            {
+                return true;
+            }
+            const LuminousPrintFrames::Layout& l = painter->layout();
+            // The picture in each of the frame's places; a photo booth's strip has the pictures kept before it
+            // (takeAndSave) above it, each made this one's size if its render came out another, an EXR's light
+            // brought to this one's scale so that each keeps its own exposure
+            std::vector<const F32*> pictures(llmax(l.pictures, 1U), picture.data());
+            for (size_t i = 0; sBooth.on && i < sBooth.light.size() && i + 1 < pictures.size(); ++i)
+            {
+                std::vector<F32>& kept = sBooth.light[i];
+                if (!resizeFloat(kept, sBooth.sizes[i * 2], sBooth.sizes[i * 2 + 1], width, height))
+                {
+                    error = "not enough memory for the photo booth's pictures";
+                    return false;
+                }
+                if (light_scale > 0.f && sBooth.scales[i] != light_scale)
+                {
+                    const F32 by = sBooth.scales[i] / light_scale;
+                    for (F32& v : kept)
+                    {
+                        v *= by;
+                    }
+                }
+                pictures[i] = kept.data();
+            }
+            std::vector<F32> framed;
+            try
+            {
+                framed.resize((size_t)l.width * l.height * 3);
+            }
+            catch (const std::bad_alloc&)
+            {
+                error = "not enough memory for the frame";
+                return false;
+            }
+            if (!LuminousPrintFrames::composeFloat(*painter, pictures.data(), width, light_scale, framed.data()))
+            {
+                error = "not enough memory for the frame";
+                return false;
+            }
+            sayFramed(frame, l);
+            picture.swap(framed);
+            width = l.width;
+            height = l.height;
+            return true;
+        }
+
+        U64 printBytes(U32 out_w, U32 out_h, EFormat format)
+        {
+            const U32 frame = printFrame();
+            if (frame == LuminousPrintFrames::NONE)
+            {
+                return 0;
+            }
+            // the whole beside the picture, its text's masks, and what is larger for being framed: an eight-bit
+            // file's encoding, a TIFF's or EXR's copy shown, and a PNG's copy clear past a shape that is not a
+            // rectangle, or the picture panel's (shownClear), as large, beside an eight-bit file's own picture
+            // (a TIFF's or EXR's is made once their floats have gone)
+            const LuminousPrintFrames::Layout l = LuminousPrintFrames::layout(frame, out_w, out_h);
+            const U64 whole = (U64)l.width * l.height;
+            const U64 more = whole - llmin(whole, (U64)l.pictures * l.pic_w * l.pic_h);
+            const U64 clear = l.shaped && eightBit(format) ? whole * 4 : 0;
+            // a photo booth's: the pictures still to be kept for its strip -- all but the last for a render to
+            // come, fewer once some are kept (those are in the viewer's memory already); none for a preview
+            const U32 kept = sBooth.on ? llmin(sBooth.shot, boothShots() - 1) : 0;
+            const U64 to_keep = frame == LuminousPrintFrames::PHOTO_BOOTH && !sPreview
+                ? (U64)(boothShots() - 1 - kept) * out_w * out_h * (eightBit(format) ? 3 : 12)
+                : 0;
+            return whole * (eightBit(format) ? 3 : 12) + more * 3 + l.text_bytes + clear + to_keep;
+        }
+    }
+
     bool takeAndSave(EFormat format, const std::string& path, std::string& error)
     {
         if (!LuminousPhotoMode::rendersAvailable())
@@ -1794,6 +2210,14 @@ namespace LuminousHDRSnapshot
         static LLCachedControl<U32> scale_setting(gSavedSettings, "LuminousSnapshotScale", 1);
         const bool custom = !sPreview && !sWindowSizeOnly && scale_setting() == 0;
         const F32 asked_scale = sPreview || sWindowSizeOnly ? 1.f : chosenScale(); // what fits may be less (below)
+        // A frame (the Portraits tab's): the picture in its shape (chosenSize), laid in it once every effect is on it
+        const U32 frame = printFrame();
+        // Another frame chosen while a photo booth's strip was being taken: this render in it, alone; a picture to
+        // be kept (takePicture) never goes into a strip
+        if (sBooth.on && (frame != LuminousPrintFrames::PHOTO_BOOTH || sKeep))
+        {
+            sBooth = Booth();
+        }
         static LLCachedControl<bool> smooth(gSavedSettings, "LuminousHDRSnapshotSmooth", true);
         static LLCachedControl<U32> frames_setting(gSavedSettings, "LuminousSnapshotFrames", 16);
         // A preview takes four: enough for smooth edges and hair.
@@ -1922,7 +2346,8 @@ namespace LuminousHDRSnapshot
         auto need_bytes = [&](const Sizes& z, U32 shadow) -> U64
         {
             const S64 need = (S64)((F64)z.render_w * z.render_h * bytes_a_pixel) + (256LL << 20) + shadow_bytes(z, shadow)
-                           + (S64)LuminousMetalRender::readBytes(z.out_w, z.out_h, eightBit(format), format == EXR);
+                           + (S64)LuminousMetalRender::readBytes(z.out_w, z.out_h, eightBit(format), format == EXR)
+                           + (S64)printBytes(z.out_w, z.out_h, format);
             return (U64)llmax(need, (S64)(256LL << 20));
         };
         // In pieces: the larger of the pieces' need and the finish's (piecesNeedBytes).
@@ -2233,6 +2658,10 @@ namespace LuminousHDRSnapshot
         sAverage = as_light && frames > 1
             && (LuminousMetal::metal() ? LuminousMetal::on(LuminousMetal::Effect::Accumulation) : gLuminousAverageProgram.isComplete());
         sAverageFrames = frames;
+        sCircuitPing.reset();
+        sCircuitService.reset();
+        sCircuitRender.reset();
+        sCircuitsKept = false;
         sRendering = true; // Metal: frames whose eight bits are never read skip rawSnapshot's read
         // Everything the frames change, put back once they are done, on
         // every way out -- an exception from inside a frame included, which
@@ -2257,6 +2686,11 @@ namespace LuminousHDRSnapshot
                 sArmed = false;
                 sAverage = false;
                 sRendering = false;
+                if (sCircuitsKept)
+                {
+                    sCircuitsKept = false;
+                    keepCircuits(true);
+                }
                 sShapedRender = false;
                 sAverageTarget.release();
                 // the effects' own targets, sized to the render: those drawn
@@ -2430,7 +2864,7 @@ namespace LuminousHDRSnapshot
                                                               LLSnapshotModel::SNAPSHOT_TYPE_COLOR, S32_MAX);
                         if (sProgress && rendered)
                         {
-                            LuminousPictureView::setProgress((F32)(index * frames + f + 1) / (F32)(count * frames + 1),
+                            showProgress((F32)(index * frames + f + 1) / (F32)(count * frames + 1),
                                                              llformat("Piece %d of %d, frame %d of %d", index + 1, count, f + 1, frames), true);
                         }
                         for (U32 unit = 0; unit < LL_NUM_TEXTURE_LAYERS; ++unit)
@@ -2439,6 +2873,7 @@ namespace LuminousHDRSnapshot
                         }
                         gGL.getTexUnit(0)->activate();
                         LLAppViewer::instance()->pingMainloopTimeout("LuminousHDRSnapshot");
+                        keepCircuits(false);
                     }
                     if (!rendered || !sCaptureError.empty() || sPiecesStored != stored + 1)
                     {
@@ -2454,7 +2889,7 @@ namespace LuminousHDRSnapshot
             peak_footprint = llmax(peak_footprint, footprintBytes());
             if (sProgress)
             {
-                LuminousPictureView::setProgress((F32)(count * frames) / (F32)(count * frames + 1), "Finishing", true);
+                showProgress((F32)(count * frames) / (F32)(count * frames + 1), "Finishing", true);
             }
             const F64 extra = eightBit(format) ? 7.0 : (format == TIFF16 ? 16.0 : 0.0);
             const U64 finish_need = (U64)((F64)render_w * render_h * (FINISH_BYTES_A_PIXEL + extra))
@@ -2513,7 +2948,7 @@ namespace LuminousHDRSnapshot
             if (sProgress && rendered)
             {
                 // how far, shown at once: the main loop waits for the render
-                LuminousPictureView::setProgress((F32)(f + 1) / (F32)frames,
+                showProgress((F32)(f + 1) / (F32)frames,
                                                  frames > 1 ? llformat("Rendering %d of %d", f + 1, frames) : std::string("Rendering"), true);
             }
             if (rendered && eightBit(format) && frames > 1 && !sAverage && !raw->isBufferInvalid())
@@ -2555,6 +2990,7 @@ namespace LuminousHDRSnapshot
             }
             gGL.getTexUnit(0)->activate();
             LLAppViewer::instance()->pingMainloopTimeout("LuminousHDRSnapshot");
+            keepCircuits(false);
         }
         peak_footprint = llmax(peak_footprint, footprintBytes());
 #if LL_RHI_METAL
@@ -2665,10 +3101,26 @@ namespace LuminousHDRSnapshot
                 error = "not enough memory to scale the picture";
                 return false;
             }
+            // A photo booth's picture before the last: kept for the strip, laid round all four after the last
+            if (sBooth.on && sBooth.shot + 1 < boothShots())
+            {
+                sBooth.eight.push_back(raw);
+                ++sBooth.shot;
+                LL_INFOS("LuminousHDRSnapshot") << "Photo booth: picture " << sBooth.shot << " of " << boothShots() << ", "
+                                                << raw->getWidth() << "x" << raw->getHeight() << ", kept" << LL_ENDL;
+                return true;
+            }
+            // A frame: the framed picture from here on -- the file, the picture shown and what is sent on
+            std::unique_ptr<LuminousPrintFrames::Painter> painter;
+            if (frame != LuminousPrintFrames::NONE && !frameEightBit(frame, raw, painter, error))
+            {
+                return false;
+            }
             if (sKeep)
             {
                 *sKeep = raw;
-                LL_INFOS("LuminousHDRSnapshot") << "Picture " << out_w << "x" << out_h << ", " << frames << " frames" << LL_ENDL;
+                LL_INFOS("LuminousHDRSnapshot") << "Picture " << raw->getWidth() << "x" << raw->getHeight() << ", " << frames
+                                                << " frames" << LL_ENDL;
                 return true;
             }
             if (sShow)
@@ -2677,7 +3129,7 @@ namespace LuminousHDRSnapshot
             }
             if (sProgress)
             {
-                LuminousPictureView::setProgress(1.f, "Saving...", true);
+                showProgress(1.f, "Saving...", true);
             }
             LLPointer<LLImageFormatted> file;
             if (format == JPEG8)
@@ -2696,14 +3148,28 @@ namespace LuminousHDRSnapshot
             }
             file->enableOverSize();
             LLTimer timer;
-            if (!file->encode(raw, 0.f) || !file->save(path))
+            // a framed PNG clear past its frame's shape (an Insta print's, a slide's or a cabinet card's rounded
+            // corners); every other file as the picture is
+            LLPointer<LLImageRaw> written = raw;
+            if (painter && format != JPEG8 && format != BMP8)
+            {
+                if (LLPointer<LLImageRaw> clear = clearOutside(raw, *painter))
+                {
+                    written = clear;
+                }
+            }
+            if (!file->encode(written, 0.f) || !file->save(path))
             {
                 error = "could not write " + path;
                 return false;
             }
             LL_INFOS("LuminousHDRSnapshot") << (format == JPEG8 ? "JPEG " : format == BMP8 ? "BMP " : "PNG ")
-                                            << out_w << "x" << out_h << ", " << frames << " frames, written in "
+                                            << raw->getWidth() << "x" << raw->getHeight() << ", " << frames << " frames, written in "
                                             << timer.getElapsedTimeF32().value() << " s: " << path << LL_ENDL;
+            if (sShowFrame && sShow && painter && painter->layout().shaped)
+            {
+                *sShowFrame = std::move(painter); // the picture shown clear past the frame's shape (saveTo)
+            }
             return true;
         }
 
@@ -2798,6 +3264,27 @@ namespace LuminousHDRSnapshot
             return false;
         }
         sFrame = Frame();
+        // A photo booth's picture before the last: kept for the strip, with its size and an EXR's scale
+        if (sBooth.on && sBooth.shot + 1 < boothShots())
+        {
+            sBooth.light.push_back(std::move(picture));
+            sBooth.sizes.push_back(out_w);
+            sBooth.sizes.push_back(out_h);
+            sBooth.scales.push_back(llmax(picture_scale, 1e-6f));
+            ++sBooth.shot;
+            LL_INFOS("LuminousHDRSnapshot") << "Photo booth: picture " << sBooth.shot << " of " << boothShots() << ", " << out_w
+                                            << "x" << out_h << ", kept" << LL_ENDL;
+            return true;
+        }
+        // A frame: the framed picture is shown and written in the picture's place
+        U32 file_w = out_w;
+        U32 file_h = out_h;
+        std::unique_ptr<LuminousPrintFrames::Painter> painter;
+        if (frame != LuminousPrintFrames::NONE
+            && !frameFloat(frame, picture, file_w, file_h, format == EXR ? llmax(picture_scale, 1e-6f) : 0.f, painter, error))
+        {
+            return false;
+        }
 
         if (sShow)
         {
@@ -2809,19 +3296,19 @@ namespace LuminousHDRSnapshot
             // file is still written, and the overlay keeps it to download.
             LLPointer<LLImageRaw> shown = new LLImageRaw;
             shown->enableOverSize();
-            if (!shown->resize((U16)out_w, (U16)out_h, 3))
+            if (!shown->resize((U16)file_w, (U16)file_h, 3))
             {
-                LL_WARNS("LuminousHDRSnapshot") << "No memory for the " << out_w << "x" << out_h
+                LL_WARNS("LuminousHDRSnapshot") << "No memory for the " << file_w << "x" << file_h
                                                 << " picture to show; only the file is kept" << LL_ENDL;
             }
             else
             {
                 U8* data = shown->getData();
-                for (U32 y = 0; y < out_h; ++y)
+                for (U32 y = 0; y < file_h; ++y)
                 {
-                    const F32* src = &picture[(size_t)y * out_w * 3];
-                    U8* dst = data + (size_t)(out_h - 1 - y) * out_w * 3;
-                    for (U32 i = 0; i < out_w * 3; ++i)
+                    const F32* src = &picture[(size_t)y * file_w * 3];
+                    U8* dst = data + (size_t)(file_h - 1 - y) * file_w * 3;
+                    for (U32 i = 0; i < file_w * 3; ++i)
                     {
                         F32 v = src[i];
                         if (format == EXR)
@@ -2838,18 +3325,22 @@ namespace LuminousHDRSnapshot
 
         if (sProgress)
         {
-            LuminousPictureView::setProgress(1.f, "Saving...", true);
+            showProgress(1.f, "Saving...", true);
         }
-        const bool written = format == EXR ? writeEXR(path, out_w, out_h, picture, picture_scale)
-                                           : writeTIFF16(path, out_w, out_h, picture);
+        const bool written = format == EXR ? writeEXR(path, file_w, file_h, picture, picture_scale)
+                                           : writeTIFF16(path, file_w, file_h, picture);
         if (!written)
         {
             error = "could not write " + path;
             return false;
         }
-        LL_INFOS("LuminousHDRSnapshot") << (format == EXR ? "EXR" : "16-bit TIFF") << " " << out_w << "x" << out_h
+        LL_INFOS("LuminousHDRSnapshot") << (format == EXR ? "EXR" : "16-bit TIFF") << " " << file_w << "x" << file_h
                                         << " from " << frames << " frames of " << render_w << "x" << render_h << ", exposure " << sExposure
                                         << ": " << path << LL_ENDL;
+        if (sShowFrame && sShow && sShow->notNull() && painter && painter->layout().shaped)
+        {
+            *sShowFrame = std::move(painter); // the copy shown clear past the frame's shape (saveTo)
+        }
         return true;
     }
 
@@ -3182,10 +3673,66 @@ namespace LuminousHDRSnapshot
         height = llmax(height, (width + 19) / 20);
     }
 
+    U32 printFrame()
+    {
+        static LLCachedControl<U32> chosen(gSavedSettings, "LuminousPrintFrame", 0);
+        static LLCachedControl<bool> insta_print(gSavedSettings, "LuminousInstaPrint", false);
+        // 0.9.4's Insta print switch counts while no frame is chosen; a frame not made yet lays none
+        const U32 frame = chosen() != LuminousPrintFrames::NONE
+                              ? (U32)chosen()
+                              : (insta_print() ? (U32)LuminousPrintFrames::INSTA_PRINT : (U32)LuminousPrintFrames::NONE);
+        return LuminousPrintFrames::built(frame) ? frame : (U32)LuminousPrintFrames::NONE;
+    }
+
+    bool shapeStands()
+    {
+        static LLCachedControl<S32> aspect(gSavedSettings, "LuminousSnapshotAspect", 0);
+        static LLCachedControl<bool> portrait(gSavedSettings, "LuminousSnapshotPortrait", false);
+        if (aspect() == SHAPE_FREE)
+        {
+            U32 w, h;
+            freeSize(w, h);
+            return h > w;
+        }
+        return portrait();
+    }
+
+    S32 frameShape()
+    {
+        const F32 forced = LuminousPrintFrames::forcedAspect(printFrame());
+        if (forced <= 0.f)
+        {
+            return -1;
+        }
+        for (S32 shape = SHAPE_SQUARE; shape < SHAPE_FREE; ++shape)
+        {
+            if (std::fabs(shapeAspect(shape, false) - forced) < 0.001f)
+            {
+                return shape;
+            }
+        }
+        return -1;
+    }
+
+    void framedSize(U32 width, U32 height, U32& whole_w, U32& whole_h)
+    {
+        const LuminousPrintFrames::Layout l = LuminousPrintFrames::layout(printFrame(), width, height);
+        whole_w = l.width;
+        whole_h = l.height;
+    }
+
     F32 chosenAspect()
     {
         static LLCachedControl<S32> aspect(gSavedSettings, "LuminousSnapshotAspect", 0);
         static LLCachedControl<bool> portrait(gSavedSettings, "LuminousSnapshotPortrait", false);
+        // a frame's own shape (Insta print's square, a slide's 3:2), standing where the Render tab's shape stands and
+        // the frame turns
+        const U32 frame = printFrame();
+        const F32 forced = LuminousPrintFrames::forcedAspect(frame);
+        if (forced > 0.f)
+        {
+            return LuminousPrintFrames::turns(frame) && shapeStands() ? 1.f / forced : forced;
+        }
         return shapeAspect(aspect(), portrait());
     }
 
@@ -3199,9 +3746,20 @@ namespace LuminousHDRSnapshot
         return llclamp(aspect, 0.05f, 20.f);
     }
 
+    namespace
+    {
+        // The picture no larger than its frame allows: each side of the whole within the GPU's largest texture
+        // (Insta print's square at most 12100 on a 16384 GPU).
+        void fitForFrame(U32& width, U32& height)
+        {
+            LuminousPrintFrames::fit(printFrame(), width, height, largestSide());
+        }
+    }
+
     void pictureSize(F32 scale, U32& width, U32& height)
     {
         pictureSizeIn(chosenAspect(), scale, width, height);
+        fitForFrame(width, height);
     }
 
     U32 largestSide()
@@ -3213,7 +3771,18 @@ namespace LuminousHDRSnapshot
     {
         static LLCachedControl<S32> aspect(gSavedSettings, "LuminousSnapshotAspect", 0);
         static LLCachedControl<bool> portrait(gSavedSettings, "LuminousSnapshotPortrait", false);
-        sizeFor(aspect(), portrait(), width, height);
+        const S32 forced = frameShape();
+        if (forced >= 0)
+        {
+            // the frame's shape (Insta print's square, a slide's 3:2 lying or standing), at Custom the long side
+            // (Free's too), the shape setting left as it is
+            sizeFor(forced, LuminousPrintFrames::turns(printFrame()) && shapeStands(), width, height);
+        }
+        else
+        {
+            sizeFor(aspect(), portrait(), width, height);
+        }
+        fitForFrame(width, height);
     }
 
     F32 chosenScale()
@@ -3257,7 +3826,10 @@ namespace LuminousHDRSnapshot
         {
             chosenSize(w, h);
         }
-        return (F32)w / (F32)llmax(h, 1U);
+        // with a frame, the whole's
+        U32 whole_w, whole_h;
+        framedSize(w, h, whole_w, whole_h);
+        return (F32)whole_w / (F32)llmax(whole_h, 1U);
     }
 
     bool previewing()

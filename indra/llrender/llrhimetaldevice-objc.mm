@@ -241,6 +241,7 @@ namespace
         caps.compute = true;
         caps.computePasses = true;  // MTL4ComputeCommandEncoder; the encoder's compute passes
         caps.nativePrograms = true; // MTL4Compiler from source (llrhimetalnative-objc.mm)
+        caps.bcEncode = caps.bcCompression; // <Luminous/> a compute kernel of the backend's own (llrhimetalbc7-objc.mm)
         caps.textures3D = true;     // MTLTextureType3D
         caps.spatialUpscaler = metalSpatialUpscaler(device); // MetalFX's MTL4FXSpatialScaler
         caps.temporalUpscaler = metalTemporalUpscaler(device, caps.temporalMinScale, caps.temporalMaxScale);
@@ -448,6 +449,15 @@ MetalDevice::~MetalDevice()
     mDepthStencils.clear();
     mSamplers.clear();
     mDefaultTextures = {};
+    // <Luminous> The BC7 checks still waiting and the fallbacks not taken hold textures and block buffers; the
+    // encoder's pipelines and library go before the native caches, so all of their releases come before releaseAll()
+    mBC7Checks.clear();
+    mBC7Fallbacks.clear();
+    mBC5Pipeline = nullptr;
+    mBC7TwoPipeline = nullptr;
+    mBC7Pipeline = nullptr;
+    mBC7Library = nullptr; // ~MetalNativeLibrary takes mNativeMutex itself: not under the lock below
+    // </Luminous>
     mPipelines.clear();
     {
         // The native pipelines hand their states to the lifecycle as the translated ones do.
@@ -3121,6 +3131,15 @@ API_AVAILABLE(macos(26.0)) std::string metalMemoryCensus(Device& device, size_t 
     return "allocated " + std::to_string(U64(metal.mtlDevice().currentAllocatedSize) / (1024 * 1024)) + " MB, resident set "
            + std::to_string(resident / (1024 * 1024)) + " MB, releases waiting " + std::to_string(metal.lifecycle().pendingReleases())
            + ": " + groups;
+}
+
+API_AVAILABLE(macos(26.0)) U64 metalAllocatedBytes(Device& device)
+{
+    if (device.backend() != BackendType::Metal)
+    {
+        return 0;
+    }
+    return U64(static_cast<MetalDevice&>(device).mtlDevice().currentAllocatedSize);
 }
 
 std::string metalTestFault()

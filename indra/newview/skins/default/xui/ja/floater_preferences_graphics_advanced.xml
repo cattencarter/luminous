@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <floater name="prefs_graphics_advanced" title="高度なグラフィック設定">
+	<string name="texture_compression_metal_tip">Metal：テクスチャを高品質な BC7 で保持します（PBR マテリアルのノーマルマップは BC5）。テクスチャメモリは約 4 分の 1 になります。圧縮が目立つテクスチャは圧縮されません。</string> <!-- <Luminous/> -->
 	<!-- This block shows Advanced Settings -->
 	<text name="GeneralText">
 		全般

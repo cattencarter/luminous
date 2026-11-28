@@ -117,6 +117,8 @@
 		<!-- Preferences > Graphics > Hardware Settings: Preview resolution and MetalFX upscaling -->
 		<string>LuminousPhotoLiveScale</string>
 		<string>LuminousMetalFXTemporal</string>
+		<!-- the texture compression checkbox while Metal runs (RenderCompressTextures above is OpenGL's) -->
+		<string>LuminousMetalTextureCompression</string>
 		<!-- </Luminous> -->
 	</array>
 </llsd>

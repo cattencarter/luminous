@@ -93,6 +93,120 @@ vec3 luminousWornFromSrgb(vec3 c)
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
 
+// Gradient noise, about 0 .. 1 (0.5 on average): a turned slope at each corner of the grid, so its shapes do not line
+// up with the grid as the value noise's do.
+float luminousWornGNoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float a00 = luminousWornHash(i) * 6.2831853;
+    float a10 = luminousWornHash(i + vec2(1.0, 0.0)) * 6.2831853;
+    float a01 = luminousWornHash(i + vec2(0.0, 1.0)) * 6.2831853;
+    float a11 = luminousWornHash(i + vec2(1.0, 1.0)) * 6.2831853;
+    float n00 = dot(vec2(cos(a00), sin(a00)), f);
+    float n10 = dot(vec2(cos(a10), sin(a10)), f - vec2(1.0, 0.0));
+    float n01 = dot(vec2(cos(a01), sin(a01)), f - vec2(0.0, 1.0));
+    float n11 = dot(vec2(cos(a11), sin(a11)), f - vec2(1.0, 1.0));
+    return 0.5 + 0.7 * mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y);
+}
+
+// octaves of it, each turned about 37 degrees from the last so that no grid shows; about 0 .. 1
+float luminousWornGFbm(vec2 p, int octaves)
+{
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    for (int i = 0; i < octaves; ++i)
+    {
+        sum += amp * luminousWornGNoise(p);
+        norm += amp;
+        p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.07 + vec2(17.1, 9.7);
+        amp *= 0.5;
+    }
+    return sum / norm;
+}
+
+// how far q lies inside the picture's rounded edge, in picture heights (negative outside)
+float luminousWornInside(vec2 q, vec2 half_size, float corner)
+{
+    vec2 dq = abs(q) - (half_size - corner);
+    return -(length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0) - corner);
+}
+
+// Flakes of the picture chipped off near its worn edge, at three sizes: each a turned, stretched and warped blob,
+// more of them and larger nearer the edge. w is the (warped) place in picture heights, the edge worn in to band.
+// How much of the paper shows, 0 .. 1.
+float luminousWornChips(vec2 w, vec2 half_size, float corner, float band, float amt, float px, vec2 o)
+{
+    float cover = 0.0;
+    for (int k = 0; k < 3; ++k)
+    {
+        float fk = float(k);
+        float cells = k == 0 ? 70.0 : (k == 1 ? 170.0 : 420.0);
+        float r_min = k == 0 ? 0.22 : (k == 1 ? 0.18 : 0.15);
+        float r_max = k == 0 ? 0.45 : (k == 1 ? 0.42 : 0.38);
+        float chance = k == 0 ? 0.55 : (k == 1 ? 0.5 : 0.6);
+        float reach = k == 0 ? 0.9 : 0.6;
+        vec2 g = (w + o * 0.013) * cells;
+        vec2 cell = floor(g);
+        for (int y = -1; y <= 1; ++y)
+        {
+            for (int x = -1; x <= 1; ++x)
+            {
+                vec2 id = cell + vec2(float(x), float(y));
+                vec2 pt = id + 0.15 + 0.7 * luminousWornHash2(id + vec2(3.1, 1.7) * fk);
+                // fewer the farther the flake's middle lies in from the edge
+                float d_in = max(luminousWornInside(pt / cells - o * 0.013, half_size, corner) - band * 0.55, 0.0);
+                float p = chance * min(amt, 1.5) * exp(-d_in / (band * reach + 1e-5));
+                if (luminousWornHash(id + vec2(7.7, 2.3) * fk) >= p)
+                {
+                    continue;
+                }
+                float ang = luminousWornHash(id + vec2(5.3 * fk, 9.1)) * 3.14159;
+                float an = 0.55 + 0.9 * luminousWornHash(id + vec2(11.1, 4.4 * fk));
+                vec2 d = g - pt + (vec2(luminousWornGNoise(g * 2.3 + vec2(5.1 * fk, 0.0)),
+                                        luminousWornGNoise(g * 2.3 + vec2(40.0, 3.3 * fk))) - 0.5) * 0.55;
+                vec2 r = vec2(cos(ang) * d.x - sin(ang) * d.y, sin(ang) * d.x + cos(ang) * d.y);
+                r = vec2(r.x * an, r.y / an);
+                float shape = max(abs(r.x), abs(r.y)) * 0.35 + length(r) * 0.65;
+                float wobble = 0.8 + 0.4 * luminousWornGNoise(vec2(atan(r.y, r.x) * 1.3 + id.x * 3.7, id.y * 2.9 + fk));
+                float radius = mix(r_min, r_max, luminousWornHash(id + vec2(13.1, 6.6 * fk))) * wobble;
+                float a = px * cells;
+                cover = max(cover, 1.0 - smoothstep(radius - a, radius + a, shape));
+            }
+        }
+    }
+    return cover;
+}
+
+// the distance to the second nearest of a jittered grid's points less that to the nearest: small along the borders
+// between them, the cracks
+float luminousWornCrackEdge(vec2 p)
+{
+    vec2 cell = floor(p);
+    float f1 = 9.0;
+    float f2 = 9.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            vec2 id = cell + vec2(float(x), float(y));
+            float d = length(p - (id + luminousWornHash2(id)));
+            if (d < f1)
+            {
+                f2 = f1;
+                f1 = d;
+            }
+            else
+            {
+                f2 = min(f2, d);
+            }
+        }
+    }
+    return f2 - f1;
+}
+
 // Specks on a grid of cells, at most one in each: its place, size, depth
 // and whether it is light (dust on the negative) or dark (on the print)
 // from the cell's hash. How much of a light (x) and a dark (y) speck covers
@@ -256,23 +370,36 @@ vec3 luminousWorn(vec3 c, vec2 frame_uv, vec2 res)
 
     if (edges > 0.0)
     {
-        // the picture worn off at the edges and, more, the rounded corners:
-        // the paper shows, along a ragged line and in flecks near it
-        float corner = 0.03 * edges;
+        // the picture worn off at the edges and, more, the rounded corners: a torn, ragged line (warped, six
+        // turned octaves), cut sharp; flakes chipped off near it; faint broken cracks; a faint dirty line along it
         vec2 half_size = vec2(0.5 * picture_aspect, 0.5);
-        vec2 dq = abs(q) - (half_size - corner);
-        float inside = -(length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0) - corner); // from the rounded edge, inward
+        float corner = 0.008 + 0.03 * edges;
         // worn in stretches, hardly at all between, and most at the corners
-        float stretch = smoothstep(0.35, 0.75, luminousWornNoise(q * 4.0 + o + 90.0));
-        float at_corner = 1.0 - smoothstep(0.0, 0.2, length(half_size - abs(q)));
-        float band = (0.003 + 0.012 * edges) * (0.15 + 0.85 * stretch + 1.5 * at_corner);
-        if (inside < band * 3.0)
+        float stretch = smoothstep(0.32, 0.8, luminousWornGFbm(q * 2.6 + o + 90.0, 2));
+        float at_corner = 1.0 - smoothstep(0.0, 0.22, length(half_size - abs(q)));
+        float amt = edges * (0.15 + 0.85 * stretch + 1.4 * at_corner);
+        float band = 0.002 + 0.016 * amt; // how far in the wear reaches, in picture heights
+        if (luminousWornInside(q, half_size, corner) < band * 7.5 + 4.0 * px)
         {
-            float ragged = (luminousWornFbm(q * 70.0 + o + 60.0) - 0.5) * band * 1.5;
-            float wear = 1.0 - smoothstep(0.0, band, inside + ragged);
-            float fleck = smoothstep(0.68, 0.74, luminousWornNoise(q * 260.0 + o + 80.0));
-            wear = max(wear, fleck * (1.0 - smoothstep(band, band * 3.0, inside)) * 0.7);
-            s = mix(s, LUMINOUS_WORN_BARE, clamp(wear, 0.0, 1.0) * 0.9);
+            vec2 w = q + (vec2(luminousWornGFbm(q * 22.0 + o + 11.0, 3), luminousWornGFbm(q * 22.0 + o + 23.0, 3)) - 0.5)
+                         * band * 1.6;
+            float rag = (luminousWornGFbm(w * 40.0 + o + 60.0, 6) - 0.5) * band * 2.0;
+            float line = luminousWornInside(w, half_size, corner) - band * 0.55 + rag; // below 0: worn off
+            if (line < band * 5.0 + 2.0 * px)
+            {
+                float lost = 1.0 - smoothstep(-0.8 * px, 0.8 * px, line);
+                float flakes = luminousWornChips(w, half_size, corner, band, amt, px, o);
+                vec2 c = q * 150.0 + o + 300.0;
+                c += (vec2(luminousWornGFbm(c * 0.6, 3), luminousWornGFbm(c * 0.6 + vec2(9.0, 0.0), 3)) - 0.5) * 1.2;
+                float crack = 1.0 - smoothstep(0.0, 1.2 * px * 150.0, luminousWornCrackEdge(c));
+                crack *= smoothstep(0.55, 0.7, luminousWornGNoise(q * 90.0 + o + 400.0));
+                crack *= (1.0 - smoothstep(0.0, band * 4.0, line)) * clamp(amt * 0.8, 0.0, 1.0) * (0.3 + 0.7 * at_corner);
+                float wear = max(max(lost, flakes * 0.95), crack * 0.45);
+                float dirt = smoothstep(-1.5 * px, 0.0, line) * (1.0 - smoothstep(0.0, 5.0 * px, line))
+                             * clamp(amt, 0.0, 1.0) * 0.25;
+                s *= 1.0 - dirt;
+                s = mix(s, LUMINOUS_WORN_BARE, clamp(wear, 0.0, 1.0) * 0.93);
+            }
         }
     }
 

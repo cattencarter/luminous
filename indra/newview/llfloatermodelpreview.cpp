@@ -576,6 +576,14 @@ void LLFloaterModelPreview::loadModel(S32 lod, const std::string& file_name, boo
 
 void LLFloaterModelPreview::onClickCalculateBtn()
 {
+    // <Luminous> One fee check, upload or decomposition at a time: two fee
+    // checks at once (or one beside Analyze) wrote the same models.
+    if (isComputing())
+    {
+        LL_INFOS("MeshUpload") << "Calculate refused: a fee check, an upload or a decomposition still runs." << LL_ENDL;
+        return;
+    }
+    // </Luminous>
     clearLogTab();
     addStringToLog("Calculating model data.", false);
     mModelPreview->rebuildUploadData();
@@ -595,6 +603,7 @@ void LLFloaterModelPreview::onClickCalculateBtn()
                           upload_skinweights, upload_joint_positions, lock_scale_if_joint_position,
                           mUploadModelUrl, mDestinationFolderId, false,
                           getWholeModelFeeObserverHandle());
+    mUploadPending = true; // <Luminous/>
 
     toggleCalculateButton(false);
     mUploadBtn->setEnabled(false);
@@ -907,6 +916,7 @@ void LLFloaterModelPreview::draw()
     }
 
     mModelPreview->update();
+    updateComputingState(); // <Luminous/>
 
     if (!mModelPreview->mLoading)
     {
@@ -1122,6 +1132,14 @@ void LLFloaterModelPreview::onPhysicsStageExecute(LLUICtrl* ctrl, void* data)
             LL_INFOS() << "Decomposition request still pending." << LL_ENDL;
             return;
         }
+
+        // <Luminous> The fee check or upload reads the physics models.
+        if (sInstance->mUploadPending)
+        {
+            LL_INFOS("MeshUpload") << "Decomposition refused: a fee check or an upload still runs." << LL_ENDL;
+            return;
+        }
+        // </Luminous>
 
         if (sInstance->mModelPreview)
         {
@@ -1911,6 +1929,13 @@ void LLFloaterModelPreview::onUpload(void* user_data)
     assert_main_thread();
 
     LLFloaterModelPreview* mp = (LLFloaterModelPreview*) user_data;
+    // <Luminous> One fee check, upload or decomposition at a time
+    if (mp->isComputing())
+    {
+        LL_INFOS("MeshUpload") << "Upload refused: a fee check, an upload or a decomposition still runs." << LL_ENDL;
+        return;
+    }
+    // </Luminous>
     mp->clearLogTab();
 
     mp->mUploadBtn->setEnabled(false);
@@ -1934,6 +1959,7 @@ void LLFloaterModelPreview::onUpload(void* user_data)
                           upload_skinweights, upload_joint_positions, lock_scale_if_joint_position,
                           mp->mUploadModelUrl, mp->mDestinationFolderId,
                           true, LLHandle<LLWholeModelFeeObserver>(), mp->getWholeModelUploadObserverHandle());
+    mp->mUploadPending = true; // <Luminous/>
 }
 
 
@@ -1988,6 +2014,13 @@ void LLFloaterModelPreview::toggleCalculateButton()
 
 void LLFloaterModelPreview::modelUpdated(bool calculate_visible)
 {
+    // <Luminous> A status update during a fee check or upload: its end runs
+    // one again instead of giving back the state from before it.
+    if (mUploadPending)
+    {
+        mModelUpdatedWhileUploading = true;
+    }
+    // </Luminous>
     mModelPhysicsFee.clear();
     toggleCalculateButton(calculate_visible);
 }
@@ -2032,6 +2065,90 @@ void LLFloaterModelPreview::toggleCalculateButton(bool visible)
         childSetTextArg("physics_breakdown", "[PHU]", dashes);
     }
 }
+
+// <Luminous> From draw(): while a fee check, an upload or a decomposition
+// runs, Calculate and Upload stay off whatever else enables them (the
+// preview's status update, refresh(), toggleCalculateButton()), and while a
+// fee check or an upload runs, so do the physics stage buttons.
+// When a fee check or an upload starts, the buttons' state is kept and given
+// back when it ends. The preview's status update is not run for it: it ends
+// with the "model updated" signal, which drops the fee just received and
+// shows Calculate again.
+// When a decomposition ends, its hulls have changed the physics, so the status
+// update runs (it shows Analyze again, and Calculate for a new fee).
+static const char* const sStageButtons[3] = { "Analyze", "Decompose", "Simplify" };
+
+void LLFloaterModelPreview::updateComputingState()
+{
+    const bool uploading = mUploadPending;
+    const bool decomposing = !mCurRequest.empty();
+
+    if (uploading != mWasUploading)
+    {
+        mWasUploading = uploading;
+        if (uploading)
+        {
+            mCalcEnabledBefore = mCalculateBtn->getEnabled();
+            for (S32 i = 0; i < 3; ++i)
+            {
+                LLView* stage = findChild<LLView>(sStageButtons[i]);
+                mStageEnabledBefore[i] = stage && stage->getEnabled();
+            }
+        }
+        else if (!mModelUpdatedWhileUploading)
+        {
+            // Nothing changed during it: the state from before it.
+            mCalculateBtn->setEnabled(mCalcEnabledBefore && (!mModelPreview || mModelPreview->mModelNoErrors));
+            for (S32 i = 0; i < 3; ++i)
+            {
+                if (LLView* stage = findChild<LLView>(sStageButtons[i]))
+                {
+                    stage->setEnabled(mStageEnabledBefore[i]);
+                }
+            }
+            mUploadBtn->setEnabled(isModelUploadAllowed());
+        }
+    }
+
+    // The model changed during a fee check or upload (an edit ran the status
+    // update, which dropped the fee and kept the physics controls off): once
+    // it has ended and no load or file picker is open, the status update sets
+    // everything again for the model as it is now. Not tied to the edge: a
+    // cancelled file picker or a parse error ends a load without one.
+    if (mModelUpdatedWhileUploading && !uploading && mModelPreview && !mModelPreview->mLoading)
+    {
+        mModelUpdatedWhileUploading = false;
+        mModelPreview->updateStatusMessages();
+        mUploadBtn->setEnabled(isModelUploadAllowed());
+    }
+
+    if (decomposing != mWasDecomposing && mModelPreview && !mModelPreview->mLoading)
+    {
+        mWasDecomposing = decomposing;
+        if (!decomposing)
+        {
+            mModelPreview->updateStatusMessages();
+            mUploadBtn->setEnabled(isModelUploadAllowed());
+        }
+    }
+
+    if (uploading || decomposing)
+    {
+        mCalculateBtn->setEnabled(false);
+        mUploadBtn->setEnabled(false);
+    }
+    if (uploading)
+    {
+        for (S32 i = 0; i < 3; ++i)
+        {
+            if (LLView* stage = findChild<LLView>(sStageButtons[i]))
+            {
+                stage->setEnabled(false);
+            }
+        }
+    }
+}
+// </Luminous>
 
 void LLFloaterModelPreview::onLoDSourceCommit(S32 lod)
 {
@@ -2117,10 +2234,23 @@ void LLFloaterModelPreview::clearLogTab()
 
 void LLFloaterModelPreview::onModelPhysicsFeeReceived(const LLSD& result, std::string upload_url)
 {
+    // <Luminous> Main thread (LLMeshUploadThread::notifyObservers)
+    assert_main_thread();
+    mUploadPending = false;
+    // </Luminous>
     mModelPhysicsFee = result;
     mModelPhysicsFee["url"] = upload_url;
 
-    doOnIdleOneTime(boost::bind(&LLFloaterModelPreview::handleModelPhysicsFeeReceived,this));
+    // <Luminous> by handle: the floater may be closed before the idle call
+    LLHandle<LLFloaterModelPreview> handle(getDerivedHandle<LLFloaterModelPreview>());
+    doOnIdleOneTime([handle]()
+        {
+            if (LLFloaterModelPreview* floater = handle.get())
+            {
+                floater->handleModelPhysicsFeeReceived();
+            }
+        });
+    // </Luminous>
 }
 
 void LLFloaterModelPreview::handleModelPhysicsFeeReceived()
@@ -2155,12 +2285,25 @@ void LLFloaterModelPreview::handleModelPhysicsFeeReceived()
 
 void LLFloaterModelPreview::setModelPhysicsFeeErrorStatus(S32 status, const std::string& reason, const LLSD& result)
 {
+    // <Luminous> Main thread (LLMeshUploadThread::notifyObservers)
+    assert_main_thread();
+    mUploadPending = false;
+    // </Luminous>
     std::ostringstream out;
     out << "LLFloaterModelPreview::setModelPhysicsFeeErrorStatus(" << status;
     out << " : " << reason << ")";
     LL_WARNS() << out.str() << LL_ENDL;
     LLFloaterModelPreview::addStringToLog(out, false);
-    doOnIdleOneTime(boost::bind(&LLFloaterModelPreview::toggleCalculateButton, this, true));
+    // <Luminous> by handle: the floater may be closed before the idle call
+    LLHandle<LLFloaterModelPreview> handle(getDerivedHandle<LLFloaterModelPreview>());
+    doOnIdleOneTime([handle]()
+        {
+            if (LLFloaterModelPreview* floater = handle.get())
+            {
+                floater->toggleCalculateButton(true);
+            }
+        });
+    // </Luminous>
 
     if (result.has("upload_price"))
     {
@@ -2178,6 +2321,7 @@ void LLFloaterModelPreview::setModelPhysicsFeeErrorStatus(S32 status, const std:
 void LLFloaterModelPreview::onModelUploadSuccess()
 {
     assert_main_thread();
+    mUploadPending = false; // <Luminous/>
     closeFloater(false);
 }
 
@@ -2185,13 +2329,14 @@ void LLFloaterModelPreview::onModelUploadSuccess()
 void LLFloaterModelPreview::onModelUploadFailure()
 {
     assert_main_thread();
+    mUploadPending = false; // <Luminous/>
     toggleCalculateButton(true);
     mUploadBtn->setEnabled(true);
 }
 
 bool LLFloaterModelPreview::isModelUploadAllowed()
 {
-    bool allow_upload = mHasUploadPerm && !mUploadModelUrl.empty();
+    bool allow_upload = mHasUploadPerm && !mUploadModelUrl.empty() && !isComputing(); // <Luminous/> computing
     if (mModelPreview)
     {
         allow_upload &= mModelPreview->mModelNoErrors;

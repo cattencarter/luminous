@@ -106,6 +106,8 @@ GBufferInfo getGBuffer(vec2 screenpos);
 uniform float luminous_contact_length; // metres along the ray; 0 off
 uniform float luminous_contact_seed;   // an accumulated render's frame: fresh noise in each
 uniform int luminous_contact_steps;
+uniform float luminous_contact_soft;   // tan of the light's apparent radius for the march; 0: one direction
+uniform int luminous_contact_frames;   // the render's frames, which share that disc
 uniform float luminous_contact_strength; // how dark at most: 1 none of the light through
 uniform mat4 projection_matrix;         // the camera's, set with inv_proj: no inverse per pixel
 
@@ -114,6 +116,27 @@ float luminousContactHash(vec2 p)
     vec3 h = fract(vec3(p.xyx) * 0.1031);
     h += dot(h, h.yzx + 33.33);
     return fract((h.x + h.y) * h.z);
+}
+
+// Toward a point on the light's disc rather than its centre: the render's
+// frames take their places on a Vogel spiral across the disc, turned by an
+// angle of each pixel's own. Averaged over the frames, a shadow is sharp
+// where the thing that casts it touches and widens as it falls further, and
+// neighbouring pixels on different turns leave fine grain, not copies of the
+// edge. With luminous_contact_soft 0 (the live view, a single frame) the
+// light's centre alone.
+vec3 luminousContactSpread(vec3 l)
+{
+    if (luminous_contact_soft <= 0.0)
+    {
+        return l;
+    }
+    float frames = max(float(luminous_contact_frames), 1.0);
+    float r = sqrt((luminous_contact_seed + 0.5) / frames) * luminous_contact_soft;
+    float a = luminous_contact_seed * 2.39996323 + 6.28318531 * luminousContactHash(gl_FragCoord.yx + vec2(19.0, 47.0));
+    vec3 side = normalize(cross(abs(l.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), l));
+    vec3 up = cross(l, side);
+    return normalize(l + (side * cos(a) + up * sin(a)) * r);
 }
 
 // The surface's own facing, from its neighbours' positions -- the nearer one
@@ -160,17 +183,18 @@ float luminousContactShadow(vec3 pos, vec3 norm, vec2 tc)
     }
     int steps = max(luminous_contact_steps, 4);
     float jitter = luminousContactHash(gl_FragCoord.xy + luminous_contact_seed * vec2(37.0, 113.0));
+    vec3 m = luminousContactSpread(l); // the march's direction; the tests above keep the light's centre
     vec3 start = pos + luminousContactFacing(pos, tc) * (0.0005 * -pos.z + 0.001);
     float thickness = max(0.1, 2.0 * len);
     // The ray on screen is a straight line in clip space: its two ends'
     // projections once, not a matrix product for each step.
     vec4 c_start = projection_matrix * vec4(start, 1.0);
-    vec4 c_step = projection_matrix * vec4(l * len, 0.0);
+    vec4 c_step = projection_matrix * vec4(m * len, 0.0);
     float occlusion = 0.0;
     for (int i = 0; i < steps; ++i)
     {
         float t = (float(i) + jitter) / float(steps);
-        vec3 p = start + l * (t * len);
+        vec3 p = start + m * (t * len);
         vec4 c = c_start + c_step * t;
         if (c.w <= 0.0)
         {

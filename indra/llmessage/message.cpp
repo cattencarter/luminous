@@ -488,6 +488,52 @@ LLCircuitData* LLMessageSystem::findCircuit(const LLHost& host,
 // Returns true if a valid, on-circuit message has been received.
 // Requiring a non-const LockMessageChecker reference ensures that
 // mMessageReader has been set to mTemplateMessageReader.
+// <Luminous>
+namespace
+{
+    // The most packets held back at once; past it a packet is dropped unacknowledged, for its sender to send again.
+    const size_t MOST_HELD_PACKETS = 60000;
+
+    // Whether a packet as it came from the socket is StartPingCheck, CompletePingCheck (High 1 and 2) or PacketAck
+    // (Fixed 0xFFFFFFFB).
+    bool isPingOrAck(const U8* packet, S32 size)
+    {
+        const S32 name = PHL_NAME + packet[PHL_OFFSET];
+        if (name >= size)
+        {
+            return false;
+        }
+        if (packet[name] == 1 || packet[name] == 2)
+        {
+            return true;
+        }
+        return name + 3 < size && packet[name] == 0xFF && packet[name + 1] == 0xFF && packet[name + 2] == 0xFF
+            && packet[name + 3] == 0xFB;
+    }
+}
+
+void LLMessageSystem::servicePingsAndAcks()
+{
+    getMessageTimeSeconds(true);
+    {
+        // holding ends with this scope, on every way out of it
+        struct Holding
+        {
+            bool& mFlag;
+            explicit Holding(bool& flag) : mFlag(flag) { mFlag = true; }
+            ~Holding() { mFlag = false; }
+        } holding(mHoldingPackets);
+        LockMessageChecker lmc(this);
+        S32 read = 0;
+        while (lmc.checkMessages(S64(0)) && ++read < 4000)
+        {
+        }
+    }
+    mCircuitInfo.sendAcks(0.f);
+    resetReceiveCounts();
+}
+// </Luminous>
+
 bool LLMessageSystem::checkMessages(LockMessageChecker&, S64 frame_count )
 {
     // Pump
@@ -517,6 +563,20 @@ bool LLMessageSystem::checkMessages(LockMessageChecker&, S64 frame_count )
 
         U8* buffer = mTrueReceiveBuffer;
 
+        // <Luminous> a packet held back by servicePingsAndAcks() is read before the socket's next
+        if (!mHoldingPackets && !mHeldPackets.empty())
+        {
+            const HeldPacket& held = mHeldPackets.front();
+            mTrueReceiveSize = (S32)held.mData.size();
+            memcpy(mTrueReceiveBuffer, held.mData.data(), held.mData.size());
+            mLastSender = held.mSender;
+            mLastReceivingIF = held.mReceivingIF;
+            mHeldPackets.pop_front();
+            receive_size = mTrueReceiveSize;
+        }
+        else
+        {
+        // </Luminous>
         mTrueReceiveSize = mPacketRing.receivePacket(mSocket, (char *)mTrueReceiveBuffer);
         // If you want to dump all received packets into SecondLife.log, uncomment this
         //dumpPacketToLog();
@@ -524,6 +584,7 @@ bool LLMessageSystem::checkMessages(LockMessageChecker&, S64 frame_count )
         receive_size = mTrueReceiveSize;
         mLastSender = mPacketRing.getLastSender();
         mLastReceivingIF = mPacketRing.getLastReceivingInterface();
+        } // <Luminous/>
 
         if (receive_size < (S32) LL_MINIMUM_VALID_PACKET_SIZE)
         {
@@ -541,6 +602,39 @@ bool LLMessageSystem::checkMessages(LockMessageChecker&, S64 frame_count )
         {
             LLHost host;
             LLCircuitData* cdp;
+
+            // <Luminous> holding: a packet that is neither a ping nor an ack is kept as it came, and acknowledged
+            // when it asks for that
+            if (mHoldingPackets && !isPingOrAck(buffer, receive_size))
+            {
+                LLCircuitData* from = mCircuitInfo.findCircuit(mLastSender);
+                const TPACKETID held_id = ntohl(*((U32*)(&buffer[1])));
+                if (from && (buffer[0] & LL_RESENT_FLAG) && from->isDuplicateResend(held_id))
+                {
+                    // a packet read before, sent again: acknowledged again and not kept
+                    if (buffer[0] & LL_RELIABLE_FLAG)
+                    {
+                        from->collectRAck(held_id);
+                    }
+                    valid_packet = false;
+                    continue;
+                }
+                if (mHeldPackets.size() < MOST_HELD_PACKETS)
+                {
+                    if (from && (buffer[0] & LL_RELIABLE_FLAG))
+                    {
+                        from->collectRAck(held_id);
+                    }
+                    HeldPacket held;
+                    held.mData.assign(buffer, buffer + mTrueReceiveSize);
+                    held.mSender = mLastSender;
+                    held.mReceivingIF = mLastReceivingIF;
+                    mHeldPackets.push_back(std::move(held));
+                }
+                valid_packet = false;
+                continue;
+            }
+            // </Luminous>
 
             // note if packet acks are appended.
             if(buffer[0] & LL_ACK_FLAG)

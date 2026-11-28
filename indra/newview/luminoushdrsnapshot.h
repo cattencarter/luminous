@@ -106,10 +106,31 @@ namespace LuminousHDRSnapshot
     /// the given extension.
     std::string chooseNameAndFolder(const std::string& picked, const std::string& extension);
     /// The shape a render from Render image will have: width over height.
+    /// With a frame, the whole's.
     F32 pictureAspect();
+    /// The frame a render is laid in (LuminousPrintFrame, the Portraits tab's
+    /// Frame: Insta print, Slide, Film strip...; LuminousInstaPrint, 0.9.4's
+    /// switch, means Insta print while it is 0): a LuminousPrintFrames
+    /// number, NONE for none or for a frame not made yet. The picture takes
+    /// the frame's shape where it has one, whatever the Render tab's, and is
+    /// saved in it, the user's line of text on it (LuminousInstaPrintText),
+    /// each side of the whole within largestSide().
+    U32 printFrame();
+    /// The Shape menu's entry the frame forces (Insta print 1:1, a slide or a
+    /// film strip 3:2), shown greyed while it is chosen; -1 where the frame
+    /// leaves the shape as chosen.
+    S32 frameShape();
+    /// Whether the Render tab's shape stands: Free's by its own width and
+    /// height, the others by LuminousSnapshotPortrait. A frame that turns
+    /// (LuminousPrintFrames::turns) stands with it.
+    bool shapeStands();
+    /// The whole's size, frame and picture, for a picture of width x height
+    /// in the frame chosen; the picture's own without one.
+    void framedSize(U32 width, U32 height, U32& whole_w, U32& whole_h);
     /// The shape chosen on the Render tab (LuminousSnapshotAspect, turned
     /// upright by LuminousSnapshotPortrait, or Free's own width and height),
-    /// width over height; 0 for the window's own.
+    /// width over height; 0 for the window's own. The frame's own shape
+    /// where it has one (frameShape), the setting left as it is.
     F32 chosenAspect();
     /// The shape a Custom size follows: the chosen one, or the window's.
     F32 customAspect();
@@ -121,12 +142,15 @@ namespace LuminousHDRSnapshot
     /// The picture's size at a scale of the window: the window's, or the
     /// largest centred part of it in the chosen shape, as rawSnapshot draws
     /// it (a narrower shape keeps the height, a wider one the width). At
-    /// most the GPU's largest texture.
+    /// most the GPU's largest texture; with a frame, small enough for the
+    /// whole to be.
     void pictureSize(F32 scale, U32& width, U32& height);
     /// The size chosen on the Render tab, in pixels (LuminousSnapshotScale):
     /// the window's or twice it in the chosen shape (pictureSize), or with
     /// Custom (0) Free's width and height, or a long side of the user's own
     /// (LuminousSnapshotLongSide) in the chosen shape, the window's when none.
+    /// With a frame of a shape of its own, that shape: at Custom the long
+    /// side, Free's too.
     void chosenSize(U32& width, U32& height);
     /// That size as a scale of the window's picture in the same shape: 1, 2,
     /// or what the custom size comes to.
@@ -140,6 +164,8 @@ namespace LuminousHDRSnapshot
     constexpr U32 SMALLEST_SIDE = 64;
     /// The Render tab's Shape menu: Free, a width and height of the user's own.
     constexpr S32 SHAPE_FREE = 7;
+    /// The Shape menu's 1:1, which Insta print shows while it is chosen.
+    constexpr S32 SHAPE_SQUARE = 1;
     /// Whether a render at the Render tab's size fits beside the scene now,
     /// as takeAndSave reckons the least it takes at that size; need is that
     /// least, room what the viewer may still take, both in bytes. Where
@@ -200,7 +226,10 @@ namespace LuminousHDRSnapshot
     /// give way, the discard bias up to ROOM_BIAS and no further. Never
     /// short for a size that cannot fit beside the viewer even with the
     /// whole share of the Mac a render may reach: giving way would not make
-    /// it fit, and the render then takes a size that does.
+    /// it fit, and the render then takes a size that does. Short at once;
+    /// room again only once there has been room with a gigabyte to spare for
+    /// LuminousRenderRoomHoldSeconds (0: at once), so a swing in other apps'
+    /// memory does not let the textures go and come back every few seconds.
     bool roomShort();
     /// Whether the scene itself leaves no room for a render at the window's
     /// size (LuminousMemoryStepDown): macOS compresses and swaps rather than

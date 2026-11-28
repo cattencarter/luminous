@@ -168,12 +168,14 @@ bool LLFetchedGLTFMaterial::replaceLocalTexture(const LLUUID& tracking_id, const
     {
         mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_NORMAL] = new_id;
         mNormalTexture = fetch_texture(new_id);
+        luminous_texture_role(mNormalTexture, LLImageGL::ROLE_PBR_NORMAL); // <Luminous/>
         res = true;
     }
     if (mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_METALLIC_ROUGHNESS] == old_id)
     {
         mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_METALLIC_ROUGHNESS] = new_id;
         mMetallicRoughnessTexture = fetch_texture(new_id);
+        luminous_texture_role(mMetallicRoughnessTexture, LLImageGL::ROLE_ORM); // <Luminous/>
         res = true;
     }
     if (mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_EMISSIVE] == old_id)

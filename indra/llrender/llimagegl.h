@@ -181,6 +181,160 @@ public:
     bool setSize(S32 width, S32 height, S32 ncomponents, S32 discard_level = -1);
     void setComponents(S32 ncomponents) { mComponents = (S8)ncomponents ;}
     void setAllowCompression(bool allow) { mAllowCompression = allow; }
+    // <Luminous> False keeps the image out of LuminousMetalTextureCompression (water's normal maps, local files,
+    // images whose raw image is read back); GL's compression (setAllowCompression) is not touched
+    void setAllowBC7(bool allow) { mAllowBC7 = allow; }
+    bool getAllowBC7() const { return mAllowBC7; }
+    // <Luminous> What the viewer uses the image for, set where it is fetched (never cleared), and the block format
+    // LuminousMetalTextureCompression gives it: BC5 (X and Y; the PBR shaders rebuild Z on Metal) for an image that is a
+    // PBR normal map and nothing else, none for a PBR normal map with another role too (mixedPbrNormal), BC7 for every
+    // other (an image with no role too)
+    enum TextureRole : U8
+    {
+        ROLE_COLOR = 1 << 0,         // shown as colour: diffuse, base colour, emissive
+        ROLE_PBR_NORMAL = 1 << 1,    // a PBR (GLTF) material's normal map, PBR terrain's too
+        ROLE_LEGACY_NORMAL = 1 << 2, // a Blinn-Phong material's normal map (its alpha is glossiness)
+        ROLE_SPECULAR = 1 << 3,      // a Blinn-Phong material's specular map (its alpha is environment intensity)
+        ROLE_ORM = 1 << 4,           // a PBR material's occlusion-roughness-metal map
+    };
+    void addTextureRole(U8 role) { mTextureRoles |= role; }
+    U8 getTextureRoles() const { return mTextureRoles; }
+    // <Luminous> A PBR normal map that is also something else (colour, a legacy normal or specular map, ORM), whichever
+    // role came first: no block format is right for both uses (BC5 loses blue and alpha for the other; BC7 checked as
+    // colour passes 4x4 steps that show in a shiny surface's reflections), so it is made uncompressed (BC7_MIXED)
+    static bool mixedPbrNormal(U8 roles) { return (roles & ROLE_PBR_NORMAL) && (roles & ~ROLE_PBR_NORMAL); }
+    // <Luminous> The image's own texture is block-compressed in a form its roles no longer ask for: BC5 (X and Y only)
+    // for an image that is no longer a PBR normal map alone, any block format for a PBR normal map with another role
+    // (mixedPbrNormal), or BC7 whose alpha treatment (EncodeContent) is not the one its roles give now
+    // (encodeForRoles). Never for an uncompressed texture, so a remake that ends uncompressed is never stale again. A role
+    // added after the texture was made, or while it was being made (on the upload thread, with the roles of then): the
+    // image is made again (luminous_texture_role, and LLViewerFetchedTexture::postCreateTexture after the swap, in
+    // newview), counted in sRoleRemakes
+    bool blockFormatStale() const;
+    // <Luminous> The image's own texture is to be made again even at the level it has (forceToRemakeTexture): its block
+    // format is stale (blockFormatStale), or it is block-compressed while the image is now kept out (setAllowBC7(false):
+    // readbackRawImage). With the upload thread off (MetalMultiThreadedTextures), the fetched-texture list does not skip
+    // such a load as redundant (judge r3's recheck R1: skipped, the remake never came and postCreateTexture asked again
+    // without end). A remake ends uncompressed or in the format the roles give, and neither wants a remake, so each
+    // image is made again once per new role or readback. The setting alone (unticked live) never makes this true:
+    // textures already block-compressed stay so until they are made again for another reason
+    bool wantsRemake() const { return blockFormatStale() || (!mAllowBC7 && isBC7()); }
+    static U64 sRoleRemakes;
+    static U64 sRoleRemakesLanded; // of those, a texture found stale when it landed (postCreateTexture)
+    // <Luminous> One INFO line (tag RHI) for testers without LEAP: the textures block-compressed now (BC7, BC5) and the
+    // memory that saves against RGBA8, the check's and the encoder's fallbacks, the remakes for a new role and the
+    // creations kept uncompressed as a PBR normal map with another role (BC7_MIXED), the encode staging memory now and at
+    // most. updateClass writes it every 5 minutes while compression is on on Metal; the viewer once at quit (when). No
+    // line on OpenGL or when nothing was ever encoded and the setting is off
+    static void logCompressionTotals(const char* when);
+    // <Luminous> The image's own texture is block-compressed by the device (TEXTURE_ENCODE_BC7: BC7 or BC5): it cannot
+    // be read back
+    bool isBC7() const;
+    // <Luminous> LuminousMetalTextureCompression while Metal runs (off on OpenGL): new textures of eligible images are
+    // stored as BC7 or BC5 (blockEncode); a change applies to textures made after it
+    static bool sTextureBC7;
+    // <Luminous> Set once at startup (llappviewer, sTextureBC7 as the session starts on Metal) and never changed in the
+    // session: the PBR shaders rebuild a normal map's Z (LUMINOUS_NORMAL_Z_REBUILD, read at every shader load), and
+    // only then are PBR normal maps made BC5, so BC5 textures and the shaders that read them agree after a live change
+    // of the setting, a preset or a shader reload
+    static bool sNormalZRebuild;
+    // <Luminous> The block format a texture of this image of that size and levels is made in: sTextureBC7, the viewer's
+    // device encodes, compression allowed (setAllowCompression, setAllowBC7), a 2D image with generated mips, 8-bit RGB
+    // or RGBA, and both sides multiples of 4; BC5 for a PBR normal map only (getTextureRoles), none for a PBR normal map
+    // with another role (mixedPbrNormal), BC7 otherwise
+    enum BlockEncode : U8
+    {
+        ENCODE_NONE,
+        ENCODE_BC7,        // colour, alpha as coverage (LL::RHI::EncodeContent::Colour)
+        ENCODE_BC5,
+        ENCODE_BC7_DATA,   // BC7, four plain channels: a specular map (EncodeContent::Data)
+        ENCODE_BC7_NORMAL, // BC7, a normal in RGB and glossiness in alpha: a legacy normal map (EncodeContent::LegacyNormal)
+    };
+    U8 blockEncode(S32 width, S32 height, U32 mip_levels) const
+    {
+        return encodeFor(bc7Refusal(width, height, mip_levels));
+    }
+    // <Luminous> The block format for a bc7Refusal answer. BC7's alpha is a plain channel, not coverage, only for an image
+    // whose roles are all Blinn-Phong maps (getTextureRoles): a normal map (its alpha is glossiness), alone or also used
+    // as a specular map, is checked as a normal map (by angle); a specular map alone (environment intensity) as plain
+    // data. An image also used as colour, with no role, or with a PBR role keeps alpha as coverage. Decided at each
+    // creation from the roles known then.
+    U8 encodeFor(U32 refusal) const
+    {
+        if (refusal == BC7_BC5)
+        {
+            return ENCODE_BC5;
+        }
+        if (refusal != BC7_YES)
+        {
+            return ENCODE_NONE;
+        }
+        return encodeForRoles(mTextureRoles);
+    }
+    // <Luminous> The BC7 form (ENCODE_BC7, ENCODE_BC7_DATA or ENCODE_BC7_NORMAL) for these roles
+    static U8 encodeForRoles(U8 roles)
+    {
+        if (!roles || (roles & ~(ROLE_SPECULAR | ROLE_LEGACY_NORMAL)))
+        {
+            return ENCODE_BC7;
+        }
+        return (roles & ROLE_LEGACY_NORMAL) ? ENCODE_BC7_NORMAL : ENCODE_BC7_DATA;
+    }
+    bool wantsBC7(S32 width, S32 height, U32 mip_levels) const { return blockEncode(width, height, mip_levels) != ENCODE_NONE; }
+    // <Luminous> Why blockEncode says none (BC7_YES or BC7_BC5 when it gives a format); the made textures' count by it
+    // (bc7Choices)
+    enum BC7Refusal : U32
+    {
+        BC7_YES,
+        BC7_OFF,           // the setting is off
+        BC7_KEPT,          // setAllowCompression or setAllowBC7: UI, media, sculpt, water's normal maps, local files
+        BC7_NO_MIPS,       // no generated mips
+        BC7_SIZE,          // a side not a multiple of 4, or under 4
+        BC7_FORMAT,        // not 8-bit RGB or RGBA, swapped bytes, not 2D
+        BC7_DEVICE,        // the device has no BC7 encoder, or it is not compiled yet
+        BC7_BC5,           // yes, as BC5 (a PBR normal map)
+        BC7_PATH,          // a creation that never encodes: hand-supplied mips (data_hasmips), defer_copy
+        BC7_MIXED,         // a PBR normal map that also has another role (mixedPbrNormal): kept uncompressed
+        BC7_REFUSAL_COUNT
+    };
+    U32 bc7Refusal(S32 width, S32 height, U32 mip_levels) const;
+    // <Luminous> The viewer's device encodes BC7 now (Metal with bcEncode, the encoder compiled); never on GL
+    static bool deviceEncodesBC7();
+    // <Luminous> The per-texture check of the device's encodes (LuminousTextureCompressionCheck): a texture whose
+    // encode is off by more than the check allows is replaced by an uncompressed one (useUncompressed, from updateClass)
+    static bool sTextureCheck;
+    // <Luminous> Test only (LuminousTextureBC5LegacyNormalsTest): legacy normal maps made BC5 too, so the BC5 path runs
+    // on real normal maps where no PBR normal map is at hand (their gloss in alpha is lost: shading is approximate)
+    static bool sTextureBC5LegacyTest;
+    // <Luminous> Test only (LuminousTextureBC7FailTest): every Nth encode of the device fails on purpose (0: never), so
+    // the encode-failure fallback runs: the texture takes its uncompressed staging texture (useUncompressed)
+    static U32 sTextureBC7FailTest;
+    static U64 sTextureCheckSwaps; // textures replaced so
+    // <Luminous> Main thread: the image's block-compressed texture replaced by an uncompressed texture of the same size
+    // and levels, its levels copied from uncompressed (the encode's staging texture); false with nothing changed when
+    // the image's texture is not the one or the copy cannot be made
+    bool useUncompressed(LL::RHI::Texture* uncompressed);
+    // <Luminous> createGLTexture's new textures while the setting is on, by bc7Refusal: count and level-0 bytes as
+    // RGBA8
+    static void bc7Choices(U64 counts[BC7_REFUSAL_COUNT], U64 bytes[BC7_REFUSAL_COUNT]);
+    // <Luminous> createGLTexture's block-compressed textures by why they were made: the image's first texture, sharper
+    // than the one before after a scale-down took it down (the streamer brought it back), sharper while it still loads
+    // (no scale-down since), at the same level (a new role, a readback, a remake), or less sharp by a new decode
+    enum EEncodeCause
+    {
+        CAUSE_FIRST,
+        CAUSE_UP_AFTER_SCALE_DOWN,
+        CAUSE_UP_LOADING,
+        CAUSE_SAME_LEVEL,
+        CAUSE_DOWN,
+        CAUSE_COUNT
+    };
+    static U64 sEncodeCauses[CAUSE_COUNT];
+    static U64 sMadeCauses[CAUSE_COUNT]; // every new 2D image texture, compressed or not (also with the setting off)
+    // <Luminous> The same for the material roles (ROLE_PBR_NORMAL, ROLE_LEGACY_NORMAL, ROLE_SPECULAR, ROLE_ORM; an image
+    // with more than one counts under each): made, and made block-compressed
+    static constexpr U32 ROLE_COUNTS = 4;
+    static void roleChoices(U64 made_bytes[ROLE_COUNTS], U64 compressed_bytes[ROLE_COUNTS]);
 
     static void setManualImage(U32 target, S32 miplevel, S32 intformat, S32 width, S32 height, U32 pixformat, U32 pixtype, const void *pixels, bool allow_compression = true);
 
@@ -189,8 +343,14 @@ public:
     // the DXT format setImage gives glCompressedTexImage2D, as TextureDesc::glFormat, its format from the one table, and
     // the swizzle mask setManualImage sets. usage is LL::RHI::TextureUsage's bits. False for a type other than TT_TEXTURE
     // and TT_CUBE_MAP, or when the table has no format for it.
+    // <Luminous> With encode ENCODE_BC7 (blockEncode) an 8-bit RGB or RGBA texture is described as BC7_RGBA
+    // (BC7_RGBA_sRGB for sRGB) with TEXTURE_ENCODE_BC7, its alpha read as one for RGB (ENCODE_BC7_DATA and
+    // ENCODE_BC7_NORMAL the same, with their encodeContent); with ENCODE_BC5 as BC5_RG with
+    // TEXTURE_ENCODE_BC7, read as (R, G, 1, 1): a shader that does not rebuild Z gets +Z, the right side. TEXTURE_ENCODE_BC7
+    // in usage is dropped otherwise.
     static bool describeTexture(LL::RHI::TextureDesc& desc, LLTexUnit::eTextureType type, U8 usage, S32 intformat,
-                                U32 pixformat, U32 pixtype, bool allow_compression, S32 width, S32 height, U32 mip_levels);
+                                U32 pixformat, U32 pixtype, bool allow_compression, S32 width, S32 height, U32 mip_levels,
+                                U8 encode = ENCODE_NONE);
 
     // [Viewer Lab] A texture of the viewer's render device with storage and no data, made as LLImageGL makes its own: the
     // name from LLImageGL's pool, bound on texture unit 0 with bindManual, the level range when max_level is 0 or more, and
@@ -508,6 +668,9 @@ public:
     // False with nothing changed also when the copy into the smaller texture cannot be made or the draw was not
     // delivered.
     bool scaleDown(S32 desired_discard, LLVertexBuffer* screen_triangle = nullptr);
+    // <Luminous> scaleDown of a BC7 texture (TEXTURE_ENCODE_BC7): its levels from desired_discard on copied block for
+    // block into a new BC7 texture of that size, no draw and no encode; false with nothing changed when it cannot
+    bool scaleDownBC7(S32 desired_discard);
 
 public:
     // Various GL/Rendering options
@@ -544,6 +707,8 @@ private:
     S8       mCurrentDiscardLevel;
 
     bool mAllowCompression;
+    bool mAllowBC7 = true; // <Luminous/> setAllowBC7
+    U8 mTextureRoles = 0;  // <Luminous/> addTextureRole
 
 protected:
     LLGLenum mTarget;       // Normally GL_TEXTURE2D, sometimes something else (ex. cube maps)
@@ -667,7 +832,8 @@ private:
     // [Viewer Lab] setImage's body, with the texture of the viewer's render device createGLTexture has just made for the
     // call, or null; and the description createGLTexture gives a texture of the image as it is now
     bool setImage(const U8* data_in, bool data_hasmips, S32 usename, LL::RHI::Texture* texture);
-    bool describeCurrentTexture(LL::RHI::TextureDesc& desc, U8 usage) const;
+    // <Luminous> encode false: described uncompressed whatever blockEncode says (a setImage with hand-supplied mips)
+    bool describeCurrentTexture(LL::RHI::TextureDesc& desc, U8 usage, bool encode = true) const;
     // [Viewer Lab] scaleDown's re-specification of the image's own texture at desired_discard's size, right before its
     // glTexImage2D; the texture the rest of the call uses, or null
     LL::RHI::Texture* respecifyForScale(S32 desired_discard);
@@ -687,6 +853,7 @@ private:
     // counts (takeNewRHITexture) and clears; destroyGLTexture and a parked texture clear it too. Main thread only, off GL
     // only. After the existing members, as mTextureKey.
     bool mInPlacePending = false;
+    bool mScaledDownSinceMade = false; // <Luminous> a scale-down took the texture down since createGLTexture made it
 };
 
 // [Viewer Lab] Readbacks through the viewer's render device, in GL's terms: the caller's GL format and type, into the

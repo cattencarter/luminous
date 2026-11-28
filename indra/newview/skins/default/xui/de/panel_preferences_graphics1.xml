@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <panel label="Grafik" name="Display panel">
+	<string name="texture_compression_metal_tip">Metal: Texturen werden als hochwertiges BC7 gespeichert (Normal-Maps von PBR-Materialien als BC5) und belegen etwa ein Viertel des Texturspeichers. Texturen, bei denen man es sehen würde, bleiben unkomprimiert.</string> <!-- <Luminous/> -->
 <tab_container label="Graphics Prefs" name="tabs">
 	<panel label="Allgemein" name="General">
 		<text name="preset_label" width="140">

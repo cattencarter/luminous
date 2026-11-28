@@ -384,6 +384,10 @@ bool LLTerrainMaterials::materialTexturesReady(LLPointer<LLFetchedGLTFMaterial>&
         mat->mNormalTexture            = fetch_terrain_texture(mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_NORMAL]);
         mat->mMetallicRoughnessTexture = fetch_terrain_texture(mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_METALLIC_ROUGHNESS]);
         mat->mEmissiveTexture          = fetch_terrain_texture(mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_EMISSIVE]);
+        luminous_texture_role(mat->mBaseColorTexture, LLImageGL::ROLE_COLOR); // <Luminous>
+        luminous_texture_role(mat->mNormalTexture, LLImageGL::ROLE_PBR_NORMAL);
+        luminous_texture_role(mat->mMetallicRoughnessTexture, LLImageGL::ROLE_ORM);
+        luminous_texture_role(mat->mEmissiveTexture, LLImageGL::ROLE_COLOR); // </Luminous>
     }
 
     // *NOTE: Calls to makeTextureReady may boost textures. Do not early-return.

@@ -53,14 +53,14 @@
         <real>0.8899999856948853</real>
       </array>
       <key>cloud_scale</key>
-      <real>0.75</real>
+      <real>0.15</real>
       <key>cloud_scroll_rate</key>
       <array>
         <integer>0</integer>
         <integer>0</integer>
       </array>
       <key>cloud_shadow</key>
-      <real>0.2</real>
+      <real>0.18</real>
       <key>cloud_variance</key>
       <real>0.0</real>
       <key>dome_offset</key>
@@ -87,33 +87,33 @@
       <map>
         <key>ambient</key>
         <array>
-          <integer>0</integer>
-          <integer>0</integer>
-          <integer>0</integer>
+          <real>0.0703125</real>
+          <real>0.0703125</real>
+          <real>0.0703125</real>
         </array>
         <key>blue_density</key>
         <array>
-          <real>0.035</real>
-          <real>0.07</real>
-          <real>0.22</real>
+          <real>0.03500000014901161</real>
+          <real>0.07000000029802322</real>
+          <real>0.2199999988079071</real>
         </array>
         <key>blue_horizon</key>
         <array>
-          <real>0.07</real>
-          <real>0.1</real>
-          <real>0.22</real>
+          <real>0.07000000029802322</real>
+          <real>0.10000000149011612</real>
+          <real>0.2199999988079071</real>
         </array>
         <key>density_multiplier</key>
-        <real>0.0002</real>
+        <real>0.00019999999494757503</real>
         <key>distance_multiplier</key>
-        <real>18.74</real>
+        <real>18.739999771118164</real>
         <key>haze_density</key>
-        <real>0.53</real>
+        <real>0.5</real>
         <key>haze_horizon</key>
-        <real>0.19</real>
+        <real>0.3100000023841858</real>
       </map>
       <key>max_y</key>
-      <real>909.09</real>
+      <real>808.08</real>
       <key>mie_config</key>
       <array>
         <map>
@@ -168,17 +168,17 @@
         </map>
       </array>
       <key>reflection_probe_ambiance</key>
-      <real>4.88</real>
+      <real>3.8999998569488525</real>
       <key>sky_bottom_radius</key>
       <real>6360.0</real>
       <key>sky_top_radius</key>
       <real>6420.0</real>
       <key>star_brightness</key>
-      <real>60.0</real>
+      <real>116.67</real>
       <key>sun_arc_radians</key>
       <real>0.00044999999227002263</real>
       <key>sun_id</key>
-      <uuid>00000000-0000-0000-0000-000000000000</uuid>
+      <uuid/>
       <key>sun_rotation</key>
       <array>
         <real>0.17173300683498383</real>

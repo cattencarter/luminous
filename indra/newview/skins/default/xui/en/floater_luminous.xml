@@ -30,6 +30,7 @@
  single_instance="true"
  title="Luminous"
  width="356">
+	<string name="portrait_subject_me">Me</string>
 	<panel
 	 background_visible="true"
 	 bg_alpha_image="Window_NoTitle_Background"
@@ -5225,7 +5226,7 @@
 				<panel
 				 background_visible="false"
 				 follows="left|top"
-				 height="318"
+				 height="408"
 				 layout="topleft"
 				 left="0"
 				 name="luminous_styles_content"
@@ -5235,7 +5236,7 @@
 					 animate="false"
 					 border_size="0"
 					 follows="left|top|right"
-					 height="318"
+					 height="408"
 					 layout="topleft"
 					 left="0"
 					 name="luminous_styles_stack"
@@ -5303,6 +5304,40 @@
 						 follows="left|top|right"
 						 height="30"
 						 layout="topleft"
+						 name="portrait_subject_lp"
+						 user_resize="false"
+						 width="316">
+							<text
+							 follows="left|top"
+							 height="16"
+							 layout="topleft"
+							 left="22"
+							 name="portrait_subject_label"
+							 tool_tip="Whom styles and framings are of: you, or an avatar within 30 m. Only your own camera moves; nothing is sent to them."
+							 top="7"
+							 width="115">Subject</text>
+							<combo_box
+							 follows="left|top"
+							 height="22"
+							 layout="topleft"
+							 left="138"
+							 name="portrait_subject"
+							 tool_tip="You, or an avatar within 30 m, nearest first. Styles and framings are of your choice, and the eye focus stays on whoever was framed. If they leave, it goes back to you."
+							 top="4"
+							 width="161">
+								<combo_box.item
+								 label="Me"
+								 name="portrait_subject_me"
+								 value="me" />
+								<combo_box.commit_callback
+								 function="Luminous.PortraitSubject" />
+							</combo_box>
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="30"
+						 layout="topleft"
 						 name="style_names_lp"
 						 user_resize="false"
 						 width="316">
@@ -5321,7 +5356,7 @@
 							 layout="topleft"
 							 left="138"
 							 name="style_names"
-							 tool_tip="Pause the scene before choosing a style. Frames your avatar and applies the style's sky, water, sun and settings. Only you see the sky."
+							 tool_tip="Pause the scene before choosing a style. Frames the subject and applies the style's sky, water, sun and settings. Only you see the sky."
 							 top="4"
 							 width="161">
 								<combo_box.commit_callback
@@ -5359,9 +5394,9 @@
 							 layout="topleft"
 							 left="22"
 							 name="frame_label"
-							 tool_tip="Pause to frame yourself. With a style selected, its light follows the new angle. Esc gives the camera back."
+							 tool_tip="Pause to frame the subject. With a style selected, its light follows the new angle. Esc gives the camera back."
 							 top="7"
-							 width="115">Frame me</text>
+							 width="115">Frame</text>
 							<combo_box
 							 enabled_control="LuminousScenePaused"
 							 follows="left|top"
@@ -5433,7 +5468,7 @@
 							 min_val="0.08"
 							 name="portrait_view_angle"
 							 text_width="44"
-							 tool_tip="Changes perspective while keeping your avatar roughly the same size in the picture. The camera moves automatically. Play restores the previous view angle."
+							 tool_tip="Changes perspective while keeping the subject roughly the same size in the picture. The camera moves automatically. Play restores the previous view angle."
 							 top="4"
 							 width="137">
 								<slider.commit_callback
@@ -5453,6 +5488,83 @@
 								<button.commit_callback
 								 function="Luminous.PortraitViewAngleDefault" />
 							</button>
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="30"
+						 layout="topleft"
+						 name="print_frame_lp"
+						 user_resize="false"
+						 width="316">
+							<text
+							 follows="left|top"
+							 height="16"
+							 layout="topleft"
+							 left="22"
+							 name="print_frame_label"
+							 top="7"
+							 width="115">Print frame</text>
+							<combo_box
+							 follows="left|top"
+							 height="22"
+							 layout="topleft"
+							 left="138"
+							 name="print_frame"
+							 tool_tip="Lays the render in a frame: an instant print, a slide's mount, a strip of film, a photo booth's strip of four, a Victorian cabinet card, or a home camcorder's viewfinder display drawn on the picture (REC, the tape counter, the battery, the date and time it is made). Every effect stays on the picture. Insta print makes the picture square, a slide or a film strip 3:2, a photo booth 4:3. Photo booth renders four pictures a moment apart, the scene going on between them."
+							 top="4"
+							 width="161">
+								<combo_box.item
+								 label="None"
+								 name="print_frame_none"
+								 value="0" />
+								<combo_box.item
+								 label="Insta print"
+								 name="print_frame_insta_print"
+								 value="1" />
+								<combo_box.item
+								 label="Slide"
+								 name="print_frame_slide"
+								 value="2" />
+								<combo_box.item
+								 label="Film strip"
+								 name="print_frame_film_strip"
+								 value="3" />
+								<combo_box.item
+								 label="Photo booth"
+								 name="print_frame_photo_booth"
+								 value="4" />
+								<combo_box.item
+								 label="Cabinet card"
+								 name="print_frame_cabinet_card"
+								 value="6" />
+								<combo_box.item
+								 label="Camcorder"
+								 name="print_frame_camcorder"
+								 value="9" />
+							</combo_box>
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="30"
+						 layout="topleft"
+						 name="insta_print_text_lp"
+						 user_resize="false"
+						 width="316">
+							<line_editor
+							 allow_emoji="false"
+							 control_name="LuminousInstaPrintText"
+							 follows="left|top"
+							 height="22"
+							 label="Your text here"
+							 layout="topleft"
+							 left="40"
+							 max_length_chars="48"
+							 name="insta_print_text"
+							 tool_tip="A line of your own on the frame, as the frame has it: by hand on an instant print, typed on a slide's mount, along a film's edge. Empty: no text."
+							 top="4"
+							 width="259" />
 						</layout_panel>
 						<layout_panel
 						 auto_resize="false"

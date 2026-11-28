@@ -147,7 +147,7 @@
       <key>moon_scale</key>
       <real>1.0</real>
       <key>name</key>
-      <string>Low key</string>
+      <string>Portrait - Dim room</string>
       <key>planet_radius</key>
       <real>6360.0</real>
       <key>rainbow_id</key>
@@ -190,9 +190,9 @@
       <real>1.0</real>
       <key>sunlight_color</key>
       <array>
-        <real>5.2</real>
-        <real>3.8</real>
-        <real>2.7</real>
+        <real>8.3</real>
+        <real>6.1</real>
+        <real>4.3</real>
       </array>
       <key>type</key>
       <string>sky</string>

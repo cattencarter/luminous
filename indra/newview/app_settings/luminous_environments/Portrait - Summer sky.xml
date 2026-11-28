@@ -34,9 +34,9 @@
       <uuid>3c59f7fe-9dc8-47f9-8aaf-a9dd1fbc3bef</uuid>
       <key>cloud_color</key>
       <array>
-        <real>0.62</real>
-        <real>0.55</real>
-        <real>0.5</real>
+        <real>0.98</real>
+        <real>0.92</real>
+        <real>0.92</real>
       </array>
       <key>cloud_id</key>
       <uuid>dc6e4164-e279-fda8-fe8e-b6d154156c1b</uuid>
@@ -48,19 +48,19 @@
       </array>
       <key>cloud_pos_density2</key>
       <array>
-        <real>0.6200000047683716</real>
-        <real>0.49000000953674316</real>
-        <real>0.8899999856948853</real>
+        <real>0.62</real>
+        <real>0.49</real>
+        <real>0.35</real>
       </array>
       <key>cloud_scale</key>
-      <real>0.6</real>
+      <real>0.3</real>
       <key>cloud_scroll_rate</key>
       <array>
-        <real>0.0</real>
-        <real>0.0</real>
+        <real>0.2</real>
+        <real>0.01</real>
       </array>
       <key>cloud_shadow</key>
-      <real>0.2</real>
+      <real>0.52</real>
       <key>cloud_variance</key>
       <real>0.0</real>
       <key>dome_offset</key>
@@ -87,30 +87,30 @@
       <map>
         <key>ambient</key>
         <array>
-          <integer>0</integer>
-          <integer>0</integer>
-          <integer>0</integer>
+          <real>0.0</real>
+          <real>0.0</real>
+          <real>0.0</real>
         </array>
         <key>blue_density</key>
         <array>
-          <real>0.2</real>
-          <real>0.4</real>
-          <real>0.95</real>
+          <real>0.17919999361038208</real>
+          <real>0.36959999799728394</real>
+          <real>0.9408000111579895</real>
         </array>
         <key>blue_horizon</key>
         <array>
-          <real>0.48</real>
-          <real>0.48</real>
-          <real>0.49</real>
+          <real>0.34509798884391785</real>
+          <real>0.34509798884391785</real>
+          <real>0.34509798884391785</real>
         </array>
         <key>density_multiplier</key>
-        <real>0.00015</real>
+        <real>0.000112599998828955</real>
         <key>distance_multiplier</key>
-        <real>2.0</real>
+        <real>6.539999961853027</real>
         <key>haze_density</key>
-        <real>0.35</real>
+        <real>1.1</real>
         <key>haze_horizon</key>
-        <real>0.15</real>
+        <real>0.35</real>
       </map>
       <key>max_y</key>
       <real>2272.699951171875</real>
@@ -147,7 +147,7 @@
       <key>moon_scale</key>
       <real>1.0</real>
       <key>name</key>
-      <string>Portrait - Autumn rays</string>
+      <string>Portrait - Summer sky</string>
       <key>planet_radius</key>
       <real>6360.0</real>
       <key>rainbow_id</key>
@@ -168,7 +168,7 @@
         </map>
       </array>
       <key>reflection_probe_ambiance</key>
-      <real>3.6</real>
+      <real>1.0</real>
       <key>sky_bottom_radius</key>
       <real>6360.0</real>
       <key>sky_top_radius</key>
@@ -190,14 +190,14 @@
       <real>1.0</real>
       <key>sunlight_color</key>
       <array>
-        <real>2.35</real>
-        <real>2.05</real>
-        <real>1.8</real>
+        <real>1.7411799430847168</real>
+        <real>1.7411799430847168</real>
+        <real>1.9294099807739258</real>
       </array>
       <key>type</key>
       <string>sky</string>
     </map>
     <key>sun_elevation</key>
-    <real>20.0</real>
+    <real>12.0</real>
   </map>
 </llsd>

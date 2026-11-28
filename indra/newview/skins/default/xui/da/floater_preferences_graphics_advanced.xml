@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<floater name="prefs_graphics_advanced">
+	<!-- <Luminous> Danish has no translation of this floater (it shows in English); only the texture compression checkbox's
+	      Metal tool tip (luminous_bind_texture_compression) -->
+	<string name="texture_compression_metal_tip">Metal: Teksturer gemmes som BC7 i høj kvalitet (normal maps i PBR-materialer som BC5) og bruger kun omkring en fjerdedel af teksturhukommelsen. Teksturer, hvor det ville kunne ses, bliver ikke komprimeret.</string> <!-- <Luminous/> -->
+</floater>

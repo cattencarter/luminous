@@ -78,6 +78,17 @@ public:
 
     static std::string getEngineInfo();
 
+    // <Luminous> The decoder's work since start, from every thread: the decodes that finished with an image, their
+    // threads' CPU time in the decoder, and the pixels they made
+    struct DecodeTotals
+    {
+        U64 count = 0;
+        U64 cpuUs = 0;
+        U64 pixels = 0;
+    };
+    static DecodeTotals getDecodeTotals();
+    // </Luminous>
+
 protected:
     friend class LLImageJ2CImpl;
     friend class LLImageJ2COJ;

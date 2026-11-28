@@ -129,6 +129,9 @@
 #include "llperfstats.h"
 #include "luminousphotomode.h" // <Luminous/>
 #include "luminousfloater.h" // <Luminous/>
+#include "luminoussettingsimport.h" // <Luminous/>
+#include "llurlhistory.h" // <Luminous/>
+#include <ctime> // <Luminous/>
 #include "llrhi.h"
 #include "llsys.h"
 
@@ -2198,7 +2201,7 @@ void LLFloaterPreference::onUpdatePopupFilter()
 
 void LLFloaterPreference::refreshEnabledState()
 {
-    if (!LLFeatureManager::getInstance()->isFeatureAvailable("RenderCompressTextures"))
+    if (!luminous_texture_compression_available()) // <Luminous/> by the renderer that runs
     {
         getChildView("texture compression")->setEnabled(false);
     }
@@ -4039,9 +4042,42 @@ bool LLPanelPreferenceGraphics::postBuild()
     }
     // </Luminous>
     LuminousPhotoMode::showFirestormControls(this, "display"); // <Luminous/> while photo mode is off
+    luminous_bind_texture_compression(this); // <Luminous/>
 
     return LLPanelPreference::postBuild();
 }
+
+// <Luminous>
+void luminous_bind_texture_compression(LLPanel* panel)
+{
+    LLUICtrl* box = panel ? panel->findChild<LLUICtrl>("texture compression") : nullptr;
+    if (!box)
+    {
+        return;
+    }
+    const bool metal = LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
+    if (metal)
+    {
+        box->setControlName("LuminousMetalTextureCompression");
+    }
+    // on Metal its own tool tip, in every shipped language; on OpenGL the checkbox keeps the XUI's (each language's
+    // text on the driver's compression, which is what OpenGL does)
+    if (metal && panel->hasString("texture_compression_metal_tip"))
+    {
+        box->setToolTip(panel->getString("texture_compression_metal_tip"));
+    }
+}
+
+bool luminous_texture_compression_available()
+{
+    if (LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal)
+    {
+        LL::RHI::Device* device = LL::RHI::viewerDevice();
+        return device && device->capabilities().bcEncode;
+    }
+    return LLFeatureManager::getInstance()->isFeatureAvailable("RenderCompressTextures");
+}
+// </Luminous>
 void LLPanelPreferenceGraphics::draw()
 {
     // <Luminous> under MetalFX temporal's check box, while it rests or is held at full size: why
@@ -5541,6 +5577,7 @@ FSPanelPreferenceBackup::FSPanelPreferenceBackup() : LLPanelPreference()
     mCommitCallbackRegistrar.add("Pref.RestoreSettings",        boost::bind(&FSPanelPreferenceBackup::onClickRestoreSettings, this));
     mCommitCallbackRegistrar.add("Pref.BackupSelectAll",        boost::bind(&FSPanelPreferenceBackup::onClickSelectAll, this));
     mCommitCallbackRegistrar.add("Pref.BackupDeselectAll",      boost::bind(&FSPanelPreferenceBackup::onClickDeselectAll, this));
+    mCommitCallbackRegistrar.add("Pref.ImportSettings",         boost::bind(&FSPanelPreferenceBackup::onClickImportSettings, this)); // <Luminous/>
 }
 
 bool FSPanelPreferenceBackup::postBuild()
@@ -5640,6 +5677,14 @@ void FSPanelPreferenceBackup::doBackupSettings(const LLSD& notification, const L
         return;
     }
 
+    // <Luminous> the backup itself, also made before an import
+    backupSettingsTo(dir_name);
+    LLNotificationsUtil::add("BackupFinished");
+}
+
+void FSPanelPreferenceBackup::backupSettingsTo(const std::string& dir_name)
+{
+    // </Luminous>
     // define a couple of control groups to store the settings to back up
     LLControlGroup backup_global_controls("BackupGlobal");
     LLControlGroup backup_per_account_controls("BackupPerAccount");
@@ -5845,8 +5890,6 @@ void FSPanelPreferenceBackup::doBackupSettings(const LLSD& notification, const L
             }
         }
     }
-
-    LLNotificationsUtil::add("BackupFinished");
 }
 
 void FSPanelPreferenceBackup::onClickRestoreSettings()
@@ -6121,6 +6164,125 @@ void FSPanelPreferenceBackup::onQuitConfirmed(const LLSD& notification,const LLS
     LL_INFOS("SettingsBackup") << "setting to quit" << LL_ENDL;
     LLAppViewer::instance()->requestQuit();
 }
+
+// <Luminous> Import non-graphical settings from Firestorm or Second Life
+void FSPanelPreferenceBackup::onClickImportSettings()
+{
+    const std::vector<LuminousSettingsImport::Source> sources = LuminousSettingsImport::findSources();
+    if (sources.empty())
+    {
+        LLNotificationsUtil::add("LuminousImportNoSource");
+        return;
+    }
+    if (sources.size() == 1)
+    {
+        confirmImport(sources[0]);
+        return;
+    }
+    // Firestorm is the first button, Second Life the second.
+    LLHandle<LLPanel> handle = getHandle();
+    LLNotificationsUtil::add("LuminousImportChooseSource", LLSD(), LLSD(),
+        [handle, sources](const LLSD& notification, const LLSD& response)
+        {
+            const S32 option = LLNotificationsUtil::getSelectedOption(notification, response);
+            FSPanelPreferenceBackup* panel = static_cast<FSPanelPreferenceBackup*>(handle.get());
+            if (panel && option >= 0 && option < (S32)sources.size())
+            {
+                panel->confirmImport(sources[option]);
+            }
+        });
+}
+
+void FSPanelPreferenceBackup::confirmImport(const LuminousSettingsImport::Source& source)
+{
+    auto plan = std::make_shared<LuminousSettingsImport::Plan>(LuminousSettingsImport::makePlan(source));
+    if (!plan->error.empty())
+    {
+        LLSD args;
+        args["REASON"] = plan->error;
+        LLNotificationsUtil::add("LuminousImportFailed", args);
+        return;
+    }
+    LLHandle<LLPanel> handle = getHandle();
+    LLNotificationsUtil::add("LuminousImportConfirm", LuminousSettingsImport::confirmArgs(*plan), LLSD(),
+        [handle, plan](const LLSD& notification, const LLSD& response)
+        {
+            FSPanelPreferenceBackup* panel = static_cast<FSPanelPreferenceBackup*>(handle.get());
+            if (panel && LLNotificationsUtil::getSelectedOption(notification, response) == 0)
+            {
+                panel->doImportSettings(*plan);
+            }
+        });
+}
+
+void FSPanelPreferenceBackup::doImportSettings(const LuminousSettingsImport::Plan& plan)
+{
+    // The current settings go to a folder beside them, named by the local date and time.
+    char stamp[32];
+    const std::time_t now = std::time(nullptr);
+    std::tm local {};
+    localtime_r(&now, &local);
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%d-%H%M%S", &local);
+    const std::string backup_dir = gDirUtilp->getExpandedFilename(LL_PATH_USER_SETTINGS, std::string("before-import-") + stamp);
+    LLFile::mkdir(backup_dir);
+    if (!LLFile::isdir(backup_dir))
+    {
+        LLSD reason_args;
+        reason_args["FOLDER"] = LuminousSettingsImport::displayPath(backup_dir);
+        LLSD args;
+        args["REASON"] = LLTrans::getString("LuminousImportBackupFailed", reason_args);
+        LLNotificationsUtil::add("LuminousImportFailed", args);
+        return;
+    }
+
+    // Files the viewer would otherwise write only at quit, which an import quits without.
+    gWarningSettings.saveToFile(gDirUtilp->getExpandedFilename(LL_PATH_USER_SETTINGS,
+        LLAppViewer::instance()->getSettingsFilename("User", "Warnings")), true);
+    if (!gDirUtilp->getLindenUserDir().empty())
+    {
+        LLURLHistory::saveFile("url_history.xml");
+    }
+
+    LL_INFOS("SettingsImport") << "backing up the current settings to " << backup_dir << LL_ENDL;
+    backupSettingsTo(backup_dir);
+
+    // Close the window, as Restore does, so it has nothing to write back later.
+    LLFloaterPreference* instance = LLFloaterReg::findTypedInstance<LLFloaterPreference>("preferences");
+    if (instance)
+    {
+        instance->onBtnOK(LLSD());
+    }
+
+    // Restore on this tab reads the backup path; the backup holds the path the user had.
+    const std::string backup_path_before = gSavedSettings.getString("SettingsBackupPath");
+    gSavedSettings.setString("SettingsBackupPath", backup_dir);
+
+    std::string error;
+    if (!LuminousSettingsImport::apply(plan, error))
+    {
+        // The settings in memory are the ones from before the import; quitting writes them back.
+        gSavedSettings.setString("SettingsBackupPath", backup_path_before);
+        LLSD args;
+        args["REASON"] = error;
+        args["BACKUP"] = LuminousSettingsImport::displayPath(backup_dir);
+        LLNotificationsUtil::add("LuminousImportStopped", args);
+        return;
+    }
+
+    // From here the imported files must survive however the viewer quits.
+    LLAppViewer::instance()->setSaveSettingsOnExit(false);
+    LLSD args;
+    args["VIEWER"] = plan.source.viewer;
+    args["BACKUP"] = LuminousSettingsImport::displayPath(backup_dir);
+    args["FOLDER_NOTE"] = LuminousSettingsImport::confirmArgs(plan)["FOLDER_NOTE"];
+    LLNotificationsUtil::add("LuminousImportFinished", args, LLSD(),
+        [](const LLSD&, const LLSD&)
+        {
+            LL_INFOS("SettingsImport") << "quitting after the import" << LL_ENDL;
+            LLAppViewer::instance()->requestQuit();
+        });
+}
+// </Luminous>
 
 void FSPanelPreferenceBackup::onClickSelectAll()
 {

@@ -8682,6 +8682,11 @@ An object named &lt;nolink&gt;[OBJECTFROMNAME]&lt;/nolink&gt; owned by [NAME_SLU
        index="2"
        name="Mute"
        text="Mute Owner"/>
+      <!-- Luminous: index 7 is IOR_BLOCK_OBJECT in llviewermessage.h -->
+      <button
+       index="7"
+       name="BlockObject"
+       text="Block Object"/>
     </form>
   </notification>
 
@@ -13991,6 +13996,97 @@ Restore complete! Please restart your viewer now.
   </notification>
   <!-- </FS:Zi> -->
 
+  <!-- <Luminous> Preferences > Backup & Restore > Import non-graphical settings
+       (llfloaterpreference.cpp, luminoussettingsimport.cpp). -->
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousImportNoSource"
+   type="alertmodal">
+No Firestorm or Second Life settings were found on this Mac.
+
+Start Firestorm or the Second Life viewer once on this Mac user, quit it, and try again. Luminous looks for their settings in your Library, under Application Support.
+    <usetemplate
+     name="okbutton"
+     yestext="OK"/>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousImportChooseSource"
+   type="alertmodal">
+Settings from both Firestorm and the Second Life viewer are on this Mac. Which do you want to import?
+    <form name="form">
+      <button
+       default="true"
+       index="0"
+       name="Firestorm"
+       text="Firestorm"/>
+      <button
+       index="1"
+       name="SecondLife"
+       text="Second Life"/>
+      <button
+       index="2"
+       name="Cancel"
+       text="Cancel"/>
+    </form>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousImportConfirm"
+   type="alertmodal">
+Import from [VIEWER] ([FOLDER]):
+
+Settings for all accounts: [SETTINGS]. Files: [FILES] (keys, autoreplace, filters, dictionaries and the like).
+[ACCOUNT]
+
+Graphics, window, login and skin settings stay as they are. Your current Luminous settings are backed up first, and Restore on this tab puts them back.
+[FOLDER_NOTE]
+Luminous then quits. Start it again to use the imported settings.
+    <usetemplate
+     name="okcancelbuttons"
+     notext="Cancel"
+     yestext="Import and Quit"/>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousImportFinished"
+   type="alertmodal">
+The settings from [VIEWER] are imported.
+
+Your settings from before the import are backed up in [BACKUP]. The backup path on this tab now points there, so Restore Settings puts them back.
+[FOLDER_NOTE]
+Luminous quits now. Start it again to use the imported settings.
+    <usetemplate
+     name="okbutton"
+     yestext="Quit"/>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousImportFailed"
+   type="alertmodal">
+Nothing was imported: [REASON].
+    <usetemplate
+     name="okbutton"
+     yestext="OK"/>
+  </notification>
+
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousImportStopped"
+   type="alertmodal">
+The import stopped: [REASON].
+
+Luminous keeps the settings it has now. Your settings from before the import are also backed up in [BACKUP].
+    <usetemplate
+     name="okbutton"
+     yestext="OK"/>
+  </notification>
+  <!-- </Luminous> -->
+
   <notification
    icon="alertmodal.tga"
    name="ConfirmRestoreQuickPrefsDefaults"
@@ -15624,7 +15720,7 @@ This build has no help pages of its own.
    name="LuminousNameBlockAdd"
    type="alertmodal">
     <unique/>
-Hide and silence every rezzed object with this name, whoever owns it and wherever it is rezzed. The whole name must match; capitals do not matter. Your own objects are never hidden. To hide one owner's objects only, right-click one of them and choose Derender All With This Name and Owner.
+Hide and silence every rezzed object with this name, whoever owns it and wherever it is rezzed, and decline its offers without a message. The whole name must match; capitals do not matter. Your own objects are never hidden. To block one owner's objects only, right-click one of them and choose Derender All With This Name and Owner, or click Block Object on an offer from it.
     <tag>confirm</tag>
     <form name="form">
       <input name="message" type="text">
@@ -15698,6 +15794,41 @@ For the full picture, use Render in the Luminous sidebar.
    type="notifytip">
     <unique/>
 Pause the scene before choosing a portrait style or framing.
+  </notification>
+  <notification
+   icon="notifytip.tga"
+   name="LuminousPortraitSubjectGone"
+   type="notifytip">
+    <unique/>
+The avatar chosen as the portrait subject is no longer nearby. Styles and framings are of you again.
+  </notification>
+  <!-- Report a Bug, received (LuminousBugReportFloater::sent): the report's
+       own page to follow it. The link is in the payload only, never in the
+       text or the log: it opens the report to anyone who has it. -->
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousBugReportSent"
+   type="alertmodal">
+[MESSAGE]
+
+The report has its own page until [EXPIRES]: its status, Needful's replies, and a box to write back. Anyone with the link can open the report, so keep it to yourself.
+
+[NAME_NOTE]
+    <form name="form">
+      <button
+       default="true"
+       index="0"
+       name="Open"
+       text="Open the page"/>
+      <button
+       index="1"
+       name="Copy"
+       text="Copy the link"/>
+      <button
+       index="2"
+       name="Close"
+       text="Close"/>
+    </form>
   </notification>
   <!-- </Luminous> -->
 

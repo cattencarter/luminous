@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <floater name="prefs_graphics_advanced" title="Расширенные настройки графики">
+	<string name="texture_compression_metal_tip">Metal: текстуры хранятся в высококачественном формате BC7 (карты нормалей PBR-материалов — в BC5) и занимают примерно четверть памяти текстур. Текстуры, на которых это было бы заметно, остаются несжатыми.</string> <!-- <Luminous/> -->
 	<text name="GeneralText">
 		Общие
 	</text>

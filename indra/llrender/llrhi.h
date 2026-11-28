@@ -489,6 +489,8 @@ struct Capabilities
     bool anisotropicFiltering = false;
     bool textureSwizzle = false;           ///< swizzle masks instead of LLImageGL's conversion buffer
     bool bcCompression = false;
+    /// <Luminous> TEXTURE_ENCODE_BC7: BC7 textures encoded on the GPU from uploaded pixels (Metal with bcCompression)
+    bool bcEncode = false;
     bool timerQueries = false;             ///< LLPipeline::profileAvatar and the GPU benchmark
     bool timerQueriesWithinPass = false;   ///< false on Metal, where a query mid-pass splits the pass
     /// gpu_benchmark: GL as timerQueries; Metal false, so its GPU class stays Darwin's class 3 until a GL and
@@ -664,6 +666,28 @@ enum TextureUsage : U8
     /// textures an image owns; LLRenderTarget's attachments and the pipeline's own textures (noise, lookup tables) have
     /// it not. It changes nothing in how a backend makes, writes or binds the texture.
     TEXTURE_SCENE_LOD_BIAS = 1 << 5,
+    /// <Luminous> A 2D BC7 (or BC5_RG) texture filled from uncompressed pixels (Capabilities::bcEncode, Metal): uploadTexture takes
+    /// RGBA8 pixels of whole levels in an RGBA layout, which the backend keeps in a staging texture of the matching
+    /// uncompressed format (RGBA8Unorm or RGBA8Unorm_sRGB); generateMipmaps makes the staging texture's lower levels with
+    /// the backend's own filter and encodes every level into the texture's BC7 blocks on the GPU, then lets the staging
+    /// texture go. With one level, the main encoder encodes at the upload. Until then the texture's levels are not
+    /// written. Sampled like any BC7 texture; never a render target, storage or memoryless.
+    TEXTURE_ENCODE_BC7 = 1 << 6,
+};
+
+/// <Luminous> What a TEXTURE_ENCODE_BC7 texture's four channels hold: the encoder weighs its error by it and the
+/// per-texture check measures by it. Not Colour only for a BC7 format with TEXTURE_ENCODE_BC7 (validate).
+enum class EncodeContent : U8
+{
+    /// Colour whose alpha is coverage (alpha-tested or blended): colour counts by its texel's alpha, alpha 0 and 255
+    /// stay exact, alpha crossing 128 is a cut-out edge that moves.
+    Colour,
+    /// Four plain channels, alpha not coverage (a Blinn-Phong specular map: colour and environment intensity): every
+    /// channel of every texel counts alike.
+    Data,
+    /// A normal in RGB (rgb * 2 - 1) and a plain channel in alpha (a Blinn-Phong normal map's glossiness): every texel
+    /// counts alike, the normal checked by its angle.
+    LegacyNormal,
 };
 
 struct TextureDesc
@@ -683,6 +707,7 @@ struct TextureDesc
     /// (hasAlphaInGLFormat), so a four-component upload to a texture GL keeps without alpha has
     /// alpha 1, as on GL.
     U32 glFormat = 0;
+    EncodeContent encodeContent = EncodeContent::Colour; ///< <Luminous/> with TEXTURE_ENCODE_BC7 only
 
     bool operator==(const TextureDesc&) const = default;
 };

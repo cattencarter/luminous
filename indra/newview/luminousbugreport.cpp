@@ -38,9 +38,11 @@
 #include "llappviewer.h"
 #include "llbutton.h"
 #include "llcheckboxctrl.h"
+#include "llclipboard.h"
 #include "llcombobox.h"
 #include "llcorehttputil.h"
 #include "llcoros.h"
+#include "lldate.h"
 #include "lldir.h"
 #include "llerrorcontrol.h"
 #include "lleventcoro.h"
@@ -63,6 +65,10 @@
 #include "llviewerregion.h"
 
 #include "zlib.h"
+
+#if LL_DARWIN
+#include <ApplicationServices/ApplicationServices.h> // LSOpenCFURLRef, for the follow link
+#endif
 
 #include <algorithm>
 #include <filesystem>
@@ -233,7 +239,20 @@ namespace
         // The home folder, written "~" in the logs: its name is the Mac
         // user's.
         std::string home;
+        // The follow links of reports sent in this session, taken out of the
+        // logs: a link opens its report to anyone who has it.
+        std::vector<std::string> links;
     };
+
+    std::vector<std::string> sFollowLinks;
+
+    void scrubLinks(std::string& text, const std::vector<std::string>& links)
+    {
+        for (const std::string& link : links)
+        {
+            LLStringUtil::replaceString(text, link, "(report link)");
+        }
+    }
 
     // The home folder becomes "~", and each word, in any case, "(avatar)".
     void scrubText(std::string& text, const std::string& home, const std::vector<std::string>& words)
@@ -352,12 +371,12 @@ namespace
         }
         std::string text, packed;
         if (report.log && readTail(currentLogPath(), MAX_LOG_TEXT, text)
-            && (scrubText(text, report.home, report.scrub), gzipString(text, packed)))
+            && (scrubText(text, report.home, report.scrub), scrubLinks(text, report.links), gzipString(text, packed)))
         {
             body.file("log", "luminous.log.gz", "application/gzip", packed);
         }
         if (report.previous_log && readTail(previousLogPath(), MAX_LOG_TEXT, text)
-            && (scrubText(text, report.home, report.scrub), gzipString(text, packed)))
+            && (scrubText(text, report.home, report.scrub), scrubLinks(text, report.links), gzipString(text, packed)))
         {
             body.file("log_previous", "luminous-previous.log.gz", "application/gzip", packed);
         }
@@ -411,7 +430,11 @@ namespace
             }
         }
         const bool ok = (code == 201 || code == 200) && reply["ok"].asBoolean();
+        // the follow link opens the report to anyone who has it: never logged
+        // (logs go with later reports), only whether there is one
         LL_INFOS("LuminousBugReport") << "Bug report answered " << code << (ok ? ": saved as #" + reply["id"].asString() : "")
+                                      << (ok ? (reply["follow_url"].isString() ? ", with a follow link" : ", without a follow link")
+                                             : "")
                                       << LL_ENDL;
         if (LuminousBugReportFloater* floater = handle.get())
         {
@@ -420,8 +443,202 @@ namespace
             {
                 message = "Thank you: report #" + reply["id"].asString() + " received.";
             }
-            floater->sent(ok, ok ? message : replyText(code, reply, status));
+            // null when the server could not make the link: the plain thanks
+            const std::string follow_url = ok && reply["follow_url"].isString() ? reply["follow_url"].asString() : "";
+            const std::string follow_expires =
+                ok && reply["follow_expires"].isString() ? reply["follow_expires"].asString() : "";
+            floater->sent(ok, ok ? message : replyText(code, reply, status), follow_url, follow_expires);
         }
+    }
+
+    // The host (and port) of an address that starts with scheme, lower case;
+    // empty for any other.
+    std::string hostOf(const std::string& address, const std::string& scheme)
+    {
+        if (address.size() <= scheme.size() || address.compare(0, scheme.size(), scheme) != 0)
+        {
+            return LLStringUtil::null;
+        }
+        const size_t slash = address.find('/', scheme.size());
+        std::string host = address.substr(scheme.size(), slash == std::string::npos ? std::string::npos : slash - scheme.size());
+        LLStringUtil::toLower(host);
+        return host;
+    }
+
+    // A follow link is opened or copied only when it is an https address on
+    // the report server's own host (the host of LuminousBugReportURL, which a
+    // local test server may serve over http).
+    bool isFollowLink(const std::string& url)
+    {
+        const std::string host = hostOf(url, "https://");
+        if (host.empty() || url.find_first_of(" \t\r\n\"'<>\\") != std::string::npos)
+        {
+            return false;
+        }
+        const std::string report = gSavedSettings.getString("LuminousBugReportURL");
+        return host == hostOf(report, "https://") || host == hostOf(report, "http://");
+    }
+
+    // The follow link in the Mac's browser, not through LLWeb::loadURLExternal:
+    // that shows the address in a second alert and writes it to the log
+    // ("Opening URL ..."), and the log goes with later reports.
+    bool openFollowLink(const std::string& url)
+    {
+#if LL_DARWIN
+        bool opened = false;
+        if (CFURLRef ref = CFURLCreateWithBytes(nullptr, (const UInt8*)url.data(), (CFIndex)url.size(),
+                                                kCFStringEncodingUTF8, nullptr))
+        {
+            opened = LSOpenCFURLRef(ref, nullptr) == noErr;
+            CFRelease(ref);
+        }
+        return opened;
+#else
+        return false;
+#endif
+    }
+
+    // When the link stops working, in the Mac's own time ("2 December 2026,
+    // 09:45"); empty when the server's time cannot be read.
+    std::string expiryText(const std::string& iso8601)
+    {
+        LLDate date;
+        if (iso8601.empty() || !date.fromString(iso8601))
+        {
+            return LLStringUtil::null;
+        }
+        const time_t when = (time_t)date.secondsSinceEpoch();
+        struct tm local = {};
+        if (!localtime_r(&when, &local))
+        {
+            return LLStringUtil::null;
+        }
+        char text[64] = {};
+        if (strftime(text, sizeof(text), "%e %B %Y, %H:%M", &local) == 0)
+        {
+            return LLStringUtil::null;
+        }
+        std::string out(text);
+        LLStringUtil::trim(out);
+        return out;
+    }
+
+    // The settings of one group whose value is not the default (see
+    // luminous_log_changed_settings).
+    struct ChangedSettings : public LLControlGroup::ApplyFunctor
+    {
+        std::vector<std::string> shown; // name=value
+        std::vector<std::string> named; // a text, a list or a place: its name only
+
+        static std::string valueText(const LLSD& value)
+        {
+            if (value.isArray())
+            {
+                std::string out = "(";
+                for (size_t i = 0; i < value.size(); ++i)
+                {
+                    out += (i ? "," : "") + value[i].asString();
+                }
+                return out + ")";
+            }
+            return value.asString();
+        }
+
+        void apply(const std::string& name, LLControlVariable* control) override
+        {
+            if (!control || control->isDefault())
+            {
+                return;
+            }
+            const LLSD value = control->getValue();
+            if (llsd_equals(value, control->getDefault()))
+            {
+                return;
+            }
+            switch (control->type())
+            {
+                case TYPE_BOOLEAN: // LLSD writes false as an empty string
+                    shown.push_back(name + (value.asBoolean() ? "=true" : "=false"));
+                    break;
+                case TYPE_U32:
+                case TYPE_S32:
+                case TYPE_F32:
+                    // numbers that tell of the person: by name only
+                    if (name == "AvatarSex" || name == "PreferredMaturity" || name == "FSSearchGroupMaturity"
+                        || name == "ExperienceSearchMaturity" || name == "FSMaxSharedMaturity")
+                    {
+                        named.push_back(name);
+                        break;
+                    }
+                    shown.push_back(name + "=" + valueText(value));
+                    break;
+                case TYPE_VEC3:
+                case TYPE_QUAT:
+                case TYPE_RECT:
+                case TYPE_COL4:
+                case TYPE_COL3:
+                    shown.push_back(name + "=" + valueText(value));
+                    break;
+                case TYPE_STRING:
+                    // texts that cannot hold a name, a folder or a place
+                    if (name == "Language" || name == "SkinCurrent" || name == "SkinCurrentTheme")
+                    {
+                        shown.push_back(name + "=" + value.asString());
+                    }
+                    else
+                    {
+                        named.push_back(name);
+                    }
+                    break;
+                default: // TYPE_VEC3D (a place in the world), TYPE_LLSD (anything)
+                    named.push_back(name);
+                    break;
+            }
+        }
+    };
+
+    // Lines of at most about 900 characters, so no log line is cut.
+    void logList(const std::string& head, const std::vector<std::string>& items)
+    {
+        std::string line;
+        for (const std::string& item : items)
+        {
+            if (!line.empty() && line.size() + item.size() > 900)
+            {
+                LL_INFOS("LuminousSettings") << head << line << LL_ENDL;
+                line.clear();
+            }
+            line += (line.empty() ? "" : ", ") + item;
+        }
+        if (!line.empty())
+        {
+            LL_INFOS("LuminousSettings") << head << line << LL_ENDL;
+        }
+    }
+
+    void logChangedGroup(LLControlGroup& group, const std::string& label, const std::string& when)
+    {
+        ChangedSettings changed;
+        group.applyToAll(&changed);
+        std::sort(changed.shown.begin(), changed.shown.end());
+        std::sort(changed.named.begin(), changed.named.end());
+        LL_INFOS("LuminousSettings") << "Changed settings (" << label << ", " << when << "): " << changed.shown.size()
+                                     << " with their values, " << changed.named.size()
+                                     << " texts, lists or places by name only" << LL_ENDL;
+        logList(label + " values: ", changed.shown);
+        logList(label + " by name: ", changed.named);
+    }
+}
+
+void luminous_log_changed_settings(const std::string& when, bool global, bool per_account)
+{
+    if (global)
+    {
+        logChangedGroup(gSavedSettings, "Global", when);
+    }
+    if (per_account)
+    {
+        logChangedGroup(gSavedPerAccountSettings, "PerAccount", when);
     }
 }
 
@@ -636,15 +853,23 @@ void LuminousBugReportFloater::onSend()
     {
         report.picture = mPicturePath;
     }
+    report.links = sFollowLinks;
+    if (report.log)
+    {
+        // the settings as they are now, at the end of the log that goes
+        luminous_log_changed_settings("as a bug report is sent", true, gAgentID.notNull());
+    }
 
     mSending = true;
+    mSendingWithName = gSavedSettings.getBOOL("LuminousBugReportIncludeName");
     getChild<LLButton>("send")->setEnabled(false);
     showStatus("Sending...");
     LLHandle<LuminousBugReportFloater> handle = getDerivedHandle<LuminousBugReportFloater>();
     LLCoros::instance().launch("LuminousBugReport", [handle, report]() { sendCoro(handle, report); });
 }
 
-void LuminousBugReportFloater::sent(bool success, const std::string& message)
+void LuminousBugReportFloater::sent(bool success, const std::string& message, const std::string& follow_url,
+                                    const std::string& follow_expires)
 {
     mSending = false;
     getChild<LLButton>("send")->setEnabled(hasKey());
@@ -663,5 +888,52 @@ void LuminousBugReportFloater::sent(bool success, const std::string& message)
     getChild<LLTextBox>("picture_name")->setText(std::string("No picture chosen"));
     mPicturePath.clear();
     closeFloater();
-    LLNotificationsUtil::add("SystemMessageTip", LLSD().with("MESSAGE", message));
+    if (!isFollowLink(follow_url))
+    {
+        LLNotificationsUtil::add("SystemMessageTip", LLSD().with("MESSAGE", message));
+        return;
+    }
+    sFollowLinks.push_back(follow_url);
+    const std::string expires = expiryText(follow_expires);
+    LLSD args;
+    args["MESSAGE"] = message;
+    args["EXPIRES"] = expires.empty() ? std::string("it expires (seven days)") : expires;
+    args["NAME_NOTE"] = mSendingWithName
+        ? "Your avatar name is in the report, so Needful can also tell you in Second Life when there is news, and the "
+          "reports page can send you a link to all your reports."
+        : "Your avatar name is not in the report, so this page is the only way back to it.";
+    LLNotificationsUtil::add("LuminousBugReportSent", args, LLSD().with("url", follow_url),
+                             [](const LLSD& notification, const LLSD& response)
+                             {
+                                 const std::string url = notification["payload"]["url"].asString();
+                                 switch (LLNotificationsUtil::getSelectedOption(notification, response))
+                                 {
+                                     case 0:
+                                     {
+                                         // the alert is gone once a button is pressed: where the page cannot
+                                         // open, the link goes to the clipboard, so it is not lost
+                                         const bool blocked = gSavedSettings.getBOOL("DisableExternalBrowser");
+                                         if (blocked || !openFollowLink(url))
+                                         {
+                                             const LLWString link = utf8str_to_wstring(url);
+                                             LLClipboard::instance().copyToClipboard(link, 0, (S32)link.size());
+                                             LLNotificationsUtil::add("SystemMessageTip", LLSD().with("MESSAGE",
+                                                 blocked ? "Links do not open in a browser with your settings: the report's link is copied instead."
+                                                         : "The page could not be opened: the report's link is copied instead."));
+                                         }
+                                         break;
+                                     }
+                                     case 1:
+                                     {
+                                         const LLWString link = utf8str_to_wstring(url);
+                                         LLClipboard::instance().copyToClipboard(link, 0, (S32)link.size());
+                                         LLNotificationsUtil::add("SystemMessageTip",
+                                                                  LLSD().with("MESSAGE", "The report's link is copied."));
+                                         break;
+                                     }
+                                     default:
+                                         break;
+                                 }
+                                 return false;
+                             });
 }

@@ -45,9 +45,11 @@ public:
     void onOpen(const LLSD& key) override;
 
     /// The outcome of a send. Received: the window closes, its text cleared,
-    /// and the server's thanks show as a tip. Not: what went wrong shows in
-    /// the window, the text kept.
-    void sent(bool success, const std::string& message);
+    /// and the server's thanks show -- with the report's own page to follow
+    /// it (follow_url, until follow_expires) when the server gave one, else
+    /// as a tip. Not: what went wrong shows in the window, the text kept.
+    void sent(bool success, const std::string& message, const std::string& follow_url = LLStringUtil::null,
+              const std::string& follow_expires = LLStringUtil::null);
 
 private:
     void onChoosePicture();
@@ -56,6 +58,16 @@ private:
 
     std::string mPicturePath;
     bool mSending = false;
+    bool mSendingWithName = false; // the avatar's name went with the report being sent
 };
+
+/// <Luminous> The settings whose value is not their default, written to the
+/// log (tag LuminousSettings), so the log that goes with a bug report tells
+/// them: at startup (the global ones), after the login (the account's) and as
+/// a report is sent (both). Numbers, ticks, colours, sizes and directions
+/// with their values; a text, a list or a place in the world by its name
+/// only, since it can hold names, folders or places (a few texts that cannot
+/// -- the language and the skin -- with their values).
+void luminous_log_changed_settings(const std::string& when, bool global, bool per_account);
 
 #endif // LUMINOUS_BUG_REPORT_H

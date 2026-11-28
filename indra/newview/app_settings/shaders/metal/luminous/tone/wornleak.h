@@ -156,6 +156,120 @@ inline float3 lightLeak(float3 c, float2 uv, constant LuminousTemporalScreenCons
 
 // ---- Worn photo ----------------------------------------------------------------------------------------------------
 
+// Gradient noise, about 0 .. 1 (0.5 on average): a turned slope at each corner of the grid, so its shapes do not line
+// up with the grid as the value noise's do. luminousWornF.glsl's luminousWornGNoise.
+inline float gnoise(float2 p)
+{
+    const float2 i = floor(p);
+    const float2 f = fract(p);
+    const float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    const float a00 = hash(i) * 6.2831853;
+    const float a10 = hash(i + float2(1.0, 0.0)) * 6.2831853;
+    const float a01 = hash(i + float2(0.0, 1.0)) * 6.2831853;
+    const float a11 = hash(i + float2(1.0, 1.0)) * 6.2831853;
+    const float n00 = dot(float2(cos(a00), sin(a00)), f);
+    const float n10 = dot(float2(cos(a10), sin(a10)), f - float2(1.0, 0.0));
+    const float n01 = dot(float2(cos(a01), sin(a01)), f - float2(0.0, 1.0));
+    const float n11 = dot(float2(cos(a11), sin(a11)), f - float2(1.0, 1.0));
+    return 0.5 + 0.7 * mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y);
+}
+
+// octaves of it, each turned about 37 degrees from the last so that no grid shows; about 0 .. 1
+inline float gfbm(float2 p, int octaves)
+{
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    for (int i = 0; i < octaves; ++i)
+    {
+        sum += amp * gnoise(p);
+        norm += amp;
+        p = float2x2(float2(0.8, 0.6), float2(-0.6, 0.8)) * p * 2.07 + float2(17.1, 9.7);
+        amp *= 0.5;
+    }
+    return sum / norm;
+}
+
+// how far q lies inside the picture's rounded edge, in picture heights (negative outside)
+inline float wornInside(float2 q, float2 half_size, float corner)
+{
+    const float2 dq = abs(q) - (half_size - corner);
+    return -(length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0) - corner);
+}
+
+// Flakes of the picture chipped off near its worn edge, at three sizes: each a turned, stretched and warped blob,
+// more of them and larger nearer the edge. w is the (warped) place in picture heights, the edge worn in to band.
+// How much of the paper shows, 0 .. 1.
+inline float wornChips(float2 w, float2 half_size, float corner, float band, float amt, float px, float2 o)
+{
+    float cover = 0.0;
+    for (int k = 0; k < 3; ++k)
+    {
+        const float fk = float(k);
+        const float cells = k == 0 ? 70.0 : (k == 1 ? 170.0 : 420.0);
+        const float r_min = k == 0 ? 0.22 : (k == 1 ? 0.18 : 0.15);
+        const float r_max = k == 0 ? 0.45 : (k == 1 ? 0.42 : 0.38);
+        const float chance = k == 0 ? 0.55 : (k == 1 ? 0.5 : 0.6);
+        const float reach = k == 0 ? 0.9 : 0.6;
+        const float2 g = (w + o * 0.013) * cells;
+        const float2 cell = floor(g);
+        for (int y = -1; y <= 1; ++y)
+        {
+            for (int x = -1; x <= 1; ++x)
+            {
+                const float2 id = cell + float2(float(x), float(y));
+                const float2 pt = id + 0.15 + 0.7 * hash2(id + float2(3.1, 1.7) * fk);
+                // fewer the farther the flake's middle lies in from the edge
+                const float d_in = max(wornInside(pt / cells - o * 0.013, half_size, corner) - band * 0.55, 0.0);
+                const float p = chance * min(amt, 1.5) * exp(-d_in / (band * reach + 1e-5));
+                if (hash(id + float2(7.7, 2.3) * fk) >= p)
+                {
+                    continue;
+                }
+                const float ang = hash(id + float2(5.3 * fk, 9.1)) * 3.14159;
+                const float an = 0.55 + 0.9 * hash(id + float2(11.1, 4.4 * fk));
+                const float2 d = g - pt + (float2(gnoise(g * 2.3 + float2(5.1 * fk, 0.0)),
+                                                  gnoise(g * 2.3 + float2(40.0, 3.3 * fk))) - 0.5) * 0.55;
+                float2 r = float2(cos(ang) * d.x - sin(ang) * d.y, sin(ang) * d.x + cos(ang) * d.y);
+                r = float2(r.x * an, r.y / an);
+                const float shape = max(abs(r.x), abs(r.y)) * 0.35 + length(r) * 0.65;
+                const float wobble = 0.8 + 0.4 * gnoise(float2(atan2(r.y, r.x) * 1.3 + id.x * 3.7, id.y * 2.9 + fk));
+                const float radius = mix(r_min, r_max, hash(id + float2(13.1, 6.6 * fk))) * wobble;
+                const float a = px * cells;
+                cover = max(cover, 1.0 - smoothstep(radius - a, radius + a, shape));
+            }
+        }
+    }
+    return cover;
+}
+
+// the distance to the second nearest of a jittered grid's points less that to the nearest: small along the borders
+// between them, the cracks
+inline float wornCrackEdge(float2 p)
+{
+    const float2 cell = floor(p);
+    float f1 = 9.0;
+    float f2 = 9.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            const float2 id = cell + float2(float(x), float(y));
+            const float d = length(p - (id + hash2(id)));
+            if (d < f1)
+            {
+                f2 = f1;
+                f1 = d;
+            }
+            else
+            {
+                f2 = min(f2, d);
+            }
+        }
+    }
+    return f2 - f1;
+}
+
 // Specks on a grid of cells, at most one in each: its place, size, depth and whether it is light (dust on the
 // negative) or dark (on the print) from the cell's hash. How much of a light (x) and a dark (y) speck covers this
 // point. Sizes in picture heights; px is one pixel.
@@ -319,24 +433,35 @@ inline float3 worn(float3 c, float2 uv, constant LuminousTemporalScreenConstants
 
     if (edges > 0.0)
     {
-        // the picture worn off at the edges and, more, the rounded corners: the paper shows, along a ragged line and
-        // in flecks near it
-        const float corner = 0.03 * edges;
+        // the picture worn off at the edges and, more, the rounded corners: a torn, ragged line (warped, six turned
+        // octaves), cut sharp; flakes chipped off near it; faint broken cracks; a faint dirty line along it
         const float2 half_size = float2(0.5 * picture_aspect, 0.5);
-        const float2 dq = abs(q) - (half_size - corner);
-        // from the rounded edge, inward
-        const float inside = -(length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0) - corner);
+        const float corner = 0.008 + 0.03 * edges;
         // worn in stretches, hardly at all between, and most at the corners
-        const float stretch = smoothstep(0.35, 0.75, noise(q * 4.0 + o + 90.0));
-        const float at_corner = 1.0 - smoothstep(0.0, 0.2, length(half_size - abs(q)));
-        const float band = (0.003 + 0.012 * edges) * (0.15 + 0.85 * stretch + 1.5 * at_corner);
-        if (inside < band * 3.0)
+        const float stretch = smoothstep(0.32, 0.8, gfbm(q * 2.6 + o + 90.0, 2));
+        const float at_corner = 1.0 - smoothstep(0.0, 0.22, length(half_size - abs(q)));
+        const float amt = edges * (0.15 + 0.85 * stretch + 1.4 * at_corner);
+        const float band = 0.002 + 0.016 * amt; // how far in the wear reaches, in picture heights
+        if (wornInside(q, half_size, corner) < band * 7.5 + 4.0 * px)
         {
-            const float ragged = (fbm(q * 70.0 + o + 60.0) - 0.5) * band * 1.5;
-            float wear = 1.0 - smoothstep(0.0, band, inside + ragged);
-            const float fleck = smoothstep(0.68, 0.74, noise(q * 260.0 + o + 80.0));
-            wear = max(wear, fleck * (1.0 - smoothstep(band, band * 3.0, inside)) * 0.7);
-            s = mix(s, WORN_BARE, clamp(wear, 0.0, 1.0) * 0.9);
+            const float2 w = q + (float2(gfbm(q * 22.0 + o + 11.0, 3), gfbm(q * 22.0 + o + 23.0, 3)) - 0.5) * band * 1.6;
+            const float rag = (gfbm(w * 40.0 + o + 60.0, 6) - 0.5) * band * 2.0;
+            const float line = wornInside(w, half_size, corner) - band * 0.55 + rag; // below 0: worn off
+            if (line < band * 5.0 + 2.0 * px)
+            {
+                const float lost = 1.0 - smoothstep(-0.8 * px, 0.8 * px, line);
+                const float flakes = wornChips(w, half_size, corner, band, amt, px, o);
+                float2 c = q * 150.0 + o + 300.0;
+                c += (float2(gfbm(c * 0.6, 3), gfbm(c * 0.6 + float2(9.0, 0.0), 3)) - 0.5) * 1.2;
+                float crack = 1.0 - smoothstep(0.0, 1.2 * px * 150.0, wornCrackEdge(c));
+                crack *= smoothstep(0.55, 0.7, gnoise(q * 90.0 + o + 400.0));
+                crack *= (1.0 - smoothstep(0.0, band * 4.0, line)) * clamp(amt * 0.8, 0.0, 1.0) * (0.3 + 0.7 * at_corner);
+                const float wear = max(max(lost, flakes * 0.95), crack * 0.45);
+                const float dirt = smoothstep(-1.5 * px, 0.0, line) * (1.0 - smoothstep(0.0, 5.0 * px, line))
+                                   * clamp(amt, 0.0, 1.0) * 0.25;
+                s *= 1.0 - dirt;
+                s = mix(s, WORN_BARE, clamp(wear, 0.0, 1.0) * 0.93);
+            }
         }
     }
 

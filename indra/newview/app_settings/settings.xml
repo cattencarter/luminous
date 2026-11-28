@@ -14851,6 +14851,61 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <string />
   </map>
+  <key>LuminousPortraitSubject</key>
+    <map>
+      <key>Comment</key>
+      <string>Whom the Portraits tab's styles and framings are of: an avatar's UUID, or empty for your own. Falls back to your own when that avatar is gone. Not kept across a restart.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string />
+  </map>
+  <key>LuminousPrintFrame</key>
+    <map>
+      <key>Comment</key>
+      <string>The frame Luminous's renders are laid in (the Portraits tab's Frame), after every effect: 0 none, 1 Insta print (the picture square, on an instant print's paper), 2 Slide (3:2 in a 35 mm slide's card mount), 3 Film strip (3:2 on a piece of 35 mm film), 4 Photo booth (four renders a moment apart, 4:3, in one strip; the scene goes on for 1.5 s between them, a paused one too), 6 Cabinet card (on dark card through a gilt-bevelled opening, the corners rounded), 9 Camcorder (a home camcorder's viewfinder display of the late 1980s and 1990s drawn on the picture, any shape, no border: REC with a red dot, the tape counter, the battery, corner marks and a cross, the date and time of day the render is made, from the Mac's clock); any other number none. A frame with a shape of its own gives the picture that shape, whatever the Render tab's (LuminousSnapshotAspect is left as it is); a slide, film strip or photo booth stands when the Render tab's shape stands. LuminousInstaPrintText is written on the frame. Worn photo's edges are off with any frame. 0 as Luminous ships; while it is 0, LuminousInstaPrint on means Insta print.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousInstaPrint</key>
+    <map>
+      <key>Comment</key>
+      <string>0.9.4's Insta print switch, kept so its choice carries over: on means Insta print (LuminousPrintFrame 1) while LuminousPrintFrame is 0. Choosing a frame on the Portraits tab turns it off. Off as Luminous ships.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousInstaPrintText</key>
+    <map>
+      <key>Comment</key>
+      <string>The one line of text on a render's frame (LuminousPrintFrame), shrunk to fit: written by hand on an Insta print's wide strip in LuminousInstaPrintFont, typed on a slide's mount, along a film strip's top edge, printed under a photo booth strip's last picture, stamped in gold under a cabinet card's picture, the camcorder's title line at the bottom left of its display. Empty: no text.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string />
+  </map>
+  <key>LuminousInstaPrintFont</key>
+    <map>
+      <key>Comment</key>
+      <string>The handwriting the frames' line of text (LuminousInstaPrintText) is written in on an Insta print: a font family of this Mac's (Bradley Hand, Noteworthy, Marker Felt, Chalkboard, Snell Roundhand...). One the Mac does not have gives Noteworthy, then Marker Felt, then the system font.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>Bradley Hand</string>
+  </map>
   <key>LuminousEyeFocusDepth</key>
     <map>
       <key>Comment</key>
@@ -15026,6 +15081,19 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>Boolean</string>
       <key>Value</key>
       <integer>1</integer>
+  </map>
+  <key>LuminousImportSourceDir</key>
+    <map>
+      <key>Comment</key>
+      <string>Import non-graphical settings (Preferences &gt; Backup &amp; Restore) from this folder, another viewer's settings folder that holds user_settings, instead of looking for Firestorm's and the Second Life viewer's in Application Support. Empty: look there.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Backup</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string />
   </map>
   <key>LuminousImpostorHysteresis</key>
     <map>
@@ -15555,6 +15623,50 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <real>0.0</real>
   </map>
+  <key>LuminousRenderRoomHoldSeconds</key>
+    <map>
+      <key>Comment</key>
+      <string>Once the room kept for a render at the Render tab's size is short, textures out of view get it back only after there has been room with a gigabyte to spare for this long (seconds), so a swing in other apps' memory does not let them go and come back every few seconds. 0: at once, as before.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>20</real>
+  </map>
+  <key>LuminousTestMemoryTakenMB</key>
+    <map>
+      <key>Comment</key>
+      <string>Test tool: the memory macOS could still give counts this many MB less, as if other apps had taken it.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousTestBackgrounded</key>
+    <map>
+      <key>Comment</key>
+      <string>Test tool: the textures behave as if the window were in the background (the background discard after TextureDiscardBackgroundedTime), whatever has the focus.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousTextureKeepInBackground</key>
+    <map>
+      <key>Comment</key>
+      <string>Metal: while the window is in the background and memory is not short, block-compressed textures keep their size instead of being scaled down, so coming back does not decode and compress them all again. They already take a quarter of the memory.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
   <key>LuminousTestOpenFile</key>
     <map>
       <key>Comment</key>
@@ -15653,6 +15765,61 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>U32</string>
       <key>Value</key>
       <integer>1</integer>
+  </map>
+  <key>LuminousMetalTextureCompression</key>
+    <map>
+      <key>Comment</key>
+      <string>Metal's texture compression (the Preferences checkbox "texture compression" while Metal runs; OpenGL has RenderCompressTextures): textures from the grid are stored on the GPU as BC7 (normal maps of PBR materials as BC5), about a quarter of the memory; a texture that would show it stays uncompressed. Off: stored uncompressed. A change applies to textures made after it (the checkbox asks for a restart, so that every texture follows it). Not in the feature table, so the default here is the one value to flip.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LuminousTextureCompressionCheck</key>
+    <map>
+      <key>Comment</key>
+      <string>With LuminousMetalTextureCompression on Metal: each texture's encode is checked on the GPU against its source (colour error against the block's own detail, alpha crossing the cut-off, the normal's angle), and a texture that would show it is kept uncompressed. Off: every encode is kept (for measuring the check's cost).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LuminousTextureBC5LegacyNormalsTest</key>
+    <map>
+      <key>Comment</key>
+      <string>Test only (read at startup, not saved): with LuminousMetalTextureCompression on Metal, the normal maps of legacy (Blinn-Phong) materials are made BC5 like PBR normal maps, so the BC5 path runs where no PBR normal map is at hand. Their glossiness (alpha) is lost and their Z is not rebuilt: shading is approximate.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousTextureBC7FailTest</key>
+    <map>
+      <key>Comment</key>
+      <string>Test only (read at startup, not saved): with LuminousMetalTextureCompression on Metal, every Nth texture encode fails on purpose, so the encode-failure fallback runs: the texture is made uncompressed from its staging texture, as when the per-texture check fails it. 0: never.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousTextureBC7FrameMTexels</key>
+    <map>
+      <key>Comment</key>
+      <string>With LuminousMetalTextureCompression on Metal: the most texels (in millions, every mip level counted) of new textures a frame hands to the GPU to encode; the rest wait for the next frame. 0: no limit.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>4.0</real>
   </map>
   <key>LuminousMetalPassTimes</key>
     <map>
@@ -17192,6 +17359,17 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>Boolean</string>
       <key>Value</key>
       <integer>1</integer>
+  </map>
+  <key>LuminousPhotoContactShadowsSoftness</key>
+    <map>
+      <key>Comment</key>
+      <string>Photo mode: how soft contact shadows' edges are in a render of several frames, as the tangent of the light's apparent radius; sharp where a thing touches, softer the further its shadow falls. 0 is one sharp edge, as the live view draws it.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.1</real>
   </map>
   <key>LuminousUISoftShadowsOptions</key>
     <map>

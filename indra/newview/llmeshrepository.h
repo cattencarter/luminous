@@ -76,8 +76,14 @@ typedef enum e_mesh_request_type_enum
 class LLMeshUploadData
 {
 public:
-    LLPointer<LLModel> mBaseModel;
-    LLPointer<LLModel> mModel[5];
+    // <Luminous> Plain pointers: only the upload thread uses this, and its
+    // mInstance (filled on the main thread in preStart()) holds the models
+    // until the thread is deleted on the main thread. LLModel's reference
+    // count is not atomic, and the main thread changes it on the same models
+    // (rebuildUploadData, LOD generation) while a fee check or upload runs.
+    LLModel* mBaseModel = nullptr;
+    LLModel* mModel[5] = {};
+    // </Luminous>
     LLUUID mUUID;
     U32 mRetries;
     std::string mRSVP;
@@ -119,7 +125,10 @@ public:
 
     typedef std::map<std::string, LLSD> decomp_params;
 
-    class Request : public LLRefCount
+    // <Luminous> The upload, decomposition and main threads all hold
+    // pointers to a request, so its count must be atomic (was LLRefCount).
+    class Request : public LLThreadSafeRefCount
+    // </Luminous>
     {
     public:
         //input params
@@ -685,8 +694,11 @@ public:
     class DecompRequest : public LLPhysicsDecomp::Request
     {
     public:
-        LLPointer<LLModel> mModel;
-        LLPointer<LLModel> mBaseModel;
+        // <Luminous> Plain pointers, as in LLMeshUploadData: made on the
+        // upload thread, and the thread's mInstance keeps the models.
+        LLModel* mModel = nullptr;
+        LLModel* mBaseModel = nullptr;
+        // </Luminous>
 
         LLMeshUploadThread* mThread;
 
@@ -696,10 +708,21 @@ public:
         void completed();
     };
 
+    // <Luminous> mFinalDecomp is the last request submitted; it and
+    // mPhysicsComplete change only under LLPhysicsDecomp::mMutex, which
+    // notifyCompleted() holds while it calls completed() on the main thread.
+    // mPhysicsComplete is atomic so the waiting upload thread sees what the
+    // decomposition thread wrote before it. mDecompRequests keeps every
+    // submitted request until this thread is deleted (main thread, after it
+    // stopped), so no request or its LLModel references is released on
+    // another thread while this one runs; generateHulls() fills mHullMap from
+    // them, so only this thread touches the map.
     LLPointer<DecompRequest> mFinalDecomp;
-    volatile bool   mPhysicsComplete;
+    std::atomic<bool> mPhysicsComplete{ false };
+    std::vector<LLPointer<DecompRequest> > mDecompRequests;
+    // </Luminous>
 
-    typedef std::map<LLPointer<LLModel>, std::vector<LLVector3> > hull_map_t;
+    typedef std::map<LLModel*, std::vector<LLVector3> > hull_map_t; // <Luminous/> plain pointer keys (upload thread only)
     hull_map_t      mHullMap;
 
     typedef std::vector<LLModelInstance> instance_list_t;
@@ -774,6 +797,11 @@ public:
     // Inherited from LLCore::HttpHandler
     virtual void onCompleted(LLCore::HttpHandle handle, LLCore::HttpResponse * response);
 
+    // <Luminous> Main thread, once this thread has stopped: delivers what
+    // onCompleted() recorded (error popup, inventory, observers).
+    void notifyObservers();
+    // </Luminous>
+
     static LLViewerFetchedTexture* FindViewerTexture(const LLImportMaterial& material);
 
 protected:
@@ -799,6 +827,29 @@ private:
     bool mDoUpload; // if false only model data will be requested, otherwise the model will be uploaded
     LLSD mModelData;
     std::vector<std::string> mTextureFiles;
+
+    // <Luminous> The outcome onCompleted() leaves for notifyObservers(),
+    // under mMutex. LLHandle and LLSD counts are not atomic, so neither the
+    // observer handles nor the response are copied on the upload thread for
+    // the main thread to use while this thread still runs.
+    enum ENotify
+    {
+        NOTIFY_NONE,
+        NOTIFY_UPLOAD_SUCCESS,
+        NOTIFY_UPLOAD_FAILURE,
+        NOTIFY_FEE_RECEIVED,
+        NOTIFY_FEE_ERROR
+    };
+    ENotify                             mNotify{ NOTIFY_NONE };
+    bool                                mNotifyLogError{ false };
+    LLCore::HttpStatus                  mNotifyStatus;
+    std::string                         mNotifyReason;
+    LLSD                                mNotifyBody;
+    // A request that could not be sent (no capability or URL, no handle)
+    // never reaches onCompleted(): record a failure so the thread is reaped
+    // and the window hears of it (it keeps Calculate off until then).
+    void recordLocalFailure(const LLCore::HttpStatus& status);
+    // </Luminous>
 
     // llcorehttp library interface objects.
     LLCore::HttpStatus                  mHttpStatus;

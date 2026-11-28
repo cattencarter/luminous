@@ -798,6 +798,22 @@ void LLCircuitData::checkPacketInID(TPACKETID id, bool receive_resent)
 }
 
 
+// <Luminous>
+void LLCircuit::pingAllNow(LLMessageSystem* msgsys)
+{
+    LLMessageSystem::getMessageTimeSeconds(true);
+    for (circuit_data_map::value_type& entry : mCircuitData)
+    {
+        LLCircuitData* cdp = entry.second;
+        if (cdp && cdp->mbAlive)
+        {
+            cdp->setAlive(true);
+            cdp->updateWatchDogTimers(msgsys);
+        }
+    }
+}
+// </Luminous>
+
 void LLCircuit::updateWatchDogTimers(LLMessageSystem *msgsys)
 {
     F64Seconds cur_time = LLMessageSystem::getMessageTimeSeconds();

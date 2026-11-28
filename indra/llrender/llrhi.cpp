@@ -857,7 +857,7 @@ std::string validate(const BufferDesc& desc, U64 initialBytes, const Capabilitie
 std::string validate(const TextureDesc& desc, const Capabilities& caps)
 {
     constexpr U8 knownUsage = TEXTURE_SAMPLED | TEXTURE_RENDER_TARGET | TEXTURE_READBACK | TEXTURE_STORAGE
-                            | TEXTURE_MEMORYLESS | TEXTURE_SCENE_LOD_BIAS;
+                            | TEXTURE_MEMORYLESS | TEXTURE_SCENE_LOD_BIAS | TEXTURE_ENCODE_BC7; // <Luminous/>
     const bool cube = desc.type == TextureType::Cube || desc.type == TextureType::CubeArray;
     const bool volume = desc.type == TextureType::Tex3D;
 
@@ -899,6 +899,25 @@ std::string validate(const TextureDesc& desc, const Capabilities& caps)
     {
         return reason("storage textures are colour, uncompressed and single-sampled");
     }
+    // <Luminous> A BC7 or BC5 texture the backend encodes: 2D, single-sampled, one layer, only sampled and read back
+    if ((desc.usage & TEXTURE_ENCODE_BC7) && !caps.bcEncode)
+    {
+        return reason("BC7 encoding on the device is not supported");
+    }
+    if ((desc.usage & TEXTURE_ENCODE_BC7)
+        && ((desc.format != Format::BC7_RGBA && desc.format != Format::BC7_RGBA_sRGB && desc.format != Format::BC5_RG)
+            || desc.type != TextureType::Tex2D || desc.samples > 1 || desc.layers > 1
+            || (desc.usage & (TEXTURE_RENDER_TARGET | TEXTURE_STORAGE | TEXTURE_MEMORYLESS))))
+    {
+        return reason("device-encoded textures are 2D BC7 or BC5 textures of one sample and layer, sampled and read back only");
+    }
+    if (desc.encodeContent != EncodeContent::Colour
+        && (desc.encodeContent > EncodeContent::LegacyNormal || !(desc.usage & TEXTURE_ENCODE_BC7)
+            || (desc.format != Format::BC7_RGBA && desc.format != Format::BC7_RGBA_sRGB)))
+    {
+        return reason("an encode content other than colour is for device-encoded BC7 textures only");
+    }
+    // </Luminous>
     if ((desc.usage & TEXTURE_MEMORYLESS) && !caps.computePasses)
     {
         return reason("memoryless textures need Metal");
@@ -1514,7 +1533,9 @@ std::string validateUpload(const TextureDesc& desc, U32 level, U32 layer, const 
         return why;
     }
     U64 needed = 0;
-    if (const U32 block = blockBytes(desc.format))
+    // <Luminous> a BC7-encoded texture takes uncompressed pixels (TEXTURE_ENCODE_BC7)
+    const U32 block = (desc.usage & TEXTURE_ENCODE_BC7) ? 0 : blockBytes(desc.format);
+    if (block)
     {
         // Whole blocks: the region starts on a block and ends on one or at the level's edge.
         const U32 width = levelSize(desc.width, level);
@@ -1545,7 +1566,8 @@ std::string validateUpload(const TextureDesc& desc, U32 level, U32 layer, const 
 
 std::string validateMipmaps(const TextureDesc& desc)
 {
-    if (isCompressed(desc.format) || isDepth(desc.format) || isInteger(desc.format))
+    // <Luminous> a BC7-encoded texture makes its levels from its staging texture (TEXTURE_ENCODE_BC7)
+    if ((isCompressed(desc.format) && !(desc.usage & TEXTURE_ENCODE_BC7)) || isDepth(desc.format) || isInteger(desc.format))
     {
         return reason("mipmaps cannot be generated for a compressed, depth or integer format");
     }

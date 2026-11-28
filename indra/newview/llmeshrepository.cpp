@@ -2739,20 +2739,26 @@ LLMeshUploadThread::DecompRequest::DecompRequest(LLModel* mdl, LLModel* base_mod
     //copy out positions and indices
     assignData(mdl) ;
 
-    mThread->mFinalDecomp = this;
-    mThread->mPhysicsComplete = false;
+    // <Luminous> mFinalDecomp and mPhysicsComplete are set in generateHulls(),
+    // only for requests that are submitted, under LLPhysicsDecomp::mMutex.
+    // </Luminous>
 }
 
 void LLMeshUploadThread::DecompRequest::completed()
 {
+    // <Luminous> Main thread, with LLPhysicsDecomp::mMutex held by
+    // notifyCompleted(). The hull stays in mHull; generateHulls() copies it
+    // into mHullMap on the upload thread once the last request is done, so
+    // two threads never use the map. The decomposition thread completes
+    // requests in the order they were submitted, so when the last one is
+    // done, all of this upload's requests are.
+    llassert(mHull.size() == 1);
+
     if (mThread->mFinalDecomp == this)
     {
         mThread->mPhysicsComplete = true;
     }
-
-    llassert(mHull.size() == 1);
-
-    mThread->mHullMap[mBaseModel] = mHull[0];
+    // </Luminous>
 }
 
 //called in the main thread.
@@ -2842,10 +2848,18 @@ void LLMeshUploadThread::packModelIntance(
 
         std::stringstream ostr;
 
-        LLModel::Decomposition& decomp =
-            data.mModel[LLModel::LOD_PHYSICS].notNull() ?
+        // <Luminous> Only what writeModel() reads (the id and the hulls),
+        // copied: the model's own decomposition is the preview's, so this
+        // thread no longer writes the base hull into it, and its meshes
+        // (filled by the preview's render) are not touched here.
+        const LLModel::Decomposition& model_decomp =
+            data.mModel[LLModel::LOD_PHYSICS] ?
             data.mModel[LLModel::LOD_PHYSICS]->mPhysics :
             data.mBaseModel->mPhysics;
+        LLModel::Decomposition decomp;
+        decomp.mMeshID = model_decomp.mMeshID;
+        decomp.mHull = model_decomp.mHull;
+        // </Luminous>
 
         decomp.mBaseHull = mHullMap[data.mBaseModel];
 
@@ -2902,7 +2916,7 @@ void LLMeshUploadThread::packModelIntance(
         }
         else
         {
-            instance_entry["physics_shape_type"] = data.mModel[LLModel::LOD_PHYSICS].notNull() ? (U8)(LLViewerObject::PHYSICS_SHAPE_PRIM) : (U8)(LLViewerObject::PHYSICS_SHAPE_CONVEX_HULL);
+            instance_entry["physics_shape_type"] = data.mModel[LLModel::LOD_PHYSICS] ? (U8)(LLViewerObject::PHYSICS_SHAPE_PRIM) : (U8)(LLViewerObject::PHYSICS_SHAPE_CONVEX_HULL);
         }
         instance_entry["mesh"] = mesh_index[data.mBaseModel];
         instance_entry["mesh_name"] = instance.mLabel;
@@ -3170,15 +3184,15 @@ void LLMeshUploadThread::generateHulls()
         //queue up models for hull generation
         LLModel* physics = NULL;
 
-        if (data.mModel[LLModel::LOD_PHYSICS].notNull())
+        if (data.mModel[LLModel::LOD_PHYSICS]) // <Luminous/> raw pointer
         {
             physics = data.mModel[LLModel::LOD_PHYSICS];
         }
-        else if (data.mModel[LLModel::LOD_LOW].notNull())
+        else if (data.mModel[LLModel::LOD_LOW])
         {
             physics = data.mModel[LLModel::LOD_LOW];
         }
-        else if (data.mModel[LLModel::LOD_MEDIUM].notNull())
+        else if (data.mModel[LLModel::LOD_MEDIUM])
         {
             physics = data.mModel[LLModel::LOD_MEDIUM];
         }
@@ -3189,12 +3203,23 @@ void LLMeshUploadThread::generateHulls()
 
         llassert(physics != NULL);
 
-        DecompRequest* request = new DecompRequest(physics, data.mBaseModel, this);
+        // <Luminous> Only a submitted request can be the final one: the old
+        // code made every new request final, also one that was not valid and
+        // so never completed (endless wait), and changed mFinalDecomp and
+        // mPhysicsComplete without a lock while the main thread compared them
+        // in completed() (the wait could end before the last hull was made).
+        LLPointer<DecompRequest> request = new DecompRequest(physics, data.mBaseModel, this);
         if(request->isValid())
         {
-            gMeshRepo.mDecompThread->submitRequest(request);
+            LLPhysicsDecomp* decomp_thread = gMeshRepo.mDecompThread;
+            LLMutexLock lock(decomp_thread->mMutex);
+            mDecompRequests.push_back(request);
+            mFinalDecomp = request;
+            mPhysicsComplete = false;
+            decomp_thread->submitRequest(request);
             has_valid_requests = true ;
         }
+        // </Luminous>
     }
 
     if (has_valid_requests)
@@ -3209,6 +3234,20 @@ void LLMeshUploadThread::generateHulls()
         {
             apr_sleep(100);
         }
+
+        // <Luminous> Every submitted request is done (or the upload was
+        // discarded at shutdown, when the hulls may still be being made).
+        if (mPhysicsComplete)
+        {
+            for (const LLPointer<DecompRequest>& request : mDecompRequests)
+            {
+                if (!request->mHull.empty())
+                {
+                    mHullMap[request->mBaseModel] = request->mHull[0];
+                }
+            }
+        }
+        // </Luminous>
     }
 }
 
@@ -3220,6 +3259,7 @@ void LLMeshUploadThread::doWholeModelUpload()
     {
         LL_WARNS(LOG_MESH) << "Missing mesh upload capability, unable to upload, fee request failed."
                            << LL_ENDL;
+        recordLocalFailure(LLCore::HttpStatus(LLCore::HttpStatus::LLCORE, LLCore::HE_INVALID_ARG)); // <Luminous/>
     }
     else
     {
@@ -3247,6 +3287,7 @@ void LLMeshUploadThread::doWholeModelUpload()
             LL_WARNS(LOG_MESH) << "Couldn't issue request for full model upload.  Reason:  " << mHttpStatus.toString()
                                << " (" << mHttpStatus.toTerseString() << ")"
                                << LL_ENDL;
+            recordLocalFailure(mHttpStatus); // <Luminous/>
         }
         else
         {
@@ -3298,6 +3339,7 @@ void LLMeshUploadThread::requestWholeModelFee()
         LL_WARNS(LOG_MESH) << "Couldn't issue request for model fee.  Reason:  " << mHttpStatus.toString()
                            << " (" << mHttpStatus.toTerseString() << ")"
                            << LL_ENDL;
+        recordLocalFailure(mHttpStatus); // <Luminous/>
     }
     else
     {
@@ -3319,6 +3361,12 @@ void LLMeshUploadThread::requestWholeModelFee()
 
 
 // Does completion duty for both fee queries and actual uploads.
+// <Luminous> Runs on this upload thread (from mHttpRequest->update()). It
+// only records the outcome; notifyObservers() acts on it on the main thread
+// once this thread has stopped: the error popup, the inventory update and
+// the observer calls (which touch floaters, LLSD and gIdleCallbacks) used to
+// run here, on this thread, while the main thread used the same objects.
+// </Luminous>
 void LLMeshUploadThread::onCompleted(LLCore::HttpHandle handle, LLCore::HttpResponse * response)
 {
     // QA/Devel:  0x2 to enable fake error import on upload, 0x1 on fee check
@@ -3330,14 +3378,16 @@ void LLMeshUploadThread::onCompleted(LLCore::HttpHandle handle, LLCore::HttpResp
     }
     std::string reason(status.toString());
     LLSD body;
+    // <Luminous>
+    ENotify notify(NOTIFY_NONE);
+    bool log_error(false);
+    // </Luminous>
 
     mFinished = true;
 
     if (mDoUpload)
     {
         // model upload case
-        LLWholeModelUploadObserver * observer(mUploadObserverHandle.get());
-
         if (! status)
         {
             LL_WARNS(LOG_MESH) << "Upload failed.  Reason:  " << reason
@@ -3348,12 +3398,10 @@ void LLMeshUploadThread::onCompleted(LLCore::HttpHandle handle, LLCore::HttpResp
             body["error"] = LLSD::emptyMap();
             body["error"]["message"] = reason;
             body["error"]["identifier"] = "NetworkError";       // from asset-upload/upload_util.py
-            log_upload_error(status, body, "upload", mModelData["name"].asString(), mTextureFiles);
-
-            if (observer)
-            {
-                doOnIdleOneTime(boost::bind(&LLWholeModelUploadObserver::onModelUploadFailure, observer));
-            }
+            // <Luminous>
+            log_error = true;
+            notify = NOTIFY_UPLOAD_FAILURE;
+            // </Luminous>
         }
         else
         {
@@ -3370,32 +3418,23 @@ void LLMeshUploadThread::onCompleted(LLCore::HttpHandle handle, LLCore::HttpResp
 
             if (body["state"].asString() == "complete")
             {
-                // requested "mesh" asset type isn't actually the type
-                // of the resultant object, fix it up here.
-                mModelData["asset_type"] = "object";
-                gMeshRepo.updateInventory(LLMeshRepository::inventory_data(mModelData, body));
-
-                if (observer)
-                {
-                    doOnIdleOneTime(boost::bind(&LLWholeModelUploadObserver::onModelUploadSuccess, observer));
-                }
+                // <Luminous> The inventory update is in notifyObservers().
+                notify = NOTIFY_UPLOAD_SUCCESS;
+                // </Luminous>
             }
             else
             {
                 LL_WARNS(LOG_MESH) << "Upload failed.  Not in expected 'complete' state." << LL_ENDL;
-                log_upload_error(status, body, "upload", mModelData["name"].asString(), mTextureFiles);
-
-                if (observer)
-                {
-                    doOnIdleOneTime(boost::bind(&LLWholeModelUploadObserver::onModelUploadFailure, observer));
-                }
+                // <Luminous>
+                log_error = true;
+                notify = NOTIFY_UPLOAD_FAILURE;
+                // </Luminous>
             }
         }
     }
     else
     {
         // model fee case
-        LLWholeModelFeeObserver* observer(mFeeObserverHandle.get());
         mWholeModelUploadURL.clear();
 
         if (! status)
@@ -3408,12 +3447,10 @@ void LLMeshUploadThread::onCompleted(LLCore::HttpHandle handle, LLCore::HttpResp
             body["error"] = LLSD::emptyMap();
             body["error"]["message"] = reason;
             body["error"]["identifier"] = "NetworkError";       // from asset-upload/upload_util.py
-            log_upload_error(status, body, "fee", mModelData["name"].asString(), mTextureFiles);
-
-            if (observer)
-            {
-                observer->setModelPhysicsFeeErrorStatus(status.toULong(), reason, body["error"]);
-            }
+            // <Luminous>
+            log_error = true;
+            notify = NOTIFY_FEE_ERROR;
+            // </Luminous>
         }
         else
         {
@@ -3431,26 +3468,133 @@ void LLMeshUploadThread::onCompleted(LLCore::HttpHandle handle, LLCore::HttpResp
             if (body["state"].asString() == "upload")
             {
                 mWholeModelUploadURL = body["uploader"].asString();
-
-                if (observer)
-                {
-                    body["data"]["upload_price"] = body["upload_price"];
-                    observer->onModelPhysicsFeeReceived(body["data"], mWholeModelUploadURL);
-                }
+                // <Luminous>
+                notify = NOTIFY_FEE_RECEIVED;
+                // </Luminous>
             }
             else
             {
                 LL_WARNS(LOG_MESH) << "Fee request failed.  Not in expected 'upload' state." << LL_ENDL;
-                log_upload_error(status, body, "fee", mModelData["name"].asString(), mTextureFiles);
-
-                if (observer)
-                {
-                    observer->setModelPhysicsFeeErrorStatus(status.toULong(), reason, body["error"]);
-                }
+                // <Luminous>
+                log_error = true;
+                notify = NOTIFY_FEE_ERROR;
+                // </Luminous>
             }
         }
     }
+
+    // <Luminous> body goes out of scope on this thread before it stops, so
+    // after that the main thread holds the only reference to mNotifyBody.
+    {
+        LLMutexLock lock(mMutex);
+        mNotify = notify;
+        mNotifyLogError = log_error;
+        mNotifyStatus = status;
+        mNotifyReason = reason;
+        mNotifyBody = body;
+    }
+    // </Luminous>
 }
+
+// <Luminous>
+// On this upload thread, for a request that was never sent: the same
+// outcome onCompleted() records for a network error.
+void LLMeshUploadThread::recordLocalFailure(const LLCore::HttpStatus& status)
+{
+    LLSD body;
+    body["error"] = LLSD::emptyMap();
+    body["error"]["message"] = status.toString();
+    body["error"]["identifier"] = "NetworkError";
+    {
+        LLMutexLock lock(mMutex);
+        mNotify = mDoUpload ? NOTIFY_UPLOAD_FAILURE : NOTIFY_FEE_ERROR;
+        mNotifyLogError = true;
+        mNotifyStatus = status;
+        mNotifyReason = status.toString();
+        mNotifyBody = body;
+    }
+    mFinished = true;
+}
+
+// Main thread only, from LLMeshRepository::notifyLoadedMeshes() once this
+// thread has stopped, so nothing here races the upload thread. The order is
+// the old one: the error popup or the inventory update first, then the
+// observer. The upload observer is still called from an idle callback, as
+// before; the fee observer at once, as before. Observers are looked up by
+// handle on the main thread, so a closed Model Preview is simply skipped.
+void LLMeshUploadThread::notifyObservers()
+{
+    ENotify notify(NOTIFY_NONE);
+    bool log_error(false);
+    LLCore::HttpStatus status;
+    std::string reason;
+    LLSD body;
+    {
+        LLMutexLock lock(mMutex);
+        notify = mNotify;
+        log_error = mNotifyLogError;
+        status = mNotifyStatus;
+        reason = mNotifyReason;
+        body = mNotifyBody;
+        mNotify = NOTIFY_NONE;
+        mNotifyBody.clear();
+    }
+
+    if (log_error)
+    {
+        log_upload_error(status, body, mDoUpload ? "upload" : "fee", mModelData["name"].asString(), mTextureFiles);
+    }
+
+    switch (notify)
+    {
+    case NOTIFY_UPLOAD_SUCCESS:
+    case NOTIFY_UPLOAD_FAILURE:
+        if (notify == NOTIFY_UPLOAD_SUCCESS)
+        {
+            // requested "mesh" asset type isn't actually the type
+            // of the resultant object, fix it up here.
+            mModelData["asset_type"] = "object";
+            gMeshRepo.updateInventory(LLMeshRepository::inventory_data(mModelData, body));
+        }
+
+        if (!mUploadObserverHandle.isDead())
+        {
+            LLHandle<LLWholeModelUploadObserver> observer_handle(mUploadObserverHandle);
+            const bool success(notify == NOTIFY_UPLOAD_SUCCESS);
+            doOnIdleOneTime([observer_handle, success]()
+                {
+                    if (LLWholeModelUploadObserver* observer = observer_handle.get())
+                    {
+                        if (success)
+                        {
+                            observer->onModelUploadSuccess();
+                        }
+                        else
+                        {
+                            observer->onModelUploadFailure();
+                        }
+                    }
+                });
+        }
+        break;
+    case NOTIFY_FEE_RECEIVED:
+        if (LLWholeModelFeeObserver* observer = mFeeObserverHandle.get())
+        {
+            body["data"]["upload_price"] = body["upload_price"];
+            observer->onModelPhysicsFeeReceived(body["data"], mWholeModelUploadURL);
+        }
+        break;
+    case NOTIFY_FEE_ERROR:
+        if (LLWholeModelFeeObserver* observer = mFeeObserverHandle.get())
+        {
+            observer->setModelPhysicsFeeErrorStatus(status.toULong(), reason, body["error"]);
+        }
+        break;
+    case NOTIFY_NONE:
+        break;
+    }
+}
+// </Luminous>
 
 
 void LLMeshRepoThread::notifyLoadedMeshes()
@@ -4370,6 +4514,18 @@ void LLMeshRepository::shutdown()
     delete mThread;
     mThread = NULL;
 
+    // <Luminous> Stop the decomposition thread before the uploads are
+    // deleted: a discarded upload can leave hull requests in its queue, and
+    // they point at models (plain pointers) that the upload's mInstance
+    // keeps alive until it is deleted. Requests left in the queue are then
+    // destroyed without touching their models.
+    LL_INFOS(LOG_MESH) << "Shutting down decomposition system." << LL_ENDL;
+    if (mDecompThread)
+    {
+        mDecompThread->shutdown();
+    }
+    // </Luminous>
+
     for (U32 i = 0; i < mUploads.size(); ++i)
     {
         LL_INFOS(LOG_MESH) << "Waiting for pending mesh upload " << (i + 1) << "/" << mUploads.size() << LL_ENDL;
@@ -4385,11 +4541,9 @@ void LLMeshRepository::shutdown()
     delete mMeshMutex;
     mMeshMutex = NULL;
 
-    LL_INFOS(LOG_MESH) << "Shutting down decomposition system." << LL_ENDL;
-
     if (mDecompThread)
     {
-        mDecompThread->shutdown();
+        // <Luminous> Already shut down above, before the uploads were deleted.
         delete mDecompThread;
         mDecompThread = NULL;
     }
@@ -4652,6 +4806,7 @@ void LLMeshRepository::notifyLoadedMeshes()
         if (thread->isStopped() && thread->finished())
         {
             iter = mUploads.erase(iter);
+            thread->notifyObservers(); // <Luminous/> on the main thread now
             delete thread;
         }
         else

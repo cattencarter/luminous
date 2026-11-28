@@ -135,6 +135,13 @@ public:
 
     bool isModelUploadAllowed();
 
+    // <Luminous> A fee check or an upload of this window runs, or a
+    // decomposition (Analyze, Simplify): Calculate, Upload and the physics
+    // stages wait until it is done, so no two of them use the models at once.
+    bool isComputing() const { return mUploadPending || !mCurRequest.empty(); }
+    bool isUploadPending() const { return mUploadPending; }
+    // </Luminous>
+
 protected:
     friend class LLModelPreview;
     friend class LLMeshFilePicker;
@@ -232,6 +239,17 @@ private:
     LLUUID mDestinationFolderId;
     LLButton* mUploadBtn;
     LLButton* mCalculateBtn;
+    // <Luminous> Set when Calculate or Upload starts an upload thread, cleared
+    // when its outcome reaches this window (main thread). updateComputingState()
+    // keeps Calculate and Upload off while isComputing().
+    bool mUploadPending = false;
+    bool mWasUploading = false;
+    bool mWasDecomposing = false;
+    bool mCalcEnabledBefore = true;
+    bool mStageEnabledBefore[3] = { true, true, true };
+    bool mModelUpdatedWhileUploading = false;
+    void updateComputingState();
+    // </Luminous>
     LLViewerTextEditor* mUploadLogText;
     LLTabContainer* mTabContainer;
 

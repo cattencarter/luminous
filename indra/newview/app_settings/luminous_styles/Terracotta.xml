@@ -12,9 +12,11 @@
       <key>framing</key>
       <string>face</string>
       <key>around</key>
-      <real>-8.0</real>
+      <real>-12.3</real>
       <key>pitch</key>
-      <real>3.0</real>
+      <real>-1.2</real>
+      <key>distance</key>
+      <real>1.033</real>
     </map>
     <key>settings</key>
     <map>

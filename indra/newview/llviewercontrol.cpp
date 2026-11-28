@@ -678,6 +678,21 @@ static bool handleLuminousMetalChanged(const LLSD& newvalue)
 // The Metal pass timer: switched on, the GPU time of every render and compute pass over the next frames goes to
 // the log and to luminous-pass-times.txt in the logs folder, and the setting switches itself off. Switched off
 // before that, the timer stops without a table. OpenGL has none: one line, and the setting goes off again.
+// <Luminous> LuminousMetalTextureCompression: textures made from now on, while Metal runs (OpenGL keeps
+// RenderCompressTextures; LLImageGL::wantsBC7 asks the device too). The PBR shaders' Z rebuild, and with it BC5 for
+// PBR normal maps, stays as the session started (LLImageGL::sNormalZRebuild, llappviewer.cpp)
+static bool handleLuminousMetalTextureCompressionChanged(const LLSD& newvalue)
+{
+    LLImageGL::sTextureBC7 = newvalue.asBoolean() && LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
+    return true;
+}
+
+static bool handleLuminousTextureCompressionCheckChanged(const LLSD& newvalue)
+{
+    LLImageGL::sTextureCheck = newvalue.asBoolean();
+    return true;
+}
+
 static bool handleLuminousMetalPassTimesChanged(const LLSD& newvalue)
 {
     constexpr U32 PASS_TIMES_FRAMES = 120;
@@ -1476,6 +1491,10 @@ void settings_setup_listeners()
         setting_setup_signal_listener(gSavedSettings, std::string("LuminousMetal") + effect, handleLuminousMetalChanged);
     }
     setting_setup_signal_listener(gSavedSettings, "LuminousMetalPassTimes", handleLuminousMetalPassTimesChanged);
+    setting_setup_signal_listener(gSavedSettings, "LuminousMetalTextureCompression",
+                                  handleLuminousMetalTextureCompressionChanged); // <Luminous>
+    setting_setup_signal_listener(gSavedSettings, "LuminousTextureCompressionCheck",
+                                  handleLuminousTextureCompressionCheckChanged); // </Luminous>
     setting_setup_signal_listener(gSavedSettings, "LuminousMetalPresentDirect", handleLuminousMetalPresentDirectChanged);
     setting_setup_signal_listener(gSavedSettings, "LuminousSoftenSkipUnusedProbeSearch", handleSetShaderChanged);
     // </Luminous>

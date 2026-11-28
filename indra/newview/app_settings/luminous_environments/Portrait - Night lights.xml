@@ -34,9 +34,9 @@
       <uuid>3c59f7fe-9dc8-47f9-8aaf-a9dd1fbc3bef</uuid>
       <key>cloud_color</key>
       <array>
-        <real>0.22</real>
-        <real>0.22</real>
-        <real>0.25</real>
+        <real>0.62</real>
+        <real>0.55</real>
+        <real>0.5</real>
       </array>
       <key>cloud_id</key>
       <uuid>dc6e4164-e279-fda8-fe8e-b6d154156c1b</uuid>
@@ -53,16 +53,16 @@
         <real>0.8899999856948853</real>
       </array>
       <key>cloud_scale</key>
-      <real>0.75</real>
+      <real>0.6</real>
       <key>cloud_scroll_rate</key>
       <array>
-        <integer>0</integer>
-        <integer>0</integer>
+        <real>0.05</real>
+        <real>0.0</real>
       </array>
       <key>cloud_shadow</key>
-      <real>0.85</real>
+      <real>0.15</real>
       <key>cloud_variance</key>
-      <real>0.35</real>
+      <real>0.0</real>
       <key>dome_offset</key>
       <real>0.96</real>
       <key>dome_radius</key>
@@ -93,24 +93,24 @@
         </array>
         <key>blue_density</key>
         <array>
-          <real>0.14</real>
-          <real>0.16</real>
-          <real>0.2</real>
+          <real>0.05</real>
+          <real>0.09</real>
+          <real>0.22</real>
         </array>
         <key>blue_horizon</key>
         <array>
-          <real>0.38</real>
-          <real>0.34</real>
-          <real>0.3</real>
+          <real>0.22</real>
+          <real>0.16</real>
+          <real>0.14</real>
         </array>
         <key>density_multiplier</key>
-        <real>0.00025</real>
+        <real>0.00012</real>
         <key>distance_multiplier</key>
-        <real>3.0</real>
+        <real>1.5</real>
         <key>haze_density</key>
-        <real>1.2</real>
+        <real>0.3</real>
         <key>haze_horizon</key>
-        <real>0.35</real>
+        <real>0.12</real>
       </map>
       <key>max_y</key>
       <real>2272.699951171875</real>
@@ -147,7 +147,7 @@
       <key>moon_scale</key>
       <real>1.0</real>
       <key>name</key>
-      <string>Storm</string>
+      <string>Portrait - Night lights</string>
       <key>planet_radius</key>
       <real>6360.0</real>
       <key>rainbow_id</key>
@@ -168,13 +168,13 @@
         </map>
       </array>
       <key>reflection_probe_ambiance</key>
-      <real>1.3</real>
+      <real>1.1399999856948853</real>
       <key>sky_bottom_radius</key>
       <real>6360.0</real>
       <key>sky_top_radius</key>
       <real>6420.0</real>
       <key>star_brightness</key>
-      <real>0.0</real>
+      <real>40.0</real>
       <key>sun_arc_radians</key>
       <real>0.00044999999227002263</real>
       <key>sun_id</key>
@@ -190,14 +190,65 @@
       <real>1.0</real>
       <key>sunlight_color</key>
       <array>
-        <real>1.7</real>
-        <real>1.35</real>
-        <real>0.95</real>
+        <real>3.0</real>
+        <real>3.0</real>
+        <real>3.0</real>
       </array>
       <key>type</key>
       <string>sky</string>
     </map>
     <key>sun_elevation</key>
-    <real>10.0</real>
+    <real>6.0</real>
+    <key>water</key>
+    <map>
+      <key>asset_id</key>
+      <uuid/>
+      <key>blur_multiplier</key>
+      <real>0.03</real>
+      <key>flags</key>
+      <integer>0</integer>
+      <key>fresnel_offset</key>
+      <real>0.3</real>
+      <key>fresnel_scale</key>
+      <real>0.35</real>
+      <key>name</key>
+      <string>Low key</string>
+      <key>normal_map</key>
+      <uuid>822ded49-9a6c-f61c-cb89-6df54f42cdf4</uuid>
+      <key>normal_scale</key>
+      <array>
+        <real>2.0</real>
+        <real>2.0</real>
+        <real>2.0</real>
+      </array>
+      <key>scale_above</key>
+      <real>0.03</real>
+      <key>scale_below</key>
+      <real>0.20000000298023224</real>
+      <key>transparent_texture</key>
+      <uuid/>
+      <key>type</key>
+      <string>water</string>
+      <key>underwater_fog_mod</key>
+      <real>0.25</real>
+      <key>water_fog_color</key>
+      <array>
+        <real>0.01</real>
+        <real>0.03</real>
+        <real>0.06</real>
+      </array>
+      <key>water_fog_density</key>
+      <real>6.0</real>
+      <key>wave1_direction</key>
+      <array>
+        <real>1.0499999523162842</real>
+        <real>-0.41999998688697815</real>
+      </array>
+      <key>wave2_direction</key>
+      <array>
+        <real>1.1100000143051147</real>
+        <real>-1.159999966621399</real>
+      </array>
+    </map>
   </map>
 </llsd>

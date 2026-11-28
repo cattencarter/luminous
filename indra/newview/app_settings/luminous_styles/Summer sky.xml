@@ -1,0 +1,77 @@
+<?xml version="1.0" ?>
+<llsd>
+<map>
+    <key>environment</key>
+    <string>Portrait - Summer sky</string>
+    <key>sun_offset</key>
+    <integer>-32</integer>
+    <key>sun_elevation</key>
+    <integer>12</integer>
+    <key>camera</key>
+    <map>
+      <key>framing</key>
+      <string>half</string>
+      <key>around</key>
+      <real>10.0</real>
+      <key>pitch</key>
+      <integer>-11</integer>
+      <key>view_angle</key>
+      <real>34.0</real>
+      <key>distance</key>
+      <real>0.85</real>
+      <key>raise</key>
+      <real>0.05</real>
+    </map>
+    <key>settings</key>
+    <map>
+      <key>LuminousPhotoVolumetricLight</key>
+      <boolean>false</boolean>
+      <key>LuminousPhotoSunShafts</key>
+      <boolean>false</boolean>
+      <key>LuminousPhotoShadowSoftness</key>
+      <real>5.0</real>
+      <key>LuminousPhotoShadowStrength</key>
+      <real>0.7</real>
+      <key>LuminousPhotoTonemapper</key>
+      <integer>4</integer>
+      <key>LuminousPhotoTonemapMix</key>
+      <real>0.59</real>
+      <key>LuminousPhotoExposure</key>
+      <real>0.45</real>
+      <key>LuminousPhotoContrast</key>
+      <real>1.13</real>
+      <key>LuminousPhotoHighlights</key>
+      <real>-0.22</real>
+      <key>LuminousPhotoShadows</key>
+      <real>0.35</real>
+      <key>LuminousPhotoBlacks</key>
+      <real>0.1</real>
+      <key>LuminousPhotoSaturation</key>
+      <real>1.12</real>
+      <key>LuminousPhotoVibrance</key>
+      <real>0.2</real>
+      <key>LuminousPhotoWarmth</key>
+      <real>-0.07</real>
+      <key>LuminousPhotoShadowsWarmth</key>
+      <real>-0.12</real>
+      <key>LuminousPhotoHighlightsWarmth</key>
+      <real>0.12</real>
+      <key>LuminousPhotoLUT</key>
+      <string>Warm Film</string>
+      <key>LuminousPhotoLUTStrength</key>
+      <real>0.58</real>
+      <key>LuminousPhotoHSLBluesSat</key>
+      <real>-0.2</real>
+      <key>LuminousPhotoSplitTone</key>
+      <real>0.2</real>
+      <key>RenderDepthOfField</key>
+      <boolean>true</boolean>
+      <key>CameraFNumber</key>
+      <real>5.6</real>
+      <key>CameraMaxCoF</key>
+      <real>21.0</real>
+      <key>LuminousPhotoDoFBlur</key>
+      <real>0.69</real>
+    </map>
+</map>
+</llsd>

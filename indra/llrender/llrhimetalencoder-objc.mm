@@ -2116,6 +2116,21 @@ void MetalEncoder::uploadTexture(Texture* texture, U32 level, U32 layer, const R
                                  const PixelLayout& layout, std::span<const std::byte> data)
 {
     onRecordingThread("uploadTexture");
+    // <Luminous> TEXTURE_ENCODE_BC7: the pixels go to the staging texture; generateMipmaps encodes them, or this upload
+    // for a texture of one level
+    if (texture && (texture->desc().usage & TEXTURE_ENCODE_BC7))
+    {
+        Ref<Texture> staging = metalEncodeStaging(mDevice, texture, true);
+        if (staging.notNull())
+        {
+            uploadTexture(staging.get(), level, layer, region, layout, data);
+            if (texture->desc().mipLevels == 1)
+            {
+                encodeBC7(texture);
+            }
+        }
+        return;
+    }
     if (!accept("uploadTexture", mTracker.uploadTexture(texture, level, layer, region, layout, data.size())))
     {
         return;
@@ -2626,6 +2641,12 @@ bool MetalEncoder::upscaleTemporal(TemporalUpscaler* upscaler, const TemporalUps
 void MetalEncoder::generateMipmaps(Texture* texture)
 {
     onRecordingThread("generateMipmaps");
+    // <Luminous> TEXTURE_ENCODE_BC7: the staging texture's mips, then every level encoded into the texture
+    if (texture && (texture->desc().usage & TEXTURE_ENCODE_BC7))
+    {
+        encodeBC7(texture);
+        return;
+    }
     if (!accept("generateMipmaps", mTracker.generateMipmaps(texture)))
     {
         return;

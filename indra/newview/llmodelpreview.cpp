@@ -3502,6 +3502,14 @@ void LLModelPreview::updateStatusMessages()
         mFMP->childDisable("calculate_btn");
     }
 
+    // <Luminous> Not while a fee check, an upload or a decomposition runs
+    if (static_cast<LLFloaterModelPreview*>(mFMP)->isComputing())
+    {
+        mFMP->childDisable("ok_btn");
+        mFMP->childDisable("calculate_btn");
+    }
+    // </Luminous>
+
     //add up physics triangles etc
     S32 phys_tris = 0;
     S32 phys_hulls = 0;
@@ -3614,7 +3622,7 @@ void LLModelPreview::updateStatusMessages()
 
         //fmp->childSetEnabled("physics_optimize", !use_hull);
 
-        bool enable = (phys_tris > 0 || phys_hulls > 0) && fmp->mCurRequest.empty();
+        bool enable = (phys_tris > 0 || phys_hulls > 0) && fmp->mCurRequest.empty() && !fmp->isUploadPending(); // <Luminous/> upload
         //enable = enable && !use_hull && fmp->childGetValue("physics_optimize").asBoolean();
 
         //enable/disable "analysis" UI
@@ -3635,7 +3643,7 @@ void LLModelPreview::updateStatusMessages()
             child = panel->findNextSibling(child);
         }
 
-        enable = phys_hulls > 0 && fmp->mCurRequest.empty();
+        enable = phys_hulls > 0 && fmp->mCurRequest.empty() && !fmp->isUploadPending(); // <Luminous/> upload
         //enable/disable "simplification" UI
         panel = fmp->getChild<LLPanel>("physics simplification");
         child = panel->getFirstChild();
@@ -3654,12 +3662,12 @@ void LLModelPreview::updateStatusMessages()
             fmp->childSetVisible("Analyze", true);
             fmp->childSetVisible("analyze_cancel", false);
 
-            if (phys_hulls > 0)
+            if (phys_hulls > 0 && !fmp->isUploadPending()) // <Luminous/> upload
             {
                 fmp->childEnable("Simplify");
             }
 
-            if (phys_tris || phys_hulls > 0)
+            if ((phys_tris || phys_hulls > 0) && !fmp->isUploadPending()) // <Luminous/> upload
             {
                 fmp->childEnable("Decompose");
                 fmp->childEnable("Analyze");
@@ -3669,6 +3677,7 @@ void LLModelPreview::updateStatusMessages()
         {
             fmp->childEnable("simplify_cancel");
             fmp->childEnable("decompose_cancel");
+            fmp->childEnable("analyze_cancel"); // <Luminous/> its panel was just disabled above
         }
 
         LLCtrlSelectionInterface* iface = fmp->childGetSelectionInterface("physics_lod_combo");
@@ -4733,7 +4742,7 @@ bool LLModelPreview::render()
                         LLPhysicsDecomp* decomp = gMeshRepo.mDecompThread;
                         if (decomp)
                         {
-                            LLMutexLock(decomp->mMutex);
+                            LLMutexLock decomp_lock(decomp->mMutex);
 
                             LLModel::Decomposition& physics = model->mPhysics;
 
@@ -4863,7 +4872,7 @@ bool LLModelPreview::render()
                             LLPhysicsDecomp* decomp = gMeshRepo.mDecompThread;
                             if (decomp)
                             {
-                                LLMutexLock(decomp->mMutex);
+                                LLMutexLock decomp_lock(decomp->mMutex);
 
                                 LLModel::Decomposition& physics = model->mPhysics;
 

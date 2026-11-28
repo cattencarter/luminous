@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <panel label="Графика" name="Display panel">
+	<string name="texture_compression_metal_tip">Metal: текстуры хранятся в высококачественном формате BC7 (карты нормалей PBR-материалов — в BC5) и занимают примерно четверть памяти текстур. Текстуры, на которых это было бы заметно, остаются несжатыми.</string> <!-- <Luminous/> -->
 	<tab_container label="Настройки графики" name="tabs">
 		<panel label="Общее" name="General">
 			<text name="preset_label">

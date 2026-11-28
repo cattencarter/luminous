@@ -41,6 +41,7 @@
 #include "llrender.h"
 #include "llrhi.h"
 #include "llrhigl.h" // [Viewer Lab] GLNames
+#include "llrhimetal.h" // <Luminous/> the BC7 encoder
 #include "llrendertarget.h"
 #include "llvertexbuffer.h" // [Viewer Lab] scaleDown's screen triangle
 #include "llwindow.h"
@@ -49,6 +50,7 @@
 #include <atomic>
 #include <chrono>
 #include <optional>
+#include <unordered_map> // <Luminous/> updateClass's fallbacks
 #include <unordered_set>
 
 extern LL_COMMON_API bool on_main_thread();
@@ -559,12 +561,22 @@ U32 LLImageGL::sUniqueCount             = 0;
 U32 LLImageGL::sBindCount               = 0;
 U32 LLImageGL::sScaleDowns              = 0; // [Viewer Lab]
 U32 LLImageGL::sScaleDownsRefused       = 0; // [Viewer Lab]
+U64 LLImageGL::sEncodeCauses[LLImageGL::CAUSE_COUNT] = {}; // <Luminous>
+U64 LLImageGL::sMadeCauses[LLImageGL::CAUSE_COUNT] = {};   // <Luminous>
 S32 LLImageGL::sCount                   = 0;
 
 bool LLImageGL::sGlobalUseAnisotropic   = false;
 F32 LLImageGL::sLastFrameTime           = 0.f;
 LLImageGL* LLImageGL::sDefaultGLTexture = NULL ;
 bool LLImageGL::sCompressTextures = false;
+bool LLImageGL::sTextureBC7 = false; // <Luminous/> LuminousMetalTextureCompression
+bool LLImageGL::sNormalZRebuild = false; // <Luminous/> latched at startup on Metal
+bool LLImageGL::sTextureCheck = true; // <Luminous/> LuminousTextureCompressionCheck
+bool LLImageGL::sTextureBC5LegacyTest = false; // <Luminous/> LuminousTextureBC5LegacyNormalsTest
+U32 LLImageGL::sTextureBC7FailTest = 0; // <Luminous/> LuminousTextureBC7FailTest
+U64 LLImageGL::sTextureCheckSwaps = 0; // <Luminous/>
+U64 LLImageGL::sRoleRemakes = 0; // <Luminous/>
+U64 LLImageGL::sRoleRemakesLanded = 0; // <Luminous/>
 std::unordered_set<LLImageGL*> LLImageGL::sImageList;
 
 
@@ -794,6 +806,9 @@ S32 LLImageGL::dataFormatBits(S32 dataformat)
     case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:    return 8;
     case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:          return 8;
     case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:    return 8;
+    case 0x8E8C: /* GL_COMPRESSED_RGBA_BPTC_UNORM */        return 8; // <Luminous> BC7, LuminousMetalTextureCompression
+    case 0x8E8D: /* GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM */  return 8;
+    case 0x8DBD: /* GL_COMPRESSED_RG_RGTC2 */               return 8; // <Luminous> BC5: PBR normal maps
     case GL_LUMINANCE:                              return 8;
     case GL_LUMINANCE8:                             return 8;
     case GL_ALPHA:                                  return 8;
@@ -842,6 +857,9 @@ S64 LLImageGL::dataFormatBytes(S32 dataformat, S32 width, S32 height)
     case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
     case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
     case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+    case 0x8E8C: // <Luminous> BC7's 4x4 blocks too, and BC5's
+    case 0x8E8D:
+    case 0x8DBD:
         if (width < 4) width = 4;
         if (height < 4) height = 4;
         break;
@@ -864,6 +882,9 @@ S32 LLImageGL::dataFormatComponents(S32 dataformat)
       case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT: return 4;
       case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:    return 4;
       case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT: return 4;
+      case 0x8E8C: /* BC7 */                    return 4; // <Luminous> the device's own block formats
+      case 0x8E8D: /* BC7 sRGB */               return 4;
+      case 0x8DBD: /* BC5 */                    return 2; // </Luminous>
       case GL_LUMINANCE:                        return 1;
       case GL_ALPHA:                            return 1;
       case GL_RED:                              return 1;
@@ -964,6 +985,8 @@ LLImageGL::LLImageGL(const LLImageRaw* imageraw, bool usemipmaps/* = true*/, boo
     sImageList.insert(this);
     sCount++;
 
+    mAllowBC7 = false; // <Luminous> made from a raw image the viewer holds (a local file, the material preview): its
+                       // readback has nothing to fetch again, so it stays out of LuminousMetalTextureCompression
     createGLTexture(0, imageraw);
 }
 
@@ -1857,11 +1880,12 @@ void LLImageGL::generateMipmaps(LL::RHI::Texture* texture, U32 target)
 }
 
 // [Viewer Lab] createGLTexture's description of the image's texture, from the image as it is now
-bool LLImageGL::describeCurrentTexture(LL::RHI::TextureDesc& desc, U8 usage) const
+bool LLImageGL::describeCurrentTexture(LL::RHI::TextureDesc& desc, U8 usage, bool encode) const
 {
+    const U32 levels = mUseMipMaps ? U32(mMaxDiscardLevel - mCurrentDiscardLevel + 1) : 1u;
     return describeTexture(desc, LLTexUnit::TT_TEXTURE, usage, mFormatInternal, mFormatPrimary, mFormatType,
-                           mAllowCompression, getWidth(), getHeight(),
-                           mUseMipMaps ? U32(mMaxDiscardLevel - mCurrentDiscardLevel + 1) : 1u);
+                           mAllowCompression, getWidth(), getHeight(), levels,
+                           encode ? blockEncode(getWidth(), getHeight(), levels) : U8(ENCODE_NONE)); // <Luminous/>
 }
 
 // [Viewer Lab] scaleDown's re-specification right before its glTexImage2D: the image's own 2D texture on the main thread
@@ -1878,9 +1902,10 @@ LL::RHI::Texture* LLImageGL::respecifyForScale(S32 desired_discard)
         return nullptr;
     }
     LL::RHI::TextureDesc wanted;
+    const U32 levels = mUseMipMaps ? U32(mMaxDiscardLevel - desired_discard + 1) : 1u; // <Luminous>
     if (!describeTexture(wanted, LLTexUnit::TT_TEXTURE, old->desc().usage, mFormatInternal, mFormatPrimary, mFormatType,
-                         mAllowCompression, getWidth(desired_discard), getHeight(desired_discard),
-                         mUseMipMaps ? U32(mMaxDiscardLevel - desired_discard + 1) : 1u))
+                         mAllowCompression, getWidth(desired_discard), getHeight(desired_discard), levels,
+                         ENCODE_NONE)) // <Luminous/> scaleDown's draw and copy write an uncompressed texture (BC7: scaleDownBC7)
     {
         LLImageGL::DeviceCall untracked;
         untracked.kind = 'x';
@@ -1936,7 +1961,9 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips, S32 usename, LL::
         if (rhi && mTarget == GL_TEXTURE_2D && mBindTarget == LLTexUnit::TT_TEXTURE)
         {
             LL::RHI::TextureDesc wanted;
-            if (!describeCurrentTexture(wanted, rhi->desc().usage))
+            // <Luminous> hand-supplied mips are uploaded level by level and never encoded (generateMipmaps, which runs
+            // the encode, does not come): such a texture is always described uncompressed
+            if (!describeCurrentTexture(wanted, rhi->desc().usage, !data_hasmips))
             {
                 LLImageGL::DeviceCall untracked;
                 untracked.kind = 'x';
@@ -2658,6 +2685,44 @@ void LLImageGL::updateClass()
 {
     sFrameCount++;
 
+#if LL_RHI_METAL
+    // <Luminous> LuminousMetalTextureCompression: the device's encoder compiles in the background while the setting is
+    // on (wantsBC7 waits for it). The checks of encodes already made and their fallbacks are followed whatever the
+    // setting is now: textures in flight when it goes off still get their verdict and let their staging textures go.
+    LL::RHI::Device* device = LL::RHI::viewerDevice();
+    if (device && device->backend() == LL::RHI::BackendType::Metal)
+    {
+        LL::RHI::metalSetBC7Check(*device, sTextureCheck);
+        LL::RHI::metalSetBC7FailTest(*device, sTextureBC7FailTest);
+        LL::RHI::metalPollBC7(*device, sTextureBC7);
+        // the tester's line every 5 minutes while the setting is on
+        static std::chrono::steady_clock::time_point last_line = std::chrono::steady_clock::now();
+        if (sTextureBC7 && std::chrono::steady_clock::now() - last_line >= std::chrono::minutes(5))
+        {
+            last_line = std::chrono::steady_clock::now();
+            logCompressionTotals("every 5 minutes");
+        }
+        // the textures that failed their check: each image whose texture it still is takes an uncompressed one
+        std::vector<LL::RHI::MetalBC7Fallback> fallbacks = LL::RHI::metalTakeBC7Fallbacks(*device);
+        if (!fallbacks.empty())
+        {
+            std::unordered_map<const LL::RHI::Texture*, LL::RHI::Texture*> failed;
+            for (const LL::RHI::MetalBC7Fallback& fallback : fallbacks)
+            {
+                failed[fallback.texture] = fallback.uncompressed.get();
+            }
+            for (LLImageGL* image : sImageList)
+            {
+                auto found = image->mRHITexture.notNull() ? failed.find(image->mRHITexture.get()) : failed.end();
+                if (found != failed.end() && image->useUncompressed(found->second))
+                {
+                    ++sTextureCheckSwaps;
+                }
+            }
+        }
+    }
+#endif
+
     // wait a few frames before actually deleting the textures to avoid
     // synchronization issues with the GPU
     U32 idx = (sFrameCount+DELETE_DELAY) % (DELETE_DELAY+1);
@@ -2930,7 +2995,9 @@ void LLImageGL::setManualImage(U32 target, S32 miplevel, S32 intformat, S32 widt
                 sub_image_lines(target, miplevel, 0, 0, width, height, pixformat, pixtype, src, width);
             }
         }
-        alloc_tex_image(width, height, intformat, 1);
+        // <Luminous> a BC7 texture (LuminousMetalTextureCompression) counts its blocks: a byte per texel
+        const bool bc7 = sSpecifiedTexture && LL::RHI::isCompressed(sSpecifiedTexture->desc().format);
+        alloc_tex_image(width, height, bc7 ? S32(sSpecifiedTexture->desc().glFormat) : intformat, 1);
     }
     stop_glerror();
 }
@@ -2938,9 +3005,11 @@ void LLImageGL::setManualImage(U32 target, S32 miplevel, S32 intformat, S32 widt
 // [Viewer Lab]
 // static
 bool LLImageGL::describeTexture(LL::RHI::TextureDesc& desc, LLTexUnit::eTextureType type, U8 usage, S32 intformat,
-                                U32 pixformat, U32 pixtype, bool allow_compression, S32 width, S32 height, U32 mip_levels)
+                                U32 pixformat, U32 pixtype, bool allow_compression, S32 width, S32 height, U32 mip_levels,
+                                U8 encode)
 {
     desc = LL::RHI::TextureDesc();
+    usage = U8(usage & ~LL::RHI::TEXTURE_ENCODE_BC7); // <Luminous> only with bc7, below
     if (type == LLTexUnit::TT_TEXTURE)
     {
         desc.type = LL::RHI::TextureType::Tex2D;
@@ -2969,8 +3038,234 @@ bool LLImageGL::describeTexture(LL::RHI::TextureDesc& desc, LLTexUnit::eTextureT
         desc.swizzle = rhi_swizzle(format);
     }
     desc.format = LL::RHI::formatFromGL(desc.glFormat);
+    // <Luminous> LuminousMetalTextureCompression: an 8-bit RGB or RGBA 2D texture stored as BC7, encoded by the device
+    // from the uploaded pixels; RGB's alpha read as one (its blocks keep 255 or 254). BC5 (a PBR normal map): X and Y,
+    // read as (R, G, 1, 1), so a shader that does not rebuild Z still gets the right side and a preview looks the same
+    if (encode != ENCODE_NONE && desc.type == LL::RHI::TextureType::Tex2D && desc.swizzle.isIdentity()
+        && (desc.format == LL::RHI::Format::RGBA8Unorm || desc.format == LL::RHI::Format::RGBA8Unorm_sRGB))
+    {
+        using LL::RHI::Swizzle;
+        const bool rgb = !LL::RHI::hasAlphaInGLFormat(desc.glFormat);
+        if (encode == ENCODE_BC5 && desc.format == LL::RHI::Format::RGBA8Unorm)
+        {
+            desc.format = LL::RHI::Format::BC5_RG;
+            desc.swizzle = { Swizzle::R, Swizzle::G, Swizzle::One, Swizzle::One };
+        }
+        else
+        {
+            desc.format = desc.format == LL::RHI::Format::RGBA8Unorm_sRGB ? LL::RHI::Format::BC7_RGBA_sRGB
+                                                                           : LL::RHI::Format::BC7_RGBA;
+            if (rgb)
+            {
+                desc.swizzle = { Swizzle::R, Swizzle::G, Swizzle::B, Swizzle::One };
+            }
+            // alpha not coverage: the encoder weighs every texel alike, the check measures a normal by its angle
+            desc.encodeContent = encode == ENCODE_BC7_NORMAL ? LL::RHI::EncodeContent::LegacyNormal
+                                 : encode == ENCODE_BC7_DATA ? LL::RHI::EncodeContent::Data
+                                                             : LL::RHI::EncodeContent::Colour;
+        }
+        desc.glFormat = LL::RHI::toGLInternalFormat(desc.format);
+        desc.usage = U8(desc.usage | LL::RHI::TEXTURE_ENCODE_BC7);
+    }
+    // </Luminous>
     return desc.format != LL::RHI::Format::Unknown;
 }
+
+// <Luminous>
+bool LLImageGL::isBC7() const
+{
+    return mRHITexture.notNull() && (mRHITexture->desc().usage & LL::RHI::TEXTURE_ENCODE_BC7);
+}
+
+// static
+void LLImageGL::logCompressionTotals(const char* when)
+{
+#if LL_RHI_METAL
+    LL::RHI::Device* device = LL::RHI::viewerDevice();
+    if (!device || device->backend() != LL::RHI::BackendType::Metal)
+    {
+        return;
+    }
+    const LL::RHI::MetalBC7Totals bc7 = LL::RHI::metalBC7Totals(*device);
+    if (!sTextureBC7 && bc7.textures == 0 && bc7.failed == 0)
+    {
+        return;
+    }
+    // the images' own textures now: block-compressed ones and what they save against RGBA8 with the same levels
+    U64 textures_bc7 = 0;
+    U64 textures_bc5 = 0;
+    U64 saved = 0;
+    for (const LLImageGL* image : sImageList)
+    {
+        if (!image || !image->isBC7())
+        {
+            continue;
+        }
+        const LL::RHI::TextureDesc& desc = image->mRHITexture->desc();
+        if (desc.format == LL::RHI::Format::BC5_RG)
+        {
+            ++textures_bc5;
+        }
+        else
+        {
+            ++textures_bc7;
+        }
+        for (U32 level = 0; level < desc.mipLevels; ++level)
+        {
+            const U64 w = std::max(1u, desc.width >> level);
+            const U64 h = std::max(1u, desc.height >> level);
+            const U64 blocks = ((w + 3) / 4) * ((h + 3) / 4) * 16;
+            saved += w * h * 4 > blocks ? w * h * 4 - blocks : 0;
+        }
+    }
+    const LL::RHI::MetalBC7CheckTotals check = LL::RHI::metalBC7CheckTotals(*device);
+    U64 refusals[BC7_REFUSAL_COUNT];
+    U64 refusal_bytes[BC7_REFUSAL_COUNT];
+    bc7Choices(refusals, refusal_bytes);
+    const F64 mb = 1048576.0;
+    LL_INFOS("RHI") << "Texture compression " << when << ": " << textures_bc7 << " BC7 and " << textures_bc5
+                    << " BC5 textures now, " << llformat("%.0f", saved / mb) << " MB saved against uncompressed; since start "
+                    << bc7.textures << " encodes, " << check.failed << " of " << check.checked
+                    << " checks kept uncompressed (" << llformat("%.0f", check.failedBytes / mb) << " MB), "
+                    << bc7.failed << " encode failures, " << sTextureCheckSwaps << " swapped back, " << sRoleRemakes
+                    << " made again for a new role, " << refusals[BC7_MIXED]
+                    << " made uncompressed as a PBR normal map with another role; staging "
+                    << llformat("%.0f", bc7.stagingBytes / mb) << " MB now, "
+                    << llformat("%.0f", bc7.stagingPeakBytes / mb) << " MB at most; setting "
+                    << (sTextureBC7 ? "on" : "off") << "; encodes by cause: " << sEncodeCauses[CAUSE_FIRST]
+                    << " first, " << sEncodeCauses[CAUSE_UP_AFTER_SCALE_DOWN] << " sharper after a scale-down, "
+                    << sEncodeCauses[CAUSE_UP_LOADING] << " sharper while loading, " << sEncodeCauses[CAUSE_SAME_LEVEL]
+                    << " at the same level, " << sEncodeCauses[CAUSE_DOWN] << " less sharp; scale-downs " << sScaleDowns
+                    << " (" << sScaleDownsRefused << " refused)" << LL_ENDL;
+#endif
+}
+
+bool LLImageGL::blockFormatStale() const
+{
+    if (!isBC7())
+    {
+        return false;
+    }
+    if (mixedPbrNormal(mTextureRoles))
+    {
+        return true; // made uncompressed now (bc7Refusal's BC7_MIXED), whatever its block format
+    }
+    const LL::RHI::TextureDesc& desc = mRHITexture->desc();
+    if (desc.format == LL::RHI::Format::BC5_RG)
+    {
+        // read as (X, Y, 1, 1): right only for a PBR normal map alone (or the legacy test switch's normal maps)
+        return !(mTextureRoles == ROLE_PBR_NORMAL || (sTextureBC5LegacyTest && mTextureRoles == ROLE_LEGACY_NORMAL));
+    }
+    // a BC7 made for colour stays right for a PBR normal map (the shaders rebuild Z, alpha is not read): only the alpha
+    // treatment counts, Colour against the Blinn-Phong maps' plain channels
+    const U8 made = desc.encodeContent == LL::RHI::EncodeContent::Data           ? U8(ENCODE_BC7_DATA)
+                    : desc.encodeContent == LL::RHI::EncodeContent::LegacyNormal ? U8(ENCODE_BC7_NORMAL)
+                                                                                 : U8(ENCODE_BC7);
+    return made != encodeForRoles(mTextureRoles);
+}
+
+static std::atomic<U64> sBC7ChoiceCounts[LLImageGL::BC7_REFUSAL_COUNT];
+static std::atomic<U64> sBC7ChoiceBytes[LLImageGL::BC7_REFUSAL_COUNT];
+static std::atomic<U64> sRoleMadeBytes[LLImageGL::ROLE_COUNTS];
+static std::atomic<U64> sRoleCompressedBytes[LLImageGL::ROLE_COUNTS];
+
+// static
+void LLImageGL::roleChoices(U64 made_bytes[ROLE_COUNTS], U64 compressed_bytes[ROLE_COUNTS])
+{
+    for (U32 i = 0; i < ROLE_COUNTS; ++i)
+    {
+        made_bytes[i] = sRoleMadeBytes[i].load();
+        compressed_bytes[i] = sRoleCompressedBytes[i].load();
+    }
+}
+
+// static
+void LLImageGL::bc7Choices(U64 counts[BC7_REFUSAL_COUNT], U64 bytes[BC7_REFUSAL_COUNT])
+{
+    for (U32 i = 0; i < BC7_REFUSAL_COUNT; ++i)
+    {
+        counts[i] = sBC7ChoiceCounts[i].load();
+        bytes[i] = sBC7ChoiceBytes[i].load();
+    }
+}
+
+U32 LLImageGL::bc7Refusal(S32 width, S32 height, U32 mip_levels) const
+{
+    if (!sTextureBC7)
+    {
+        return BC7_OFF;
+    }
+    if (!mAllowCompression || !mAllowBC7)
+    {
+        return BC7_KEPT;
+    }
+    if (!mUseMipMaps || mip_levels < 2)
+    {
+        return BC7_NO_MIPS;
+    }
+    if (width < 4 || height < 4 || (width & 3) || (height & 3))
+    {
+        return BC7_SIZE;
+    }
+    if (mFormatSwapBytes || mTarget != GL_TEXTURE_2D || mBindTarget != LLTexUnit::TT_TEXTURE
+        || mFormatType != GL_UNSIGNED_BYTE || (mFormatPrimary != GL_RGBA && mFormatPrimary != GL_RGB))
+    {
+        return BC7_FORMAT;
+    }
+    switch (mFormatInternal)
+    {
+    case GL_RGBA:
+    case GL_RGBA8:
+    case GL_RGB:
+    case GL_RGB8:
+    case GL_SRGB_ALPHA:
+    case GL_SRGB8_ALPHA8:
+    case GL_SRGB:
+    case GL_SRGB8:
+        break;
+    default:
+        return BC7_FORMAT;
+    }
+    if (!deviceEncodesBC7())
+    {
+        return BC7_DEVICE;
+    }
+    // A PBR normal map also used otherwise, whichever role came first: BC5 would lose blue and alpha for the other use,
+    // and BC7 is checked as colour, whose 64-level rule passes 4x4 steps that show in a shiny surface's reflections
+    // (a test region's PBR tiles map as BC7 max error 41 against 8 as BC5): kept uncompressed, memory only.
+    // blockFormatStale says so for any block-compressed texture of such an image, and an uncompressed one is never
+    // stale, so its remake ends here once
+    if (mixedPbrNormal(mTextureRoles))
+    {
+        return BC7_MIXED;
+    }
+#if LL_RHI_METAL
+    // BC5 only in a session whose PBR shaders rebuild Z (sNormalZRebuild, latched at startup): ticked on live in a
+    // session that started off, PBR normal maps are made BC7 and read as stored
+    if (sNormalZRebuild
+        && (mTextureRoles == ROLE_PBR_NORMAL || (sTextureBC5LegacyTest && mTextureRoles == ROLE_LEGACY_NORMAL))
+        && LL::RHI::metalBC5Ready(*LL::RHI::viewerDevice()))
+    {
+        return BC7_BC5;
+    }
+#endif
+    return BC7_YES;
+}
+
+// static
+bool LLImageGL::deviceEncodesBC7()
+{
+#if LL_RHI_METAL
+    // the encoder compiles in the background from the first frame with the setting on (updateClass): until it is
+    // ready, textures are made uncompressed
+    LL::RHI::Device* device = LL::RHI::viewerDevice();
+    return device && device->backend() == LL::RHI::BackendType::Metal && device->capabilities().bcEncode
+           && LL::RHI::metalBC7Ready(*device);
+#else
+    return false;
+#endif
+}
+// </Luminous>
 
 //create an empty GL texture: just create a texture name
 //the texture is assiciate with some image by calling glTexImage outside LLImageGL
@@ -3270,9 +3565,11 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
         && has_no_gl_name(mRHITexture, mTexName) && mTarget == GL_TEXTURE_2D && mBindTarget == LLTexUnit::TT_TEXTURE)
     {
         LL::RHI::TextureDesc wanted;
+        const U32 levels = mUseMipMaps ? U32(mMaxDiscardLevel - discard_level + 1) : 1u; // <Luminous>
         if (describeTexture(wanted, LLTexUnit::TT_TEXTURE, IMAGE_TEXTURE_USAGE, // <Luminous/> the new texture's usage
                             mFormatInternal, mFormatPrimary, mFormatType, mAllowCompression, getWidth(discard_level),
-                            getHeight(discard_level), mUseMipMaps ? U32(mMaxDiscardLevel - discard_level + 1) : 1u)
+                            getHeight(discard_level), levels,
+                            ENCODE_NONE) // <Luminous/> defer_copy never encodes (BC7_PATH below)
             && wanted == mRHITexture->desc())
         {
             if (tex_name != nullptr)
@@ -3325,10 +3622,48 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
         if (mTarget == GL_TEXTURE_2D && mBindTarget == LLTexUnit::TT_TEXTURE)
         {
             LL::RHI::TextureDesc desc;
+            const U32 levels = mUseMipMaps ? U32(mMaxDiscardLevel - discard_level + 1) : 1u; // <Luminous>
+            // <Luminous> Hand-supplied mips (data_hasmips) and defer_copy never encode: the first's levels go in by hand
+            // and generateMipmaps, which runs the encode, never comes (the texture would stay unwritten); the second is
+            // not the image's texture until the caller's swap, so a failed encode's or check's fallback, matched
+            // against the image's texture, would be lost. Neither is reached by the viewer today with compression on
+            // (no caller passes data_hasmips; defer_copy is media, kept out by setAllowBC7)
+            const U32 bc7_refusal = (data_hasmips || defer_copy)
+                                        ? U32(sTextureBC7 ? BC7_PATH : BC7_OFF)
+                                        : bc7Refusal(getWidth(discard_level), getHeight(discard_level), levels);
+            // <Luminous> why this texture is made (mCurrentDiscardLevel is still the one before); sEncodeCauses below
+            // counts the block-compressed ones
+            const EEncodeCause cause = mCurrentDiscardLevel < 0                ? CAUSE_FIRST
+                                       : discard_level < mCurrentDiscardLevel ? (mScaledDownSinceMade
+                                                                                 ? CAUSE_UP_AFTER_SCALE_DOWN
+                                                                                 : CAUSE_UP_LOADING)
+                                       : discard_level == mCurrentDiscardLevel ? CAUSE_SAME_LEVEL
+                                                                               : CAUSE_DOWN;
+            ++sMadeCauses[cause];
+            // </Luminous>
+            if (bc7_refusal != BC7_OFF) // <Luminous> the count of bc7Choices and roleChoices
+            {
+                const U64 bytes = U64(getWidth(discard_level)) * U64(getHeight(discard_level)) * 4;
+                ++sBC7ChoiceCounts[bc7_refusal];
+                sBC7ChoiceBytes[bc7_refusal] += bytes;
+                const bool compressed = bc7_refusal == BC7_YES || bc7_refusal == BC7_BC5;
+                if (compressed) // <Luminous>
+                {
+                    ++sEncodeCauses[cause];
+                }
+                for (U32 i = 0; i < ROLE_COUNTS; ++i)
+                {
+                    if (mTextureRoles & (ROLE_PBR_NORMAL << i))
+                    {
+                        sRoleMadeBytes[i] += bytes;
+                        sRoleCompressedBytes[i] += compressed ? bytes : 0;
+                    }
+                }
+            }
             if (describeTexture(desc, LLTexUnit::TT_TEXTURE, IMAGE_TEXTURE_USAGE, // <Luminous/> a scene image too
                                 mFormatInternal, mFormatPrimary,
                                 mFormatType, mAllowCompression, getWidth(discard_level), getHeight(discard_level),
-                                mUseMipMaps ? U32(mMaxDiscardLevel - discard_level + 1) : 1u))
+                                levels, encodeFor(bc7_refusal)))
             {
                 new_texture = create_rhi_texture(desc, !main_thread);
             }
@@ -3363,6 +3698,7 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
     }
 
     mCurrentDiscardLevel = discard_level;
+    mScaledDownSinceMade = false; // <Luminous>
 
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_TEXTURE("cglt - late setImage");
@@ -4107,6 +4443,11 @@ bool LLImageGL::readBackRaw(S32 discard_level, LLImageRaw* imageraw, bool compre
     {
         return false;
     }
+    // <Luminous> a BC7 texture is not read back (the device reads back no compressed format)
+    if (isBC7())
+    {
+        return false;
+    }
 
     S32 gl_discard = discard_level - mCurrentDiscardLevel;
 
@@ -4793,6 +5134,12 @@ bool LLImageGL::scaleDown(S32 desired_discard, LLVertexBuffer* screen_triangle)
         return false;
     }
 
+    // <Luminous> a BC7 texture copies its lower levels' blocks
+    if (has_no_gl_name(mRHITexture, mTexName) && (mRHITexture->desc().usage & LL::RHI::TEXTURE_ENCODE_BC7))
+    {
+        return scaleDownBC7(desired_discard);
+    }
+
     S32 mip = desired_discard - mCurrentDiscardLevel;
 
     S32 desired_width = getWidth(desired_discard);
@@ -4947,9 +5294,91 @@ bool LLImageGL::scaleDown(S32 desired_discard, LLVertexBuffer* screen_triangle)
 
     mCurrentDiscardLevel = desired_discard;
     ++sScaleDowns; // [Viewer Lab]
+    mScaledDownSinceMade = true; // <Luminous>
 
     return true;
 }
+
+// <Luminous>
+bool LLImageGL::useUncompressed(LL::RHI::Texture* uncompressed)
+{
+    LL::RHI::Device* device = LL::RHI::viewerDevice();
+    if (!device || !on_main_thread() || !uncompressed || !isBC7() || !has_no_gl_name(mRHITexture, mTexName))
+    {
+        return false;
+    }
+    const LLPointer<LL::RHI::Texture> old = mRHITexture;
+    LL::RHI::TextureDesc wanted;
+    if (!describeTexture(wanted, LLTexUnit::TT_TEXTURE, old->desc().usage, mFormatInternal, mFormatPrimary, mFormatType,
+                         mAllowCompression, S32(old->desc().width), S32(old->desc().height), old->desc().mipLevels,
+                         ENCODE_NONE)
+        || wanted.format != uncompressed->desc().format || wanted.width != uncompressed->desc().width
+        || wanted.height != uncompressed->desc().height || wanted.mipLevels > uncompressed->desc().mipLevels)
+    {
+        return false;
+    }
+    LL::RHI::Texture* fresh = respecify_rhi_texture(mRHITexture, mTexName, wanted);
+    if (!fresh)
+    {
+        return false;
+    }
+    updateTextureKey(mTexName, nullptr); // as scaleDownBC7
+    LL::RHI::Encoder& encoder = device->encoder();
+    for (U32 level = 0; level < wanted.mipLevels; ++level)
+    {
+        const U32 width = llmax(1u, wanted.width >> level);
+        const U32 height = llmax(1u, wanted.height >> level);
+        encoder.copyTexture(uncompressed, level, 0, LL::RHI::Region{ 0, 0, width, height }, fresh, level, 0, 0, 0);
+    }
+    free_own_tex_image(mTexName, mRHITexture);
+    alloc_own_tex_image(mTexName, mRHITexture, S32(wanted.width), S32(wanted.height), S32(wanted.glFormat));
+    mTexOptionsDirty = true;
+    return true;
+}
+
+bool LLImageGL::scaleDownBC7(S32 desired_discard)
+{
+    LL::RHI::Device* device = LL::RHI::viewerDevice();
+    const LLPointer<LL::RHI::Texture> old = mRHITexture; // kept until its blocks are copied
+    const S32 mip = desired_discard - mCurrentDiscardLevel;
+    if (!device || !on_main_thread() || old.isNull() || mip <= 0 || U32(mip) >= old->desc().mipLevels)
+    {
+        ++sScaleDownsRefused;
+        return false;
+    }
+    LL::RHI::TextureDesc wanted = old->desc();
+    wanted.width = llmax(1u, wanted.width >> mip);
+    wanted.height = llmax(1u, wanted.height >> mip);
+    wanted.mipLevels -= U32(mip);
+    if ((wanted.width & 3) || (wanted.height & 3))
+    {
+        ++sScaleDownsRefused; // a BC7 texture keeps whole blocks at its top level
+        return false;
+    }
+    LL::RHI::Texture* smaller = respecify_rhi_texture(mRHITexture, mTexName, wanted);
+    if (!smaller)
+    {
+        ++sScaleDownsRefused;
+        return false;
+    }
+    updateTextureKey(mTexName, nullptr); // as respecifyForScale
+    LL::RHI::Encoder& encoder = device->encoder();
+    for (U32 level = 0; level < wanted.mipLevels; ++level)
+    {
+        const U32 width = llmax(1u, wanted.width >> level);
+        const U32 height = llmax(1u, wanted.height >> level);
+        encoder.copyTexture(old.get(), level + U32(mip), 0, LL::RHI::Region{ 0, 0, width, height }, smaller, level, 0, 0,
+                            0);
+    }
+    free_own_tex_image(mTexName, mRHITexture);
+    alloc_own_tex_image(mTexName, mRHITexture, S32(wanted.width), S32(wanted.height), S32(wanted.glFormat));
+    mTexOptionsDirty = true;
+    mCurrentDiscardLevel = desired_discard;
+    ++sScaleDowns;
+    mScaledDownSinceMade = true; // <Luminous>
+    return true;
+}
+// </Luminous>
 
 
 //----------------------------------------------------------------------------

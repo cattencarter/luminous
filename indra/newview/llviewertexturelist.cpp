@@ -1049,9 +1049,16 @@ void LLViewerTextureList::updateImageDecodePriority(LLViewerFetchedTexture* imag
           // this is an alternative to decaying mMaxVirtualSize over time
           // that keeps textures from continously downrezzing and uprezzing in the background
 
-            if (LLViewerTexture::sDesiredDiscardBias > BIAS_TRS_OUT_OF_SCREEN ||
+            // <Luminous> A block-compressed texture keeps its largest size while only the background discard raises
+            // the bias (LLViewerTexture::sBackgroundDiscardOnly, as LLViewerLODTexture::scaleDown): forgotten, it
+            // would be scaled down after the window comes back and compressed again when it is near
+            static LLCachedControl<bool> keep_in_background(gSavedSettings, "LuminousTextureKeepInBackground", true);
+            const bool keep = LLViewerTexture::sBackgroundDiscardOnly && keep_in_background() && img && img->isBC7();
+            // </Luminous>
+            if (!keep && // <Luminous/>
+                (LLViewerTexture::sDesiredDiscardBias > BIAS_TRS_OUT_OF_SCREEN ||
                 (!on_screen && LLViewerTexture::sDesiredDiscardBias > BIAS_TRS_ON_SCREEN)
-                || (!on_screen && LuminousHDRSnapshot::forgetOutOfView())) // <Luminous/> before memory runs short
+                || (!on_screen && LuminousHDRSnapshot::forgetOutOfView()))) // <Luminous/> before memory runs short
             {
                 imagep->mMaxVirtualSize = 0.f;
             }
@@ -1138,8 +1145,21 @@ F32 LLViewerTextureList::updateImagesCreateTextures(F32 max_time)
 
     LLTimer create_timer;
 
+    // <Luminous> LuminousMetalTextureCompression: the textures made BC7 in a frame hold to a budget of texels for the GPU to encode
+    // (every level, about 4/3 of the image); the rest wait for the next frame. The first one always goes. Only while
+    // the device encodes (Metal, the encoder ready): OpenGL and textures made uncompressed are never held back
+    static LLCachedControl<F32> bc7_frame_mtexels(gSavedSettings, "LuminousTextureBC7FrameMTexels", 4.f);
+    const F64 bc7_budget = LLImageGL::sTextureBC7 && bc7_frame_mtexels() > 0.f && LLImageGL::deviceEncodesBC7()
+                               ? F64(bc7_frame_mtexels()) * 1.0e6 : 0.0;
+    F64 bc7_texels = 0.0;
+    // </Luminous>
+
     while (!mCreateTextureList.empty())
     {
+        if (bc7_budget > 0.0 && bc7_texels >= bc7_budget) // <Luminous/>
+        {
+            break;
+        }
         // Hold a smart pointer to keep the texture alive throughout processing,
         // even if side effects (e.g. pipeline rebuilds, GL operations) indirectly
         // cause other references to be released. (see: #5426)
@@ -1158,10 +1178,28 @@ F32 LLViewerTextureList::updateImagesCreateTextures(F32 max_time)
         // should
         // [Viewer Lab] hasTexture: any backend
         bool redundant_load = imagep->hasTexture() && imagep->getDiscardLevel() <= imagep->getDesiredDiscardLevel();
+        // <Luminous> Not when the image's texture is to be made again at the level it has (a new role, a readback:
+        // forceToRemakeTexture): with the upload thread off this list is the remake's only way in, and skipped here
+        // the stale texture stayed and postCreateTexture asked again without end (judge r3's recheck R1). The upload
+        // thread makes every load it is given, so this list now does the same for these few
+        if (redundant_load && imagep->getGLTexture() && imagep->getGLTexture()->wantsRemake())
+        {
+            redundant_load = false;
+        }
+        // </Luminous>
 
         if (!redundant_load)
         {
+           // <Luminous> the budget counts a texture made BC7 (the main thread's new texture is its own at once)
+           const F64 texels = bc7_budget > 0.0 && imagep->getRawImage()
+                                  ? F64(imagep->getRawImage()->getWidth()) * F64(imagep->getRawImage()->getHeight()) * (4.0 / 3.0)
+                                  : 0.0;
            imagep->createTexture();
+           if (texels > 0.0 && imagep->getGLTexture() && imagep->getGLTexture()->isBC7())
+           {
+               bc7_texels += texels;
+           }
+           // </Luminous>
         }
 
         imagep->postCreateTexture();

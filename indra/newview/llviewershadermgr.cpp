@@ -36,6 +36,7 @@
 
 #include "llrender.h"
 #include "llrhi.h"
+#include "llimagegl.h" // <Luminous/> LLImageGL::sTextureBC7
 #include "llappviewer.h" // [Viewer Lab] stop_for_metal_device_failure
 #include "llenvironment.h"
 #include "llerrorcontrol.h"
@@ -338,6 +339,25 @@ static bool make_rigged_variant(LLGLSLShader& shader, LLGLSLShader& riggedShader
     shader.mRiggedVariant = &riggedShader;
     return riggedShader.createShader();
 }
+
+// <Luminous> The PBR programs' normal maps on Metal with texture compression on (LuminousMetalTextureCompression):
+// Z rebuilt from X and Y, since a BC5 normal map stores only those (BC7 and uncompressed maps are read the same way).
+// A define of the program's own; PBR terrain reads its normal maps in a library file, which takes the global one.
+// It follows LLImageGL::sNormalZRebuild, the value the session started with, not the setting now: a live change, a
+// preset or a shader reload never takes the rebuild from BC5 textures already made, nor gives BC5 to shaders without it.
+static bool luminous_normal_z_rebuild()
+{
+    return LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal && LLImageGL::sNormalZRebuild;
+}
+
+static void add_luminous_normal_z_rebuild(LLGLSLShader* shader)
+{
+    if (luminous_normal_z_rebuild())
+    {
+        shader->addPermutation("LUMINOUS_NORMAL_Z_REBUILD", "1");
+    }
+}
+// </Luminous>
 
 static void add_common_permutations(LLGLSLShader* shader)
 {
@@ -1401,6 +1421,10 @@ std::string LLViewerShaderMgr::loadBasicShaders()
         attribs["TERRAIN_PBR_DETAIL"] = llformat("%d", detail);
     }
 
+    if (luminous_normal_z_rebuild()) // <Luminous> PBR terrain's normal maps (pbrterrainUtilF.glsl, a library file)
+    {
+        attribs["LUMINOUS_NORMAL_Z_REBUILD"] = "1";
+    }
     LLGLSLShader::sGlobalDefines = attribs;
 
     // We no longer have to bind the shaders to global glhandles, they are automatically added to a map now.
@@ -2008,6 +2032,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gDeferredPBROpaqueProgram.clearPermutations();
 
         add_common_permutations(&gDeferredPBROpaqueProgram);
+        add_luminous_normal_z_rebuild(&gDeferredPBROpaqueProgram); // <Luminous/> before the rigged variant copies it
 
         success = make_rigged_variant(gDeferredPBROpaqueProgram, gDeferredSkinnedPBROpaqueProgram);
         if (success)
@@ -2031,6 +2056,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
             gGLTFPBRMetallicRoughnessProgram.clearPermutations();
 
             add_common_permutations(&gGLTFPBRMetallicRoughnessProgram);
+            add_luminous_normal_z_rebuild(&gGLTFPBRMetallicRoughnessProgram); // <Luminous/> the variants copy it
 
             success = make_gltf_variants(gGLTFPBRMetallicRoughnessProgram, use_sun_shadow);
             const bool made = success; // [Viewer Lab]
@@ -2105,6 +2131,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gHUDPBROpaqueProgram.addPermutation("IS_HUD", "1");
 
         add_common_permutations(&gHUDPBROpaqueProgram);
+        add_luminous_normal_z_rebuild(&gHUDPBROpaqueProgram); // <Luminous/>
 
         success = gHUDPBROpaqueProgram.createShader();
 
@@ -2141,6 +2168,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         shader->addPermutation("USE_VERTEX_COLOR", "1");
 
         add_common_permutations(shader);
+        add_luminous_normal_z_rebuild(shader); // <Luminous/> before the rigged variant copies it
 
         if (use_sun_shadow)
         {
@@ -2187,6 +2215,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         shader->addPermutation("IS_HUD", "1");
 
         add_common_permutations(shader);
+        add_luminous_normal_z_rebuild(shader); // <Luminous/>
 
         shader->mShaderLevel = mShaderLevel[SHADER_DEFERRED];
         success = shader->createShader();

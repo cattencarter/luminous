@@ -59,6 +59,9 @@
 #include "llsliderctrl.h"
 #include "llviewercamera.h"
 #include "luminousphotomode.h"
+#include "llavatarnamecache.h"
+#include "lltrans.h"
+#include "llvoavatar.h"
 #include "luminousmetal.h"
 #include "luminousoptimise.h"
 #include "llagent.h"
@@ -87,6 +90,7 @@
 #include "llspinctrl.h"
 #include "lllocalcliprect.h"
 #include "luminoushdrsnapshot.h"
+#include "luminousprintframes.h"
 #include "lldirpicker.h"
 #include "llrendertarget.h"
 #include "llrhi.h"
@@ -671,7 +675,12 @@ void LuminousFloater::refreshShapeButtons()
     {
         LuminousHDRSnapshot::freeSize(w, h);
     }
-    const bool turns = free_shape ? w != h : aspect() >= 2;
+    // A frame of a shape of its own (Insta print's square, a slide's or a film strip's 3:2) shows it in the menu,
+    // greyed; a slide or a film strip still lies or stands, Insta print's square neither. The shape chosen stays in
+    // its setting for when the frame is off.
+    const S32 forced = LuminousHDRSnapshot::frameShape();
+    const bool turns = forced >= 0 ? LuminousPrintFrames::turns(LuminousHDRSnapshot::printFrame())
+                                   : (free_shape ? w != h : aspect() >= 2);
     const bool standing = free_shape ? h > w : portrait();
     for (const char* name : { "snapshot_landscape", "snapshot_portrait" })
     {
@@ -681,6 +690,15 @@ void LuminousFloater::refreshShapeButtons()
             button->setEnabled(turns);
             button->setToggleState(turns && standing == is_portrait);
         }
+    }
+    if (LLComboBox* shape = findChild<LLComboBox>("snapshot_aspect"))
+    {
+        const S32 shown = forced >= 0 ? forced : aspect();
+        if (shape->getValue().asInteger() != shown)
+        {
+            shape->setValue(LLSD(shown)); // shown only: the setting is written on the user's own choice
+        }
+        shape->setEnabled(forced < 0);
     }
 }
 
@@ -708,6 +726,24 @@ void LuminousFloater::refreshCustomSize(bool typing_too)
     }
 }
 
+void LuminousFloater::refreshPrintFrame()
+{
+    // the frame a render is laid in, as LuminousHDRSnapshot takes it (0.9.4's Insta print switch included); the line
+    // of text usable while the frame writes it
+    const U32 frame = LuminousHDRSnapshot::printFrame();
+    if (LLComboBox* frames = findChild<LLComboBox>("print_frame"))
+    {
+        if ((U32)frames->getValue().asInteger() != frame)
+        {
+            frames->setValue(LLSD((S32)frame));
+        }
+    }
+    if (LLUICtrl* text = findChild<LLUICtrl>("insta_print_text"))
+    {
+        text->setEnabled(LuminousPrintFrames::writesText(frame));
+    }
+}
+
 void LuminousFloater::onCustomSide(bool width_side)
 {
     LLSpinCtrl* spinner = findChild<LLSpinCtrl>(width_side ? "snapshot_width" : "snapshot_height");
@@ -718,7 +754,8 @@ void LuminousFloater::onCustomSide(bool width_side)
     const U32 most = LuminousHDRSnapshot::largestSide();
     const U32 typed = llclamp((U32)llmax(ll_round(spinner->getValue().asReal()), 0), LuminousHDRSnapshot::SMALLEST_SIDE, most);
     static LLCachedControl<S32> aspect(gSavedSettings, "LuminousSnapshotAspect", 0);
-    if (aspect() == LuminousHDRSnapshot::SHAPE_FREE)
+    // A frame's own shape follows the long side, Free's or not (LuminousHDRSnapshot::chosenSize)
+    if (aspect() == LuminousHDRSnapshot::SHAPE_FREE && LuminousHDRSnapshot::frameShape() < 0)
     {
         // Free: each side as typed, kept as a render takes them
         gSavedSettings.setU32(width_side ? "LuminousSnapshotWidth" : "LuminousSnapshotHeight", typed);
@@ -758,6 +795,12 @@ bool LuminousFloater::postBuild()
             styles->add(name, LLSD(name));
         }
         styles->setValue(gSavedSettings.getString("LuminousStyle"));
+    }
+    // Whom they are of: built again as the menu drops down, and twice a
+    // second while it shows (draw)
+    if (LLComboBox* subjects = findChild<LLComboBox>("portrait_subject"))
+    {
+        subjects->setPrearrangeCallback([this](LLUICtrl*, const LLSD&) { refreshSubjects(true); });
     }
     refreshShots();
     refreshPresets();
@@ -814,6 +857,22 @@ bool LuminousFloater::postBuild()
         }
     }
     refreshShapeButtons();
+    // The Portraits tab's Frame (LuminousPrintFrame; it speaks for 0.9.4's Insta print switch too, cleared once a
+    // frame is chosen here): a frame of a shape of its own gives the picture that shape, so the Render tab's shape
+    // and size follow at once
+    if (LLComboBox* frames = findChild<LLComboBox>("print_frame"))
+    {
+        frames->setCommitCallback([this](LLUICtrl* menu, const LLSD&)
+        {
+            const S32 chosen = llclamp((S32)menu->getValue().asInteger(), 0, (S32)LuminousPrintFrames::FRAME_COUNT - 1);
+            gSavedSettings.setU32("LuminousPrintFrame", (U32)chosen);
+            gSavedSettings.setBOOL("LuminousInstaPrint", false);
+            refreshPrintFrame();
+            refreshShapeButtons();
+            refreshCustomSize(true);
+        });
+    }
+    refreshPrintFrame();
     // Custom's width and height, each up to what this GPU renders in one piece
     for (const char* name : { "snapshot_width", "snapshot_height" })
     {
@@ -1885,6 +1944,92 @@ void LuminousFloater::onOpen(const LLSD& key)
     }
 }
 
+void LuminousFloater::refreshSubjects(bool from_menu)
+{
+    // Me, then the avatars nearby by display name, nearest first; two with
+    // one display name show their usernames too. Built again only when that
+    // changes and never while the list is dropped down, and then shows the
+    // subject. from_menu: the menu is about to drop down, or its wheel has
+    // just picked an item it is about to commit -- that item stays picked.
+    LLComboBox* menu = findChild<LLComboBox>("portrait_subject");
+    if (!menu || (!from_menu && !menu->isInVisibleChain()))
+    {
+        return;
+    }
+    LLView* list = menu->findChild<LLView>("ComboBox");
+    const bool open = list && list->getVisible();
+    const std::string picked = menu->getValue().asString();
+    std::vector<LLVOAvatar*> avatars;
+    LuminousPhotoMode::portraitSubjects(avatars); // a chosen one that has gone goes back to me here
+    const LLVOAvatar* subject = LuminousPhotoMode::portraitSubject();
+    const std::string chosen = subject && !subject->isSelf() ? subject->getID().asString() : std::string("me");
+    const std::string me = getString("portrait_subject_me");
+    struct Entry
+    {
+        LLUUID id;
+        std::string name;
+        std::string user;
+    };
+    std::vector<Entry> entries;
+    std::map<std::string, S32> shared;
+    ++shared[me]; // someone called "Me" is told apart too
+    for (LLVOAvatar* avatar : avatars)
+    {
+        Entry entry{ avatar->getID() };
+        LLAvatarName av_name;
+        if (LLAvatarNameCache::get(entry.id, &av_name))
+        {
+            entry.name = av_name.getDisplayName();
+            entry.user = av_name.getUserName();
+        }
+        if (entry.name.empty())
+        {
+            entry.name = avatar->getFullname(); // until the name cache has the display name
+        }
+        if (entry.name.empty())
+        {
+            entry.name = LLTrans::getString("AvatarNameWaiting");
+        }
+        ++shared[entry.name];
+        entries.push_back(entry);
+    }
+    std::string shown;
+    for (Entry& entry : entries)
+    {
+        if (shared[entry.name] > 1 && !entry.user.empty())
+        {
+            entry.name += " (" + entry.user + ")";
+        }
+        shown += entry.id.asString() + "\t" + entry.name + "\n";
+    }
+    if (open)
+    {
+        return;
+    }
+    if (shown != mSubjectsShown)
+    {
+        mSubjectsShown = shown;
+        menu->removeall();
+        menu->add(me, LLSD("me"));
+        for (const Entry& entry : entries)
+        {
+            menu->add(entry.name, LLSD(entry.id.asString()));
+        }
+    }
+    if (from_menu && !picked.empty())
+    {
+        menu->setValue(LLSD(picked)); // after a rebuild too (setValue keeps the wheel's place)
+        if (menu->getValue().asString() == picked)
+        {
+            return;
+        }
+    }
+    if (menu->getValue().asString() != chosen)
+    {
+        menu->setValue(LLSD(chosen));
+    }
+}
+
 void LuminousFloater::refreshPauseButtons()
 {
     // The pause button by Render image on every tab shows what a click
@@ -1950,6 +2095,7 @@ void LuminousFloater::draw()
     {
         mRefreshTimer.reset();
         refreshTonemapper();
+        refreshSubjects(false); // avatars come and go, and names arrive
         LuminousPhotoMode::followShownSun(); // the sun's sliders show the region's sun
         refreshHSL(); // a reset or a preset may have changed them
         // A table added another way (Luminous.ImportLUT) joins the menu.
@@ -1970,19 +2116,34 @@ void LuminousFloater::draw()
             static LLCachedControl<U32> scale(gSavedSettings, "LuminousSnapshotScale", 1);
             U32 w, h;
             LuminousHDRSnapshot::chosenSize(w, h);
+            // A frame: the whole, the picture in its frame
+            const U32 picture_w = w;
+            const U32 picture_h = h;
+            const U32 frame = LuminousHDRSnapshot::printFrame();
+            LuminousHDRSnapshot::framedSize(picture_w, picture_h, w, h);
             U64 need = 0;
             U64 room = 0;
             const bool fits = scale() != 0 || LuminousHDRSnapshot::chosenSizeFits(need, room);
             const F64 gb = 1024.0 * 1024.0 * 1024.0;
             size->setText(fits ? llformat("%u x %u", w, h) : llformat("%u x %u, needs %.1f GB", w, h, (F64)need / gb));
-            size->setToolTip(fits ? LLStringUtil::null
+            const std::string print_said = frame == LuminousPrintFrames::PHOTO_BOOTH
+                ? llformat("Photo booth: four %u x %u pictures, rendered a moment apart, in one strip.", picture_w, picture_h)
+                : frame != LuminousPrintFrames::NONE
+                ? llformat("%s: the %u x %u picture %s.", LuminousPrintFrames::name(frame), picture_w, picture_h,
+                           frame == LuminousPrintFrames::INSTA_PRINT ? "on its paper"
+                           : frame == LuminousPrintFrames::CAMCORDER ? "with the viewfinder's display on it"
+                                                                     : "in its frame")
+                : std::string();
+            size->setToolTip(fits ? print_said
                                   : llformat("A render this size needs about %.1f GB beside the scene, and this Mac has %.1f GB free for it now. "
                                              "Luminous first lets go of textures out of view; if it still does not fit, it renders the largest "
                                              "size that fits and says so. Quitting apps you are not using makes room.",
-                                             (F64)need / gb, (F64)room / gb));
+                                             (F64)need / gb, (F64)room / gb)
+                                    + (print_said.empty() ? std::string() : " " + print_said));
         }
         refreshShapeButtons();
         refreshCustomSize(false);
+        refreshPrintFrame();
         if (LLTextBox* live = findChild<LLTextBox>("live_view_size"))
         {
             // What the live view renders, before it is scaled up. FXAA keeps it at full size unless MetalFX
@@ -2113,6 +2274,11 @@ void LuminousFloater::onResetAll()
                     LL_WARNS("Luminous") << "Reset all: no " << name << " button" << LL_ENDL;
                 }
             }
+            // the Portraits tab has no Reset of its own: the frame (and 0.9.4's Insta print switch) and its line of
+            // text
+            LuminousPhotoMode::resetSettings("LuminousPrintFrame,LuminousInstaPrint,LuminousInstaPrintText");
+            self->refreshPrintFrame();
+            self->refreshShapeButtons();
             LuminousOptimise::applyForThisMac();
             LL_INFOS("Luminous") << "Reset all: every tab back as Luminous ships it, set for this Mac" << LL_ENDL;
             LLNotificationsUtil::add("SystemMessageTip",
@@ -3188,7 +3354,8 @@ void LuminousPictureView::setProgress(F32 fraction, const std::string& text, boo
     }
 }
 
-void LuminousPictureView::showResult(const LLPointer<LLImageRaw>& picture, const std::string& path, bool temporary, bool light_only)
+void LuminousPictureView::showResult(const LLPointer<LLImageRaw>& picture, const std::string& path, bool temporary, bool light_only,
+                                     const LLPointer<LLImageRaw>& clear)
 {
     LuminousPictureView* view = instance();
     if (!view)
@@ -3214,7 +3381,10 @@ void LuminousPictureView::showResult(const LLPointer<LLImageRaw>& picture, const
     view->mPreview = LuminousHDRSnapshot::previewing();
     view->mKept = !temporary || view->mPreview; // a preview closes without asking: it is not to keep
     view->mPicture = picture;
-    view->setPicture(picture);
+    // a frame's clear corners shown, the picture kept to send on; the clear copy is let go once it is on the GPU
+    const bool shown_clear = clear.notNull() && !clear->isBufferInvalid() && picture.notNull() && clear->getComponents() == 4
+                             && clear->getWidth() == picture->getWidth() && clear->getHeight() == picture->getHeight();
+    view->setPicture(shown_clear ? clear : picture, shown_clear);
     releaseStill();
     view->showButtons();
     view->setFocus(true);
@@ -3761,10 +3931,11 @@ void LuminousPictureView::onClose(bool app_quitting)
     LLFloater::onClose(app_quitting);
 }
 
-void LuminousPictureView::setPicture(const LLPointer<LLImageRaw>& picture)
+void LuminousPictureView::setPicture(const LLPointer<LLImageRaw>& picture, bool premultiplied)
 {
     release();
     mScale = 0.f;
+    mPremultiplied = false;
     if (picture.isNull() || picture->isBufferInvalid() || picture->getWidth() < 1 || picture->getHeight() < 1)
     {
         return;
@@ -3817,6 +3988,7 @@ void LuminousPictureView::setPicture(const LLPointer<LLImageRaw>& picture)
     mTexture = textures[0];
     mWidth = width;
     mHeight = height;
+    mPremultiplied = premultiplied && alpha;
     gGL.getTexUnit(0)->bindTexture(LLTexUnit::TT_TEXTURE, mTexture.get(), true);
     LLImageGL::specifyTexture(mTexture.get(), 0, intformat, width, height, pixformat, GL_UNSIGNED_BYTE, image->getData(), false);
     LLImageGL::generateMipmaps(mTexture.get(), GL_TEXTURE_2D);
@@ -4023,6 +4195,12 @@ void LuminousPictureView::draw()
             // minifying filter does not matter)
             gGL.getTexUnit(0)->setTextureFilteringOption(mScale > fullScale() * 1.01f ? LLTexUnit::TFO_POINT
                                                                                       : LLTexUnit::TFO_TRILINEAR);
+            // a frame clear past its shape: the colours come times their alpha, so the overlay's black shows behind
+            // its corners, smoothly at any zoom (the UI blends with straight alpha)
+            if (mPremultiplied)
+            {
+                gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE_MINUS_SOURCE_ALPHA);
+            }
             gGL.color4f(1.f, 1.f, 1.f, 1.f);
             gGL.begin(LLRender::TRIANGLES);
             gGL.texCoord2f(0.f, 0.f); gGL.vertex2f(left, bottom);
@@ -4032,6 +4210,10 @@ void LuminousPictureView::draw()
             gGL.texCoord2f(1.f, 1.f); gGL.vertex2f(right, top);
             gGL.texCoord2f(0.f, 1.f); gGL.vertex2f(left, top);
             gGL.end();
+            if (mPremultiplied)
+            {
+                gGL.setSceneBlendType(LLRender::BT_ALPHA);
+            }
             gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
         }
         // how large, bottom left

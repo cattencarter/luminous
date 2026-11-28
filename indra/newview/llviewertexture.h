@@ -229,6 +229,10 @@ public:
     static S32 sAuxCount;
     static LLFrameTimer sEvaluationTimer;
     static F32 sDesiredDiscardBias;
+    // <Luminous> The bias is at its maximum only for the background discard (the window not in front for
+    // TextureDiscardBackgroundedTime) while memory is not short: block-compressed textures then keep their size
+    // (LuminousTextureKeepInBackground)
+    static bool sBackgroundDiscardOnly;
     static U32 sBiasTexturesUpdated;
     static S32 sMaxSculptRez ;
     static U32 sMinLargeImageSize ;
@@ -274,6 +278,25 @@ const std::string& fttype_to_string(const FTType& fttype);
 //raw image data is fetched from remote or local cache
 //but the raw image this texture pointing to is fixed.
 //
+// <Luminous> A texture kept out of LuminousMetalTextureCompression (water's normal maps, local files, textures whose
+// raw image is read back); its next texture is made uncompressed when the one it has is compressed
+inline void luminous_keep_uncompressed(LLViewerTexture* texture)
+{
+    if (texture && texture->getGLTexture())
+    {
+        texture->getGLTexture()->setAllowBC7(false);
+    }
+}
+
+// <Luminous> What a texture is used for (LLImageGL::TextureRole), at the sites that fetch it for a face or material:
+// the block format LuminousMetalTextureCompression gives it (BC5 for a PBR normal map and nothing else, none for a PBR
+// normal map with another role, BC7 for every other). Set before its texture is made, its texture follows it; a role
+// added later to an image whose block-compressed texture no longer fits (LLImageGL::blockFormatStale: a BC5 normal map
+// now also used as colour or as a legacy normal map, whose blue and alpha are lost; any block format for a PBR normal
+// map with another role) has the image fetched and made again (forceToRemakeTexture), once per new role. A texture that
+// was being made when the role came is tested when it lands (postCreateTexture).
+void luminous_texture_role(LLViewerTexture* texture, U8 role);
+
 class LLViewerFetchedTexture : public LLViewerTexture
 {
     friend class LLTextureBar; // debug info only
@@ -435,6 +458,10 @@ protected:
     S32 getCurrentDiscardLevelForFetching() ;
 public: // <FS:Ansariel> Needed for texture refresh
     void forceToRefetchTexture(S32 desired_discard = 0, F32 kept_time = 60.f);
+    // <Luminous> Fetched and decoded again and made into a new texture even at the level it has now (addToCreateTexture
+    // otherwise keeps a texture whose level the fetch does not improve): the block format follows the image's roles and
+    // setAllowBC7 as they are now (luminous_texture_role, readbackRawImage). The raw image is kept kept_time seconds.
+    void forceToRemakeTexture(S32 desired_discard, F32 kept_time);
 
 private:
     void init(bool firstinit) ;
@@ -501,6 +528,10 @@ protected:
     //keep a copy of mRawImage for some special purposes
     //when mForceToSaveRawImage is set.
     bool mForceToSaveRawImage ;
+    bool mLuminousRemake = false; // <Luminous/> forceToRemakeTexture: the next fetched raw image makes a texture
+    // <Luminous> createTexture made a texture in the pass postCreateTexture ends (set on the upload thread or the main
+    // thread, read on the main thread after it: the queue orders them)
+    bool mLuminousCreated = false;
     bool mSaveRawImage;
     LLPointer<LLImageRaw> mSavedRawImage;
     S32 mSavedRawDiscardLevel;

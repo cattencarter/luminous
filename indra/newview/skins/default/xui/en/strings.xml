@@ -1381,6 +1381,7 @@ If you continue to receive this message, please contact Second Life support for 
 	<string name="InvOfferYouDecline">You decline</string>
 	<!-- FS:Ansariel: Removed nolink-tags for console -->
 	<string name="InvOfferDecline">You decline [DESC] from [NAME].</string>
+	<string name="LuminousOfferObjectBlocked">Blocked: objects named '[NAME]' from this owner. Their offers are now declined without a message, and they are hidden. To undo, remove the name in the Asset Blacklist.</string>
 	<string name="InvOfferFrom">from</string>
 	<string name="InvOfferAutoAcceptObject">An object named [OBJECT_NAME] gave you this [OBJECT_TYPE]: [DESC]</string>
 	<string name="InvOfferAutoAcceptUser">[USER_NAME] gave you this [OBJECT_TYPE]: [DESC]</string>
@@ -3393,4 +3394,13 @@ Your current position: [AVATAR_POS]
   <string name="FSMacOSNewViewerInstance">New Viewer Instance</string>
   <!-- Photo mode is off with the Metal renderer (luminousphotomode.cpp): the sidebar's tooltip and the render commands' notice -->
   <string name="LuminousPhotoModeNeedsOpenGL">Photo mode needs OpenGL. To use it, choose OpenGL as the graphics backend in Preferences &gt; Graphics &gt; Hardware Settings, then restart Luminous.</string>
+  <!-- Import non-graphical settings, Preferences > Backup & Restore (luminoussettingsimport.cpp) -->
+  <string name="LuminousImportAccount">Settings for [NAME]: [SETTINGS]. Their files: [FILES] (contact sets, toolbars, voice volumes, media lists and the like).</string>
+  <string name="LuminousImportAccountMissing">[VIEWER] has no settings for [NAME] on this Mac, so only the settings for all accounts are imported.</string>
+  <string name="LuminousImportAccountLogin">Your account's own settings (contact sets, toolbars, voice volumes and the like) need a login: log in, then import again to get them too.</string>
+  <string name="LuminousImportFolderNote">macOS may ask once whether Luminous may use a folder in Documents, Desktop or Downloads (chat logs or pictures). Answer OK.</string>
+  <string name="LuminousImportUnreadable">could not read [FILE]</string>
+  <string name="LuminousImportNothing">[VIEWER]'s settings hold nothing that Luminous takes</string>
+  <string name="LuminousImportBackupFailed">could not make the backup folder [FOLDER]</string>
+  <string name="LuminousImportWriteFailed">could not write [FILE]</string>
 </strings>

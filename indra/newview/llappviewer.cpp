@@ -28,6 +28,7 @@
 
 #include "llappviewer.h"
 #include "luminousbenchmark.h" // <Luminous/>
+#include "luminousbugreport.h" // <Luminous/>
 #include "luminousoptimise.h" // <Luminous/>
 
 // Viewer includes
@@ -894,6 +895,7 @@ static void latch_metal_ui_dev()
 // [Viewer Lab] MetalSessionOpen was set by this session; cleanup clears it while the session still runs on
 // Metal.
 static bool sMetalSessionMarked = false;
+static bool sCompressionLineAtQuit = false; // <Luminous/> the texture compression line written at the main loop's end
 
 // A process that did not set MetalSessionOpen takes the value the file has now, so it never writes back the value it
 // read at its start, which a Metal session that ended since may have cleared. Only a second instance can hold such a
@@ -1138,6 +1140,7 @@ bool LLAppViewer::init()
     }
 
     LL_INFOS("InitInfo") << "Configuration initialized." << LL_ENDL ;
+    luminous_log_changed_settings("at startup", true, false); // <Luminous/> for the log a bug report sends
     //set the max heap size.
     initMaxHeapSize() ;
     LLCoros::instance().setStackSize(gSavedSettings.getS32("CoroutineStackSize"));
@@ -1355,6 +1358,21 @@ bool LLAppViewer::init()
 
     latch_metal_ui_dev(); // [Viewer Lab] before the window and the first settings save
     choose_render_backend(); // [Viewer Lab] the normal choice, before the window
+    // <Luminous> Texture compression: one checkbox, a setting per renderer. Metal: LuminousMetalTextureCompression (the
+    // device encodes BC7 and BC5 itself); GL's generic compressed formats mean nothing there (formatFromGL widens them),
+    // so RenderCompressTextures is not used on Metal. OpenGL: RenderCompressTextures as before (the driver compresses).
+    if (LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal)
+    {
+        LLImageGL::sCompressTextures = false;
+        LLImageGL::sTextureBC7 = gSavedSettings.getBOOL("LuminousMetalTextureCompression");
+        // The PBR shaders' Z rebuild and BC5 normal maps for the whole session: set here only (a live change of the
+        // setting changes sTextureBC7 alone, llviewercontrol.cpp)
+        LLImageGL::sNormalZRebuild = LLImageGL::sTextureBC7;
+    }
+    LLImageGL::sTextureCheck = gSavedSettings.getBOOL("LuminousTextureCompressionCheck");
+    LLImageGL::sTextureBC5LegacyTest = gSavedSettings.getBOOL("LuminousTextureBC5LegacyNormalsTest");
+    LLImageGL::sTextureBC7FailTest = gSavedSettings.getU32("LuminousTextureBC7FailTest");
+    // </Luminous>
 
     //
     // Initialize the window
@@ -2221,6 +2239,13 @@ bool LLAppViewer::doFrame()
         }).detach();
         // </Luminous>
 
+        // <Luminous> The tester's texture compression line at quit, here and not in cleanup(): voice's shutdown below
+        // can hang until the process ends itself (above), and cleanup() is then never reached (r3c: pbr3, pbr4 and
+        // f3-on lost the line so). Once; cleanup() writes it only for a quit that did not come this way
+        LLImageGL::logCompressionTotals("at quit");
+        sCompressionLineAtQuit = true;
+        // </Luminous>
+
         pingMainloopTimeout("Main:TerminateVoice");
         if (LLVoiceClient::instanceExists())
         {
@@ -2296,6 +2321,12 @@ bool LLAppViewer::cleanup()
 
     // [Viewer Lab] The shader class lines of a session that never reached STATE_STARTED
     LLGLSLShader::writeClassLines();
+    // <Luminous> the texture compression line at quit (Metal; nothing when it never ran), unless the main loop's end
+    // wrote it already
+    if (!sCompressionLineAtQuit)
+    {
+        LLImageGL::logCompressionTotals("at quit");
+    }
 
     //ditch LLVOAvatarSelf instance
     gAgentAvatarp = NULL;
@@ -7086,6 +7117,13 @@ void LLAppViewer::idleNetwork()
         const S64 frame_count = gFrameCount;  // U32->S64
         F32 total_time = 0.0f;
 
+        // <Luminous> while packets held back through a render wait to be read, the socket's pings and acks are
+        // read ahead of them, and its other packets join their queue
+        if (gMessageSystem->getNumHeldPackets() > 0)
+        {
+            gMessageSystem->servicePingsAndAcks();
+        }
+        // </Luminous>
         {
             bool needs_drain = false;
             LockMessageChecker lmc(gMessageSystem);

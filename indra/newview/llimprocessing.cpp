@@ -59,6 +59,7 @@
 #include "llviewerregion.h"
 #include "llvoavatarself.h"
 #include "llworld.h"
+#include "luminousnameblock.h" // <Luminous> offers from blocked object names
 
 #include "boost/lexical_cast.hpp"
 
@@ -1618,6 +1619,29 @@ void LLIMProcessing::processNewMessage(LLUUID from_id,
             info->mFromName = name;
             info->mDesc = message;
             info->mHost = sender;
+            // <Luminous> An object whose name is blocked (Derender by name, for anyone's
+            // objects or this owner's, or the Block list by name) gives nothing, and says
+            // nothing: its offer is declined without a toast or a chat line. Declined,
+            // not muted: a forced mute would also block the owner's own key. As Derender
+            // by name never hides the agent's own objects, it does not decline their
+            // offers either (the Block list by name still does, as before).
+            bool name_blocked = false;
+            if (IM_TASK_INVENTORY_OFFERED == dialog)
+            {
+                name_blocked = (from_id != gAgentID && LuminousNameBlock::getInstance()->isNameBlocked(name, from_id))
+                    || (is_muted && !LLMuteList::getInstance()->isMuted(from_id));
+            }
+            if (name_blocked)
+            {
+                static LLCachedControl<bool> name_block_log(gSavedSettings, "LuminousNameBlockLog", false);
+                if (name_block_log)
+                {
+                    LL_INFOS("LuminousNameBlock") << "declined an offer from '" << name << "', owner " << from_id << LL_ENDL;
+                }
+                info->forceResponse(IOR_DECLINE);
+            }
+            else
+            // </Luminous>
             //if (((is_do_not_disturb && !is_owned_by_me) || is_muted))
             if (is_muted)
             {

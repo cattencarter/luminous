@@ -226,17 +226,23 @@ the Advanced menu's Rendering Types do.
 ## Portraits: styles, framing and presets
 
 A style sets the light, the sky, the sun, the camera's framing, the lens
-and the colour grade in one; there are 15, on the Portraits tab. Styles
+and the colour grade in one; there are 22, on the Portraits tab. Styles
 and framing work only with the scene paused, so set `LuminousScenePaused`
-to `true` first. They work best under an open sky.
+to `true` first. They work best under an open sky. Eight came with 0.9.4:
+Bright mono, Clear day, Dim room, Evening haze, High key, Night lights,
+Sea dusk and Summer sky. Autumn rays, of earlier versions, is gone, and
+Studio light is now called Terracotta.
 
 | Function (pump `UI`, op `call`) | Parameter | Does |
 |---|---|---|
-| `Luminous.ApplyStyle` | a style's name, as in the Portraits tab's Style menu | Applies it: frames you, shows its sky with the sun (and moon) placed from the camera, and sets the Scene, Tone, Colour and Effects tabs. |
-| `Luminous.Frame` | `face`, `half`, `low`, `tilted`, `behind`, `sidelow` | Frames you, as Frame me does; a style's sun turns with the camera. |
-| `Luminous.PortraitViewAngle` | a view angle in radians | Changes the lens while keeping you the same size in the frame. |
+| `Luminous.ApplyStyle` | a style's name, as in the Portraits tab's Style menu | Applies it: frames the subject, shows its sky with the sun (and moon) placed from the camera, and sets the Scene, Tone, Colour and Effects tabs. |
+| `Luminous.Frame` | `face`, `half`, `low`, `tilted`, `behind`, `sidelow` | Frames the subject, as the Frame menu does; a style's sun turns with the camera. |
+| `Luminous.PortraitSubject` | `me`, or an avatar's UUID | Whom styles and framings are of, as the Subject menu: you, or an avatar drawn within 64 m (the menu lists those within 30 m). One that is not there, or later leaves, goes back to you. The setting `LuminousPortraitSubject` holds the UUID (empty for you), not kept across a restart. |
+| `Luminous.PortraitViewAngle` | a view angle in radians | Changes the lens while keeping the subject the same size in the frame. |
 | `Luminous.PortraitViewAngleDefault` | -- | The Portraits tab's default view angle. |
 | `Luminous.ApplyPreset` | a preset's name | Loads a preset saved on the Save / Load tab: the four tabs' settings and the sky. |
+
+Print frames: `LuminousPrintFrame` (0 none, 1 Insta print, 2 Slide, 3 Film strip, 4 Photo booth, 6 Cabinet card, 9 Camcorder (the viewfinder's display drawn on the picture, its date and time the Mac's when the render is made), any other number none; with 4 a render, one to a path too, takes four renders 1.5 s apart, the scene going on between them, and saves one strip) and `LuminousInstaPrintText` (the line written on the frame; empty for none). `LuminousInstaPrint` (`true`), from 0.9.4, still means Insta print while `LuminousPrintFrame` is 0.
 
 ## The camera
 

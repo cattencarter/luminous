@@ -163,6 +163,10 @@ PBRMix sample_pbr(
 #endif
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_NORMAL)
     mix.vNt = texture(tex_vNt, uv).xyz*2.0-1.0;
+#ifdef LUMINOUS_NORMAL_Z_REBUILD
+    // <Luminous> Metal with texture compression: Z from X and Y (a BC5 normal map stores only those)
+    mix.vNt.z = sqrt(max(0.0, 1.0 - dot(mix.vNt.xy, mix.vNt.xy)));
+#endif
 #endif
 #if (TERRAIN_PBR_DETAIL >= TERRAIN_PBR_DETAIL_EMISSIVE)
     mix.emissive = srgb_to_linear(texture(tex_emissive, uv).xyz);
