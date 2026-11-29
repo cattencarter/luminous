@@ -2251,7 +2251,8 @@ namespace LuminousHDRSnapshot
         const bool pieces_possible = piecesPossible(format, frames);
         bool pieces_way = (pieces_asked >= 2 || pieces_always) && pieces_possible;
         U32 tiles = pieces_way ? llmax(pieces_asked, 1U) : 1U;
-        auto sizes_for = [&](F32 scale, bool margin)
+        // margin: 0 none, 1 the usual (margin_wanted), 2 also wide enough for a sun the picture's shape cuts off
+        auto sizes_for = [&](F32 scale, U32 margin)
         {
             Sizes z;
             if (custom && scale == asked_scale)
@@ -2275,11 +2276,20 @@ namespace LuminousHDRSnapshot
             // something there at the picture's edges. Less where the GPU's
             // largest texture would not hold it, none where the memory
             // would not (below).
+            // A sun the picture's shape cuts off (a square picture in a wide window, an Insta print): the live view
+            // shows it and draws its shafts and flare from it; a render of the picture alone would not see it, and
+            // they would fade. The frame then as wide as takes it in (LuminousPhotoMode::sunFrameScale), in
+            // previews too, the picture cut from its middle as with the margin.
             z.margin_x = 0;
             z.margin_y = 0;
-            if (margin && margin_wanted)
+            F32 share = margin >= 1 && margin_wanted ? 0.1f : 0.f;
+            if (margin >= 2)
             {
-                const F32 share = llmin(0.1f, llmin(((F32)most / z.picture_w - 1.f) * 0.5f, ((F32)most / z.picture_h - 1.f) * 0.5f));
+                share = llmax(share, (LuminousPhotoMode::sunFrameScale((F32)z.picture_w / (F32)llmax(z.picture_h, 1U)) - 1.f) * 0.5f);
+            }
+            if (share > 0.f)
+            {
+                share = llmin(share, llmin(((F32)most / z.picture_w - 1.f) * 0.5f, ((F32)most / z.picture_h - 1.f) * 0.5f));
                 if (share > 0.01f)
                 {
                     z.margin_y = (U32)ll_round(z.picture_h * share);
@@ -2360,7 +2370,7 @@ namespace LuminousHDRSnapshot
         {
             F32 scale;
             U32 shadow;
-            bool margin;
+            U32 margin; // as sizes_for's
         };
         // The size asked as it is; with 6144 maps between 8192 and 4096 (half
         // a GB less than 8192, the picture the same within noise); then
@@ -2369,29 +2379,41 @@ namespace LuminousHDRSnapshot
         // keeps its size); then with 4096 maps, which take almost a GB more
         // off and soften shadows a little; then smaller sizes a quarter of the
         // window apart down to the window's.
+        // Before all of them, a frame widened for a sun the picture's shape cuts off (sizes_for), with the full and
+        // the 6144 maps: what does not fit falls back to the usual margin before anything else gives way.
         const U32 mid_shadow = full_shadow > 6144U && small_shadow < 6144U ? 6144U : full_shadow;
-        std::vector<Option> options = { { (F32)asked_scale, full_shadow, true } };
+        const bool sun_widens = sizes_for((F32)asked_scale, 2).render_h > sizes_for((F32)asked_scale, 1).render_h + 2;
+        std::vector<Option> options;
+        if (sun_widens)
+        {
+            options.push_back({ (F32)asked_scale, full_shadow, 2 });
+            if (mid_shadow < full_shadow)
+            {
+                options.push_back({ (F32)asked_scale, mid_shadow, 2 });
+            }
+        }
+        options.push_back({ (F32)asked_scale, full_shadow, 1 });
         if (mid_shadow < full_shadow)
         {
-            options.push_back({ (F32)asked_scale, mid_shadow, true });
+            options.push_back({ (F32)asked_scale, mid_shadow, 1 });
         }
         if (margin_wanted)
         {
-            options.push_back({ (F32)asked_scale, mid_shadow, false });
+            options.push_back({ (F32)asked_scale, mid_shadow, 0 });
         }
         if (small_shadow < mid_shadow)
         {
-            options.push_back({ (F32)asked_scale, small_shadow, false });
+            options.push_back({ (F32)asked_scale, small_shadow, 0 });
         }
         for (F32 scale = (F32)asked_scale - 0.25f; scale > 0.99f; scale -= 0.25f)
         {
-            options.push_back({ scale, small_shadow, false });
+            options.push_back({ scale, small_shadow, 0 });
         }
         // A custom size larger than the window's ends at the window's too, as
         // Double does; one smaller than it has nothing smaller to fall to.
         if (custom && options.back().scale > 1.01f)
         {
-            options.push_back({ 1.f, small_shadow, false });
+            options.push_back({ 1.f, small_shadow, 0 });
         }
         Option chosen = options.front(); // unread memory: as asked, the limit between frames still holds
         bool fits = true;
@@ -2449,7 +2471,7 @@ namespace LuminousHDRSnapshot
             LL_INFOS("LuminousHDRSnapshot") << "Memory: the viewer at " << footprint_now / (1024 * 1024) << " MB of "
                 << memory_limit / (1024 * 1024) << " MB allowed (macOS could give " << available_now / (1024 * 1024)
                 << " MB more); the render as asked needs about "
-                << need_bytes(sizes_for((F32)asked_scale, true), full_shadow) / (1024 * 1024) << " MB more at "
+                << need_bytes(sizes_for((F32)asked_scale, 1), full_shadow) / (1024 * 1024) << " MB more at "
                 << (S32)ll_round(bytes_a_pixel) << " bytes a pixel; rendering at " << chosen.scale
                 << " times the window's size with " << chosen.shadow << " shadow maps"
                 << (margin_wanted && !chosen.margin ? ", without the margin" : "") << "; projectors casting shadows: "
@@ -2482,7 +2504,7 @@ namespace LuminousHDRSnapshot
         {
             // The size asked, without the margin: said as a smaller size is
             noted = true;
-            const F64 need_gb = (F64)asked_need(sizes_for((F32)asked_scale, true), mid_shadow) / (1024.0 * 1024.0 * 1024.0);
+            const F64 need_gb = (F64)asked_need(sizes_for((F32)asked_scale, 1), mid_shadow) / (1024.0 * 1024.0 * 1024.0);
             const std::string what = llformat("This render is drawn without the margin round the picture, to fit: with it, it needs about %.1f GB, and this Mac has %.1f GB free for it with this region loaded. Reflections, blur and glow at the picture's very edges see less beyond them.",
                                               need_gb, free_gb) + (pieces_said.empty() ? std::string() : " " + pieces_said);
             LL_INFOS("LuminousHDRSnapshot") << "Rendering without the margin: with it needs about " << need_gb << " GB, " << free_gb << " GB free" << LL_ENDL;
@@ -2501,8 +2523,8 @@ namespace LuminousHDRSnapshot
         {
             // what it would take at the size asked: without the margin, with the smaller maps
             noted = true;
-            const Sizes asked = sizes_for((F32)asked_scale, false);
-            const Sizes taken = sizes_for(chosen.scale, false);
+            const Sizes asked = sizes_for((F32)asked_scale, 0);
+            const Sizes taken = sizes_for(chosen.scale, 0);
             const std::string how = chosen.scale > 1.01f ? llformat("%g times the window's size", chosen.scale) : std::string("the window's size");
             const F64 need_gb = (F64)asked_need(asked, small_shadow) / (1024.0 * 1024.0 * 1024.0);
             const std::string and_pieces = pieces_said.empty() ? std::string() : " " + pieces_said;
@@ -2557,7 +2579,7 @@ namespace LuminousHDRSnapshot
             : memory_limit;
         if (on_swap)
         {
-            const Sizes taken = sizes_for(chosen.scale, false);
+            const Sizes taken = sizes_for(chosen.scale, 0);
             const std::string how = custom ? llformat("%u x %u", taken.out_w, taken.out_h) // a custom size by its pixels
                                   : chosen.scale > 1.01f ? llformat("%g times the window's size", chosen.scale) : std::string("the window's size");
             LL_INFOS("LuminousHDRSnapshot") << "Rendering at " << how << " beyond the limit: the viewer at " << footprint_now / (1024 * 1024)
@@ -2583,6 +2605,16 @@ namespace LuminousHDRSnapshot
         const U32 render_w = sizes.render_w;
         const U32 render_h = sizes.render_h;
         const F32 frame_scale = (F32)render_h / (F32)picture_h;
+        // Widened for the sun: how much beyond the usual margin (the shafts keep their size in the picture)
+        F32 sun_widening = 1.f;
+        if (chosen.margin >= 2)
+        {
+            const Sizes usual = sizes_for(chosen.scale, 1);
+            sun_widening = llmax(frame_scale / ((F32)usual.render_h / (F32)llmax(usual.picture_h, 1U)), 1.f);
+            LL_INFOS("LuminousHDRSnapshot") << "The sun outside the picture's shape: the frame " << render_w << "x" << render_h
+                                            << " round the " << picture_w << "x" << picture_h << " picture, "
+                                            << sun_widening << " times the usual margin's" << LL_ENDL;
+        }
 
         // At full resolution, whatever the live view renders at: held for all
         // the frames, so the targets are resized once each way, and the first
@@ -2651,6 +2683,7 @@ namespace LuminousHDRSnapshot
         {
             camera->setViewNoBroadcast(2.f * atanf(tanf(view * 0.5f) * frame_scale));
             LuminousPhotoMode::setFrameMargin(frame_scale);
+            LuminousPhotoMode::setSunWidening(sun_widening);
         }
         // Averaged on the GPU as light, EXR too; with the setting off, EXR
         // reads every frame back as floats and sums them here.
@@ -2682,6 +2715,7 @@ namespace LuminousHDRSnapshot
                 LuminousPhotoMode::setAccumulationFrame(-1);
                 LuminousPhotoMode::setAccumulationFrames(0);
                 LuminousPhotoMode::setFrameMargin(1.f);
+                LuminousPhotoMode::setSunWidening(1.f);
                 camera->setViewNoBroadcast(view);
                 sArmed = false;
                 sAverage = false;

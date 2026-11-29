@@ -19,7 +19,9 @@ if (NOT DEFINED VIEWER_SHORT_VERSION) # will be true in indra/, false in indra/n
         set(VIEWER_VERSION_FS ${VIEWER_SHORT_VERSION})
         set(LUMINOUS_CONSTANTS "${CMAKE_CURRENT_SOURCE_DIR}/llcommon/indra_constants.h")
         file(STRINGS "${LUMINOUS_CONSTANTS}" luminous_version_line REGEX "LUMEN_VERSION = \"")
-        string(REGEX REPLACE ".*\"([0-9]+\\.[0-9]+\\.[0-9]+)\".*" "\\1" VIEWER_SHORT_VERSION "${luminous_version_line}")
+        # A fix of a release has a fourth part (0.9.5.1): shown in the viewer and in the file's name, while the
+        # version it reports keeps three parts and the build number.
+        string(REGEX REPLACE ".*\"([0-9]+\\.[0-9]+\\.[0-9]+)(\\.[0-9]+)?\".*" "\\1" VIEWER_SHORT_VERSION "${luminous_version_line}")
         string(REGEX REPLACE "^([0-9]+)\\.[0-9]+\\.[0-9]+" "\\1" VIEWER_VERSION_MAJOR ${VIEWER_SHORT_VERSION})
         string(REGEX REPLACE "^[0-9]+\\.([0-9]+)\\.[0-9]+" "\\1" VIEWER_VERSION_MINOR ${VIEWER_SHORT_VERSION})
         string(REGEX REPLACE "^[0-9]+\\.[0-9]+\\.([0-9]+)" "\\1" VIEWER_VERSION_PATCH ${VIEWER_SHORT_VERSION})

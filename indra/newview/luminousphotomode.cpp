@@ -317,6 +317,12 @@ namespace LuminousPhotoMode
             hdr_screen->flush();
         }
 
+        // A render widened to take in a sun its picture's shape cuts off
+        // (sunFrameScale): how much larger its frame is than the usual margin
+        // makes it. The shafts' radius, a share of the frame, is that much
+        // smaller, so they keep their size in the picture. 1 otherwise.
+        F32 sSunWidening = 1.f;
+
         // Where the sun (or the moon, at night) is on screen, and how much of
         // the shafts to show: none with it behind the camera, fading as it
         // leaves the frame. The projection is still the world camera's here:
@@ -378,7 +384,7 @@ namespace LuminousPhotoMode
             mask.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
             mask.uniform2f(s_sun_uv, sun_uv.mV[VX], sun_uv.mV[VY]);
             mask.uniform1f(s_aspect, (F32)hdr_screen->getWidth() / (F32)llmax(hdr_screen->getHeight(), 1U));
-            mask.uniform1f(s_radius, llmax(radius(), 0.05f));
+            mask.uniform1f(s_radius, llmax(radius(), 0.05f) / sSunWidening);
             // The frame's pixels, which the live view may render fewer of: the
             // grid stays the same share of the frame.
             static LLStaticHashedString s_src_texel("luminous_src_texel");
@@ -476,7 +482,7 @@ namespace LuminousPhotoMode
             static LLStaticHashedString s_reach("luminous_shaft_reach");
             static LLStaticHashedString s_aspect("luminous_aspect");
             const F32 spread = (shaft_mask == &sShaftMaskSoft) ? llclamp(softness(), 0.f, 1.f) * 4.f * liveRenderScale() : 0.f;
-            const F32 reach = llmax(radius(), 0.05f) + (2.f * spread + 4.f) / (F32)llmax(shaft_mask->getHeight(), 1U);
+            const F32 reach = llmax(radius(), 0.05f) / sSunWidening + (2.f * spread + 4.f) / (F32)llmax(shaft_mask->getHeight(), 1U);
 
             shafts.bind();
             bindFrame(shafts);
@@ -2841,6 +2847,45 @@ namespace LuminousPhotoMode
     F32 frameMarginScale()
     {
         return sFrameScale;
+    }
+
+    F32 sunFrameScale(F32 picture_aspect)
+    {
+        // Room round the sun for the sky the shafts' mask takes from round it, in the picture's half heights; and
+        // the most a frame is widened for it (four times the picture's pixels).
+        constexpr F32 SUN_ROOM = 0.15f;
+        constexpr F32 SUN_MOST_SCALE = 2.f;
+        static LLCachedControl<F32> flare(gSavedSettings, "LuminousPhotoLensFlare", 0.f);
+        const bool flare_on = flare() >= 0.005f && LuminousMetal::on(LuminousMetal::Effect::LensFlare);
+        if (!isOn() || !(sunShafts() || flare_on) || picture_aspect <= 0.f || !gViewerWindow)
+        {
+            return 0.f;
+        }
+        // The sun (the moon by night, as sunOnScreen) against the live camera's axes: read from the camera, as the
+        // pipeline's eye-space copy may be a reflection probe's by the time a render starts
+        LLEnvironment& environment = LLEnvironment::instance();
+        const LLVector3 dir = environment.getIsSunUp() ? environment.getSunDirection() : environment.getMoonDirection();
+        LLViewerCamera* camera = LLViewerCamera::getInstance();
+        const F32 ahead = dir * camera->getAtAxis();
+        const F32 half = tanf(camera->getView() * 0.5f);
+        if (ahead < 0.05f || half <= 0.f)
+        {
+            return 0.f; // behind or beside the camera: the live view's shafts and flare are gone too
+        }
+        // Its place from the middle, in half heights of the view; the live view shows the whole window
+        const F32 x = std::fabs((dir * camera->getLeftAxis()) / ahead) / half;
+        const F32 y = std::fabs((dir * camera->getUpAxis()) / ahead) / half;
+        if (x > gViewerWindow->getWorldViewAspectRatio() || y > 1.f)
+        {
+            return 0.f; // outside the live view: its shafts and flare fade there as well
+        }
+        // In the picture's half sizes: a render's picture is the view's height, its width its own shape's
+        return llmin(llmax(x / picture_aspect, y) + SUN_ROOM, SUN_MOST_SCALE);
+    }
+
+    void setSunWidening(F32 widening)
+    {
+        sSunWidening = llmax(widening, 1.f);
     }
 
     void setAccumulationFrames(S32 frames)
@@ -6443,7 +6488,7 @@ namespace LuminousPhotoMode
         const F32 scale = liveRenderScale();
         p.srcTexel = simd_make_float2(scale / (F32)llmax(width, 1U), scale / (F32)llmax(height, 1U));
         p.shaftFade = fade;
-        p.shaftRadius = llmax(radius(), 0.05f);
+        p.shaftRadius = llmax(radius(), 0.05f) / sSunWidening;
         p.shaftSoftness = llclamp(softness(), 0.f, 1.f) * 4.f * scale;
         p.shaftLength = llclamp(length(), 0.f, 1.f);
         p.shaftStrength = llmax(strength(), 0.f) * fade;

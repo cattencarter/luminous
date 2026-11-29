@@ -397,6 +397,14 @@ namespace LuminousPhotoMode
     /// corners, from the picture, not the larger frame.
     void setFrameMargin(F32 scale);
     F32 frameMarginScale();
+    /// The frame scale (as setFrameMargin's) a render of a picture of this shape needs to have the sun, or the moon at
+    /// night, in its frame: the sun shafts take their mask from the sky round it on screen and the lens flare its
+    /// light, both fading as it leaves the frame. A shape narrower than the window (a square, an Insta print) cuts off
+    /// a sun the live view shows. 0 when neither is drawn, or the live view does not show the sun either; at most 2.
+    F32 sunFrameScale(F32 picture_aspect);
+    /// How much larger a render's frame is than its usual margin, for the sun (sunFrameScale): the shafts' radius is
+    /// that much smaller, keeping its size in the picture. 1 after the render.
+    void setSunWidening(F32 widening);
     bool snapshotJitter(F32& x, F32& y);  ///< in pixels, -0.5 to 0.5
     /// The live view's jitter for MetalFX temporal, in clip units, for a perspective set up for this rect: the main
     /// world view's only, never a preview's, a probe's, a snapshot's or a render frame's. False without.
