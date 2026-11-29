@@ -64,7 +64,10 @@ LLAgentListener::LLAgentListener(LLAgent &agent)
 {
     add("requestTeleport",
         "Teleport: [\"regionname\"], [\"x\"], [\"y\"], [\"z\"]\n"
-        "If [\"skip_confirmation\"] is true, use LLURLDispatcher rather than LLCommandDispatcher.",
+        // <Luminous>
+        "If [\"skip_confirmation\"] is true, teleport at once, as the map does;\n"
+        "otherwise act as a location link does.",
+        // </Luminous>
         &LLAgentListener::requestTeleport);
     add("requestSit",
         "[\"obj_uuid\"]: id of object to sit on, use this or [\"position\"] to indicate the sit target"
@@ -219,14 +222,26 @@ void LLAgentListener::requestTeleport(LLSD const & event_data) const
 {
     if(event_data["skip_confirmation"].asBoolean())
     {
-        LLSD params(LLSD::emptyArray());
-        params.append(event_data["regionname"]);
-        params.append(event_data["x"]);
-        params.append(event_data["y"]);
-        params.append(event_data["z"]);
-        LLCommandDispatcher::dispatch("teleport", params, LLSD(), LLGridManager::getInstance()->getGrid(), NULL, LLCommandHandler::NAV_TYPE_CLICKED, true);
-        // *TODO - lookup other LLCommandHandlers for "agent", "classified", "event", "group", "floater", "parcel", "login", login_refresh", "balance", "chat"
-        // should we just compose LLCommandHandler and LLDispatchListener?
+        // <Luminous> Teleports at once, as the map does: LLTeleportHandler's own "teleport" asks the
+        // map server for the region by name and sends the avatar to the region-local x, y, z there.
+        // (The "teleport" app command asks the user first, and with OpenSim support it takes its
+        // first token as the grid.)
+        const std::string region_name = event_data["regionname"].asString();
+        if (region_name.empty())
+        {
+            LL_WARNS("LLAgentListener") << "requestTeleport: no regionname" << LL_ENDL;
+            return;
+        }
+        LLSD params(llsd::map("op", "teleport", "regionname", region_name));
+        for (const char* axis : { "x", "y", "z" })
+        {
+            if (event_data.has(axis))
+            {
+                params[axis] = event_data[axis];
+            }
+        }
+        LLEventPumps::instance().obtain("LLTeleportHandler").post(params);
+        // </Luminous>
     }
     else
     {

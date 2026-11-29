@@ -14807,6 +14807,17 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <real>1.0</real>
   </map>
+  <key>LuminousLookBeforeStyle</key>
+    <map>
+      <key>Comment</key>
+      <string>The look as it was before the first Portraits style since the last Reset portraits, preset load or tab Reset of the look: the preset's settings, the sky and the view angle, with the style's name and when it was saved, for the Portraits tab's Reset portraits. Empty when there is none. Kept across a restart.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>LLSD</string>
+      <key>Value</key>
+      <string />
+  </map>
   <key>LuminousEnvTemplate</key>
     <map>
       <key>Comment</key>

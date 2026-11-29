@@ -236,6 +236,7 @@ Studio light is now called Terracotta.
 | Function (pump `UI`, op `call`) | Parameter | Does |
 |---|---|---|
 | `Luminous.ApplyStyle` | a style's name, as in the Portraits tab's Style menu | Applies it: frames the subject, shows its sky with the sun (and moon) placed from the camera, and sets the Scene, Tone, Colour and Effects tabs. |
+| `Luminous.ResetPortraits` | none | The Portraits tab's Reset portraits without its question: the look as it was before the first style (`LuminousLookBeforeStyle`), or as Luminous ships it when none was saved; then portraits of you, no print frame, and a paused scene goes again (`LuminousScenePaused` off). |
 | `Luminous.Frame` | `face`, `half`, `low`, `tilted`, `behind`, `sidelow` | Frames the subject, as the Frame menu does; a style's sun turns with the camera. |
 | `Luminous.PortraitSubject` | `me`, or an avatar's UUID | Whom styles and framings are of, as the Subject menu: you, or an avatar drawn within 64 m (the menu lists those within 30 m). One that is not there, or later leaves, goes back to you. The setting `LuminousPortraitSubject` holds the UUID (empty for you), not kept across a restart. |
 | `Luminous.PortraitViewAngle` | a view angle in radians | Changes the lens while keeping the subject the same size in the frame. |
@@ -299,7 +300,7 @@ Life's own snapshot of the view, without Luminous's render.
 
 | Pump | Op | Does |
 |---|---|---|
-| `LLAgent` | `requestTeleport` (`regionname`, `x`, `y`, `z`, optionally `skip_confirmation`) | Teleports, as a map or a location link does. |
+| `LLAgent` | `requestTeleport` (`regionname`, `x`, `y`, `z`, optionally `skip_confirmation`) | With `skip_confirmation` true, teleports at once, as the map does; without it, does what a location link does (by default the place's details open, with a Teleport button). `x`, `y`, `z` are metres in the region. |
 | `LLTeleportHandler` | `teleport` (`regionname`, `x`, `y`, `z`; without `regionname`, global coordinates) | The same, lower down. |
 | `LLAgent` | `startAutoPilot` (`target_global`, ...), `setAutoPilotTarget`, `stopAutoPilot`, `getAutoPilot` | Walks or flies you to a place. |
 | `LLAgent` | `startFollowPilot` (`leader_id` or `avatar_name`) | Follows an avatar. |
@@ -403,4 +404,4 @@ against its `getAPIs`.
 | `LLViewerWindow` | `saveSnapshot`, `requestReshape` (`w`, `h`: the window's layout size). |
 | `LLWindow` | Interface and input: `getPaths`, `getInfo`, `keyDown`, `keyUp`, `mouseDown`, `mouseUp`, `mouseMove`, `mouseScroll`, `pasteText`. |
 | `LuminousEnvironment` | Luminous's: `getSun`, `setSun`, `getSky`, `setSky`, `getWater`, `setWater`, `reset`. |
-| `UI` | `call`, `getValue`, `setSelectedByValue`. Luminous's functions for `call`: `Luminous.ApplyStyle`, `Luminous.Frame`, `Luminous.PortraitViewAngle`, `Luminous.PortraitViewAngleDefault`, `Luminous.ApplyPreset`, `Luminous.Environment`, `Luminous.RegionSky`, `Luminous.SaveShot`, `Luminous.GoToShot`, `Luminous.SaveSnapshot`, `Luminous.SaveHDRSnapshot`, `Luminous.Save16BitSnapshot`, `Luminous.SaveLargeSnapshot`, `Luminous.PreviewImage`, `Luminous.ResetSettings`, `Luminous.ResetLook`, `Luminous.ImportLUT`, `Luminous.SetUpForThisMac`. |
+| `UI` | `call`, `getValue`, `setSelectedByValue`. Luminous's functions for `call`: `Luminous.ApplyStyle`, `Luminous.ResetPortraits`, `Luminous.Frame`, `Luminous.PortraitViewAngle`, `Luminous.PortraitViewAngleDefault`, `Luminous.ApplyPreset`, `Luminous.Environment`, `Luminous.RegionSky`, `Luminous.SaveShot`, `Luminous.GoToShot`, `Luminous.SaveSnapshot`, `Luminous.SaveHDRSnapshot`, `Luminous.Save16BitSnapshot`, `Luminous.SaveLargeSnapshot`, `Luminous.PreviewImage`, `Luminous.ResetSettings`, `Luminous.ResetLook`, `Luminous.ImportLUT`, `Luminous.SetUpForThisMac`. |

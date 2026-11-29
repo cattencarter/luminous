@@ -651,6 +651,7 @@ LuminousFloater::LuminousFloater(const LLSD& key)
     mCommitCallbackRegistrar.add("Luminous.Preset.Delete", boost::bind(&LuminousFloater::onDeletePreset, this));
     mCommitCallbackRegistrar.add("Luminous.ShowTab", boost::bind(&LuminousFloater::onShowTab, this, _2));
     mCommitCallbackRegistrar.add("Luminous.ResetAll", boost::bind(&LuminousFloater::onResetAll, this));
+    mCommitCallbackRegistrar.add("Luminous.ResetPortraits", boost::bind(&LuminousFloater::onResetPortraits, this));
     // The Settings tab's Reset: its settings back to their defaults, then the ones that follow the Mac as the set-up
     // chooses them (a base chip keeps its smaller live shadow maps)
     mCommitCallbackRegistrar.add("Luminous.ResetSettingsForMac",
@@ -2086,7 +2087,14 @@ void LuminousFloater::draw()
         LLView* list = styles->findChild<LLView>("ComboBox");
         if ((!list || !list->getVisible()) && styles->getValue().asString() != selected)
         {
-            styles->setValue(selected);
+            if (selected.empty())
+            {
+                styles->clear(); // no style now (Reset portraits, or one that was not applied): the menu shows none
+            }
+            else
+            {
+                styles->setValue(selected);
+            }
         }
     }
     // Settings can change behind the window's back -- in preferences, by a
@@ -2274,15 +2282,65 @@ void LuminousFloater::onResetAll()
                     LL_WARNS("Luminous") << "Reset all: no " << name << " button" << LL_ENDL;
                 }
             }
-            // the Portraits tab has no Reset of its own: the frame (and 0.9.4's Insta print switch) and its line of
-            // text
+            // the Portraits tab's own, as Luminous ships it (its Reset goes back to the look before a style instead):
+            // of me again, no print frame (and 0.9.4's Insta print switch) or its line of text, and the view angle a
+            // style framed her with (CameraAngle, kept across a restart), as View > Zoom Default sets it
+            gSavedSettings.setString("LuminousPortraitSubject", std::string());
+            LuminousPhotoMode::portraitSubject();
             LuminousPhotoMode::resetSettings("LuminousPrintFrame,LuminousInstaPrint,LuminousInstaPrintText");
+            LuminousPhotoMode::resetViewAngle();
             self->refreshPrintFrame();
             self->refreshShapeButtons();
             LuminousOptimise::applyForThisMac();
             LL_INFOS("Luminous") << "Reset all: every tab back as Luminous ships it, set for this Mac" << LL_ENDL;
             LLNotificationsUtil::add("SystemMessageTip",
                 LLSD().with("MESSAGE", "Luminous's settings are back as Luminous ships them, set for this Mac."));
+        });
+}
+
+// The Portraits tab's Reset: after a yes, the look before the first style (its settings, sky and view angle), or as
+// Luminous ships it when none was saved; then the tab: of me again, no print frame. Saved presets, camera positions,
+// the Render tab and the Settings tab stay.
+void LuminousFloater::onResetPortraits()
+{
+    std::string style;
+    std::string saved_at;
+    const bool saved = LuminousPhotoMode::lookBeforeStyle(style, saved_at);
+    const std::string message =
+        saved ? "Put your look back as it was before " + style + (saved_at.empty() ? std::string() : " (" + saved_at + ")")
+                    + "?\n\nChanges you made to the look since then go too; choices Optimise made since then stay. "
+                      "Portraits are of you again, without a print frame, and a paused scene goes again. Your saved "
+                      "presets, camera positions and the Render and Settings tabs stay."
+              : std::string("No look was saved before a style here, so this puts the Scene, Tone, Colour and Effects tabs "
+                            "back as Luminous ships them, with the region's own sky and the usual view angle; "
+                            "Optimise's choices stay.\n\n"
+                            "Portraits are of you again, without a print frame, and a paused scene goes again. Your saved "
+                            "presets, camera positions and the Render and Settings tabs stay.");
+    LLHandle<LuminousFloater> handle = getDerivedHandle<LuminousFloater>();
+    LLNotificationsUtil::add("GenericAlertYesCancel", LLSD().with("MESSAGE", message), LLSD(),
+        [handle](const LLSD& notification, const LLSD& response)
+        {
+            if (LLNotificationsUtil::getSelectedOption(notification, response) != 0)
+            {
+                return;
+            }
+            std::string style;
+            std::string saved_at;
+            LuminousPhotoMode::lookBeforeStyle(style, saved_at);
+            using LuminousPhotoMode::PortraitsReset;
+            const PortraitsReset done = LuminousPhotoMode::resetPortraits();
+            if (LuminousFloater* self = handle.get())
+            {
+                self->refreshPrintFrame();
+                self->refreshShapeButtons();
+            }
+            const std::string message =
+                done == PortraitsReset::Shipped ? std::string("Your look is back as Luminous ships it.")
+                : done == PortraitsReset::Saved ? "Your look is back as it was before " + style + "."
+                                                : "Your look is back as it was before " + style
+                                                      + ", but its sky could not be shown here, so the region's own "
+                                                        "sky is back.";
+            LLNotificationsUtil::add("SystemMessageTip", LLSD().with("MESSAGE", message));
         });
 }
 

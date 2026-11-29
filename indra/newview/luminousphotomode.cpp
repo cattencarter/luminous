@@ -3843,12 +3843,20 @@ namespace LuminousPhotoMode
         shader.uniform3fv(s_bal_hi, 1, (const F32*)&params.balanceHighlights);
     }
 
+    namespace
+    {
+        // A tab's Reset that puts any of the look back ends what the Portraits tab's Reset would undo (with the styles,
+        // below).
+        void lookResetByHand(const std::vector<std::string>& names);
+        void forgetLookBeforeStyle(const char* why);
+    }
+
     void resetSettings(const std::string& names)
     {
         std::vector<std::string> list;
         LLStringUtil::getTokens(names, list, ",");
         HoldShaderRebuilds hold;
-        for (std::string name : list)
+        for (std::string& name : list)
         {
             LLStringUtil::trim(name);
             if (LLControlVariable* control = gSavedSettings.getControl(name))
@@ -3856,6 +3864,7 @@ namespace LuminousPhotoMode
                 control->resetToDefault(true);
             }
         }
+        lookResetByHand(list);
     }
 
     void resetLook()
@@ -3868,6 +3877,7 @@ namespace LuminousPhotoMode
                 control->resetToDefault(true);
             }
         }
+        forgetLookBeforeStyle("the look was reset");
     }
 
     namespace
@@ -4225,7 +4235,7 @@ namespace LuminousPhotoMode
         return names;
     }
 
-    void applyPresetEnvironment(const LLSD& preset); // below, with the environments
+    bool applyPresetEnvironment(const LLSD& preset); // below, with the environments
 
     bool applyPreset(const std::string& name)
     {
@@ -4234,6 +4244,8 @@ namespace LuminousPhotoMode
         {
             return false;
         }
+        // a look chosen by hand: the Portraits tab's Reset no longer goes back past it
+        forgetLookBeforeStyle("a preset was loaded");
         applySettings(preset);
         applyPresetEnvironment(preset);
         LL_INFOS("LuminousPhotoMode") << "Preset applied: " << name << LL_ENDL;
@@ -4937,18 +4949,22 @@ namespace LuminousPhotoMode
     }
 
     // The sky and the sun a preset saved with the Lighting tab; a preset
-    // without them leaves them as they are.
-    void applyPresetEnvironment(const LLSD& preset)
+    // without them leaves them as they are. False when the sky it names could
+    // not be shown (an inventory sky not found, an environment no longer
+    // shipped): then the sky is as it was.
+    bool applyPresetEnvironment(const LLSD& preset)
     {
         if (!preset.has("environment"))
         {
-            return;
+            return true;
         }
         const std::string sky = preset["environment"].asString();
         const F32 azimuth = (F32)preset["sun_azimuth"].asReal();
         const F32 elevation = (F32)preset["sun_elevation"].asReal();
+        bool whole_shown = true;
         if (preset["sky"].isMap())
         {
+            whole_shown = false;
             // the sky itself, as it showed (savePreset), sun and moon
             // included; the sun sliders follow it until moved
             if (LLSettingsSky::ptr_t saved = LLSettingsVOSky::buildSky(preset["sky"]))
@@ -4981,30 +4997,29 @@ namespace LuminousPhotoMode
                 sOwnSky = false;
                 gSavedSettings.setString("LuminousEnvTemplate", std::string());
                 followShownSun();
-                return;
+                return true;
             }
         }
         if (sky.rfind(INVENTORY_SKY, 0) == 0)
         {
-            applyInventorySky(sky, true, azimuth, elevation);
+            return applyInventorySky(sky, true, azimuth, elevation);
         }
-        else if (!sky.empty())
+        if (!sky.empty())
         {
             const F32 moon_azimuth = (F32)preset["moon_azimuth"].asReal();
             const F32 moon_elevation = (F32)preset["moon_elevation"].asReal();
             const bool moon = preset.has("moon_azimuth");
-            applyEnvironmentWithSun(sky, &azimuth, &elevation, moon ? &moon_azimuth : nullptr, moon ? &moon_elevation : nullptr);
+            return applyEnvironmentWithSun(sky, &azimuth, &elevation, moon ? &moon_azimuth : nullptr,
+                                           moon ? &moon_elevation : nullptr);
         }
-        else
+        applyEnvironment(std::string()); // the region's sky
+        if (preset["sun_moved"].asBoolean())
         {
-            applyEnvironment(std::string()); // the region's sky
-            if (preset["sun_moved"].asBoolean())
-            {
-                gSavedSettings.setF32("LuminousEnvSunAzimuth", azimuth);
-                gSavedSettings.setF32("LuminousEnvSunElevation", elevation);
-                moveEnvironmentSun();
-            }
+            gSavedSettings.setF32("LuminousEnvSunAzimuth", azimuth);
+            gSavedSettings.setF32("LuminousEnvSunElevation", elevation);
+            moveEnvironmentSun();
         }
+        return whole_shown; // the region's own sky; false when it stands in for a whole sky that could not be built
     }
 
     bool keepingProbes()
@@ -5634,6 +5649,176 @@ namespace LuminousPhotoMode
         }
     }
 
+    namespace
+    {
+        // The look as a preset holds it: PRESET_SETTINGS, the sky and the sun as the Lighting tab shows them, a style's
+        // moon. A sky the menu does not name goes in whole, as it shows: a personal sky Second Life kept from the last
+        // session (Luminous's choice is not kept across a restart) or set elsewhere, which by name would load as the
+        // region's sky. The region's own sky, its sun not moved, goes in whole only when whole_region_sky: a preset
+        // wants it as it was, since the region's day goes on and would bring another sky, sun and moon by the time the
+        // preset loads; the look before a style wants the region's own again, live.
+        LLSD lookNow(bool whole_region_sky)
+        {
+            LLSD look;
+            for (const char* setting : PRESET_SETTINGS)
+            {
+                if (LLControlVariable* control = gSavedSettings.getControl(setting))
+                {
+                    look[setting] = control->getValue();
+                }
+            }
+            look["environment"] = gSavedSettings.getString("LuminousEnvTemplate");
+            look["sun_azimuth"] = gSavedSettings.getF32("LuminousEnvSunAzimuth");
+            look["sun_elevation"] = gSavedSettings.getF32("LuminousEnvSunElevation");
+            look["sun_moved"] = sOwnSky; // the region's sky with its sun moved
+            if (sMoonPlaced)
+            {
+                // a style's moon, placed for its camera
+                look["moon_azimuth"] = sMoonAzimuth;
+                look["moon_elevation"] = sMoonElevation;
+            }
+            LLEnvironment& environment = LLEnvironment::instance();
+            if (gSavedSettings.getString("LuminousEnvTemplate").empty() && environment.getCurrentEnvironmentInstance()
+                && (whole_region_sky || environment.getSelectedEnvironment() == LLEnvironment::ENV_LOCAL))
+            {
+                if (LLSettingsSky::ptr_t sky = environment.getCurrentSky())
+                {
+                    look["sky"] = sky->getSettings();
+                }
+            }
+            return look;
+        }
+
+        // The look before a style: saved at the first style since the last Portraits Reset, preset load or tab Reset
+        // of the look, in a setting kept across a restart (LuminousLookBeforeStyle), so that the Portraits tab's Reset
+        // still finds it after a relog, and with the settings file it belongs to. Later styles leave it.
+        const char* const LOOK_BEFORE_STYLE = "LuminousLookBeforeStyle";
+
+        bool readLookBeforeStyle(LLSD& look)
+        {
+            look = gSavedSettings.getLLSD(LOOK_BEFORE_STYLE);
+            return look.isMap() && look.has("environment");
+        }
+
+        // Optimise's choices (an effect live or for renders only) are the Mac's speed, not the look: the Portraits
+        // Reset puts one back only while it is still as the last style left it.
+        bool optimiseChoice(const char* setting)
+        {
+            return LLStringUtil::endsWith(std::string(setting), "RenderOnly");
+        }
+
+        // A style also frames her with its own view angle (frameAvatar sets CameraAngle, which is kept across a
+        // restart and which a preset does not hold), so the look before it keeps the view angle too.
+        void saveLookBeforeStyle(const std::string& style)
+        {
+            LLSD look;
+            if (readLookBeforeStyle(look))
+            {
+                return;
+            }
+            look = lookNow(false);
+            if (!gSavedSettings.getString("LuminousStyle").empty())
+            {
+                // An earlier style's sky still shows (a tab's Reset forgot the look before it, not its sky): the
+                // look before this one has the region's own sky, not that style's
+                look["environment"] = std::string();
+                look["sun_moved"] = false;
+                look.erase("sky");
+                look.erase("moon_azimuth");
+                look.erase("moon_elevation");
+            }
+            // While paused a framing or the View angle slider changes the angle only for the pause, which gives the
+            // one before it back when it ends: that one is the look's
+            look["camera_angle"] = sPauseViewSaved ? sCameraAngleBeforePause : gSavedSettings.getF32("CameraAngle");
+            look["style"] = style;
+            const time_t now = time(nullptr);
+            char when[64] = {};
+            if (const struct tm* local = std::localtime(&now))
+            {
+                std::strftime(when, sizeof(when), "%e %b, %H:%M", local);
+            }
+            std::string saved_at(when);
+            LLStringUtil::trim(saved_at);
+            look["saved_at"] = saved_at;
+            gSavedSettings.setLLSD(LOOK_BEFORE_STYLE, look);
+            LL_INFOS("LuminousPhotoMode") << "Look before the style saved: before " << style << LL_ENDL;
+        }
+
+        // After each style: Optimise's choices as the style left them (optimiseChoice)
+        void noteStyleLeft()
+        {
+            LLSD look;
+            if (!readLookBeforeStyle(look))
+            {
+                return;
+            }
+            LLSD left = LLSD::emptyMap();
+            for (const char* setting : PRESET_SETTINGS)
+            {
+                LLControlVariable* control = optimiseChoice(setting) ? gSavedSettings.getControl(setting).get() : nullptr;
+                if (control)
+                {
+                    left[setting] = control->getValue();
+                }
+            }
+            look["style_left"] = left;
+            gSavedSettings.setLLSD(LOOK_BEFORE_STYLE, look);
+        }
+
+        void forgetLookBeforeStyle(const char* why)
+        {
+            LLSD look;
+            if (readLookBeforeStyle(look))
+            {
+                if (LLControlVariable* control = gSavedSettings.getControl(LOOK_BEFORE_STYLE))
+                {
+                    control->resetToDefault(true); // as shipped, so it is not listed as a changed setting
+                }
+                LL_INFOS("LuminousPhotoMode") << "Look before the style forgotten: " << why << LL_ENDL;
+            }
+        }
+
+        void lookResetByHand(const std::vector<std::string>& names)
+        {
+            for (const std::string& name : names)
+            {
+                for (const char* setting : PRESET_SETTINGS)
+                {
+                    if (name == setting)
+                    {
+                        forgetLookBeforeStyle("a tab's Reset put the look back");
+                        return;
+                    }
+                }
+            }
+        }
+
+        // The camera's view angle again: kept framed while paused, as the Portraits tab's slider does; else, or where
+        // that slider would not move it (mouselook, the joystick's camera), set as View > Zoom Default sets it. While
+        // paused, also the angle the pause gives back when it ends.
+        void restoreViewAngle(F32 angle)
+        {
+            setPortraitViewAngle(angle);
+            LLViewerCamera* camera = LLViewerCamera::getInstance();
+            if (fabsf(camera->getDefaultFOV() - angle) > 0.0001f)
+            {
+                camera->setDefaultFOV(angle);
+                gSavedSettings.setF32("CameraAngle", camera->getDefaultFOV());
+            }
+            if (sPauseViewSaved)
+            {
+                sViewBeforePause = camera->getDefaultFOV();
+                sCameraAngleBeforePause = camera->getDefaultFOV();
+            }
+        }
+    }
+
+    void resetViewAngle()
+    {
+        LLControlVariable* angle = gSavedSettings.getControl("CameraAngle");
+        restoreViewAngle(angle ? (F32)angle->getDefault().asReal() : DEFAULT_PORTRAIT_VIEW_ANGLE);
+    }
+
     bool applyStyle(const std::string& name)
     {
         if (!scenePaused())
@@ -5654,6 +5839,8 @@ namespace LuminousPhotoMode
             LL_WARNS("LuminousPhotoMode") << "Style not read: " << path << LL_ENDL;
             return false;
         }
+        // The look as it is, before the first style, for the Portraits tab's Reset
+        saveLookBeforeStyle(name);
         // The camera first: the sun is placed for where it looks from.
         LLVector3 view = LLViewerCamera::getInstance()->getAtAxis();
         if (doc.has("camera"))
@@ -5690,9 +5877,94 @@ namespace LuminousPhotoMode
         {
             applySettings(doc["settings"]);
         }
+        noteStyleLeft();
         gSavedSettings.setString("LuminousStyle", name);
         LL_INFOS("LuminousPhotoMode") << "Style applied: " << name << LL_ENDL;
         return true;
+    }
+
+    bool lookBeforeStyle(std::string& style, std::string& saved_at)
+    {
+        LLSD look;
+        if (!readLookBeforeStyle(look))
+        {
+            return false;
+        }
+        style = look["style"].asString();
+        saved_at = look["saved_at"].asString();
+        return true;
+    }
+
+    PortraitsReset resetPortraits()
+    {
+        LuminousMetal::resetTemporalHistory(); // the light and the look change at once
+        HoldShaderRebuilds hold;
+        LLSD look;
+        const bool saved = readLookBeforeStyle(look);
+        bool sky_back = true;
+        if (saved)
+        {
+            // Optimise's choices made since the last style stay (optimiseChoice)
+            const LLSD& left = look["style_left"];
+            for (const char* setting : PRESET_SETTINGS)
+            {
+                LLControlVariable* control = optimiseChoice(setting) && left.has(setting)
+                                                 ? gSavedSettings.getControl(setting).get()
+                                                 : nullptr;
+                if (control && !llsd_equals(control->getValue(), left[setting]))
+                {
+                    look[setting] = control->getValue();
+                }
+            }
+            applySettings(look);
+            sky_back = applyPresetEnvironment(look);
+            if (!sky_back)
+            {
+                LL_WARNS("LuminousPhotoMode") << "Portraits reset: the sky saved (" << look["environment"].asString()
+                                              << ") could not be shown; the region's own instead" << LL_ENDL;
+                applyEnvironment(std::string());
+            }
+        }
+        else
+        {
+            // no look saved (a style chosen before 0.9.5): as Luminous ships it, with the region's sky; Optimise's
+            // choices stay as they are (optimiseChoice)
+            for (const char* setting : PRESET_SETTINGS)
+            {
+                LLControlVariable* control = optimiseChoice(setting) ? nullptr : gSavedSettings.getControl(setting).get();
+                if (control)
+                {
+                    control->resetToDefault(true);
+                }
+            }
+            applyEnvironment(std::string());
+        }
+        if (saved && look.has("camera_angle"))
+        {
+            restoreViewAngle((F32)look["camera_angle"].asReal());
+        }
+        else
+        {
+            resetViewAngle();
+        }
+        // Portraits are done: a paused scene goes again (a style and a framing need the pause), with the view angle
+        // just put back, which the pause gives back as it ends (restoreViewAngle)
+        const bool was_paused = gSavedSettings.getBOOL("LuminousScenePaused");
+        if (was_paused)
+        {
+            gSavedSettings.setBOOL("LuminousScenePaused", false);
+        }
+        // The tab itself: of me again, and no print frame
+        gSavedSettings.setString("LuminousPortraitSubject", std::string());
+        portraitSubject();
+        resetSettings("LuminousPrintFrame,LuminousInstaPrint,LuminousInstaPrintText");
+        gSavedSettings.setString("LuminousStyle", std::string());
+        forgetLookBeforeStyle("the Portraits tab's Reset");
+        LL_INFOS("LuminousPhotoMode") << "Portraits reset: "
+                                      << (saved ? "the look before " + look["style"].asString()
+                                                : std::string("no look saved, as Luminous ships it"))
+                                      << (was_paused ? "; the scene going again" : "") << LL_ENDL;
+        return !saved ? PortraitsReset::Shipped : sky_back ? PortraitsReset::Saved : PortraitsReset::SavedRegionSky;
     }
 
     bool savePreset(const std::string& name)
@@ -5701,41 +5973,9 @@ namespace LuminousPhotoMode
         {
             return false;
         }
-        LLSD preset = llsd::map("name", name);
-        for (const char* setting : PRESET_SETTINGS)
-        {
-            if (LLControlVariable* control = gSavedSettings.getControl(setting))
-            {
-                preset[setting] = control->getValue();
-            }
-        }
-        // The sky and the sun as the Lighting tab shows them, so that the
-        // preset loads as it looked when saved
-        preset["environment"] = gSavedSettings.getString("LuminousEnvTemplate");
-        preset["sun_azimuth"] = gSavedSettings.getF32("LuminousEnvSunAzimuth");
-        preset["sun_elevation"] = gSavedSettings.getF32("LuminousEnvSunElevation");
-        preset["sun_moved"] = sOwnSky; // the region's sky with its sun moved
-        if (sMoonPlaced)
-        {
-            // a style's moon, placed for its camera
-            preset["moon_azimuth"] = sMoonAzimuth;
-            preset["moon_elevation"] = sMoonElevation;
-        }
-        // Any sky the menu does not name goes in whole, as it shows: a
-        // personal sky Second Life kept from the last session (Luminous's
-        // choice is not kept across a restart) or set elsewhere, which by
-        // name would load as the region's sky; and the region's own, its
-        // sun moved or not, since the region's day goes on and would bring
-        // another sky, sun and moon by the time the preset loads.
-        LLEnvironment& environment = LLEnvironment::instance();
-        if (gSavedSettings.getString("LuminousEnvTemplate").empty()
-            && environment.getCurrentEnvironmentInstance())
-        {
-            if (LLSettingsSky::ptr_t sky = environment.getCurrentSky())
-            {
-                preset["sky"] = sky->getSettings();
-            }
-        }
+        // The look as it shows, so that the preset loads as it looked when saved
+        LLSD preset = lookNow(true);
+        preset["name"] = name;
         const std::string folder = presetsFolder();
         if (!LLFile::isdir(folder))
         {
@@ -6599,6 +6839,9 @@ namespace LuminousPhotoMode
             });
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.ResetLook",
             [](LLUICtrl*, const LLSD&) { resetLook(); });
+        // The Portraits tab's Reset without its question, for LEAP (the sidebar's button asks first)
+        LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.ResetPortraits",
+            [](LLUICtrl*, const LLSD&) { resetPortraits(); });
         // A tab's Defaults button: the settings named in its parameter,
         // comma-separated, back to their defaults.
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.ResetSettings",

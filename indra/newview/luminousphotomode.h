@@ -545,6 +545,22 @@ namespace LuminousPhotoMode
     /// settings (complete), and a framing of her.
     std::vector<std::string> styleNames();
     bool applyStyle(const std::string& name);
+    /// The look before a style: saved at the first style since the last
+    /// Portraits Reset, preset load or tab Reset of the look (the setting
+    /// LuminousLookBeforeStyle, so it outlives a relog). Whether there is one, with
+    /// that style's name and when it was saved ("28 Nov, 21:40").
+    bool lookBeforeStyle(std::string& style, std::string& saved_at);
+    /// The Portraits tab's Reset: the look before the first style (its
+    /// settings, sky and view angle; Optimise's choices made since the last
+    /// style stay), or, with none saved, the look as Luminous ships it with
+    /// the region's own sky; then the tab itself: of me again, no print
+    /// frame. Saved: the saved look came back; SavedRegionSky: it did, but
+    /// its sky could not be shown, so the region's own shows.
+    enum class PortraitsReset { Shipped, Saved, SavedRegionSky };
+    PortraitsReset resetPortraits();
+    /// The camera's view angle as Luminous ships it (View > Zoom Default),
+    /// also the one a pause gives back when it ends.
+    void resetViewAngle();
     /// The camera framed on the subject from its skeleton: [framing] face,
     /// half, low, tilted, behind or sidelow; [around] and [pitch] in degrees
     /// change it. view_direction, if given, gets where it looks.

@@ -128,6 +128,7 @@ private:
     void onDeletePreset();
     void onShowTab(const LLSD& tab);
     void onResetAll();
+    void onResetPortraits();
     void onEffectMode(size_t index);
     void refreshCapture();
     void fitTabs();

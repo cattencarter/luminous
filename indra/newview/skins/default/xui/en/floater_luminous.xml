@@ -5597,6 +5597,19 @@
 				</panel>
 			</scroll_container>
 			<button
+			 follows="left|bottom"
+			 height="22"
+			 label="Reset portraits"
+			 layout="topleft"
+			 left="10"
+			 name="styles_reset"
+			 tool_tip="Put your look back as it was before your first style (the light, sky, colour, tone, effects and view angle), or as Luminous ships it if none was saved, and this tab back to portraits of you without a print frame; a paused scene goes again. Optimise's choices stay."
+			 top="655"
+			 width="118">
+				<button.commit_callback
+				 function="Luminous.ResetPortraits" />
+			</button>
+			<button
 			 control_name="LuminousScenePaused"
 			 follows="left|bottom"
 			 height="22"
