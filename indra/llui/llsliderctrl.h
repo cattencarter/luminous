@@ -109,6 +109,7 @@ public:
     // <Luminous> the bar's detent and the value a double click on it puts
     // back (LLSlider); both off unless set
     void            setDetent(F32 value, S32 pixels) { mSlider->setDetent(value, pixels); }
+    void            setDetents(const std::vector<F32>& values, S32 pixels) { mSlider->setDetents(values, pixels); } // <Luminous/>
     void            setResetValue(F32 value) { mSlider->setResetValue(value); }
     // </Luminous>
 

@@ -340,6 +340,13 @@ void sceneMapDrawn(LLRenderTarget* scene, bool wanted);
 /// there is none, and on OpenGL. Photo mode's reflections read it in the scene map's place.
 LL::RHI::Texture* sceneMipChain(LLRenderTarget* scene);
 
+/// Main thread, Metal, after the whole view's scene map kept for a render in pieces was drawn
+/// (LuminousHDRSnapshot::wholeSceneMap): with wanted, its levels made in place by compute, when it has its own
+/// (TMG_MANUAL); a null scene forgets it. wholeSceneMipChain: that map's texture with its levels made, else null
+/// (and on OpenGL). Neither touches the scene map's own chain above.
+void wholeSceneMapDrawn(LLRenderTarget* scene, bool wanted);
+LL::RHI::Texture* wholeSceneMipChain(LLRenderTarget* scene);
+
 /// The Metal renderer runs; false on OpenGL.
 bool metal();
 

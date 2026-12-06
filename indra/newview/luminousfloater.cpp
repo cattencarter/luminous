@@ -58,13 +58,17 @@
 #include "llrender2dutils.h"
 #include "llsliderctrl.h"
 #include "llviewercamera.h"
+#include "llviewerjoystick.h"
 #include "luminousphotomode.h"
 #include "llavatarnamecache.h"
+#include "rlvactions.h"
 #include "lltrans.h"
 #include "llvoavatar.h"
 #include "luminousmetal.h"
 #include "luminousoptimise.h"
+#include "luminousrtlife.h"
 #include "llagent.h"
+#include "llagentcamera.h"
 #include "llagentbenefits.h"
 #include "llagentui.h"
 #include "llcheckboxctrl.h"
@@ -416,6 +420,9 @@ namespace
     const char* const TABS[] = { "luminous_light", "luminous_look", "luminous_colour",
                                  "luminous_lens", "luminous_snapshot", "luminous_styles", "luminous_presets", "luminous_graphics" };
 
+    // Print frame's menus: the Render tab's and the Portraits tab's, one setting (LuminousPrintFrame).
+    const char* const PRINT_FRAME_MENUS[] = { "render_print_frame", "print_frame" };
+
     // What each snapshot format is, in the format menu's tooltip, by the
     // setting's value.
     const char* const FORMAT_TEXT[] = {
@@ -634,6 +641,11 @@ private:
     S32 mHover = -2; // -1 is the switch
 };
 
+namespace
+{
+    void setUpLensSliders(LLView* root); // the Lens's notches and the Aperture's full stops
+}
+
 LuminousFloater::LuminousFloater(const LLSD& key)
     : LLFloater(key)
 {
@@ -642,6 +654,10 @@ LuminousFloater::LuminousFloater(const LLSD& key)
     mCommitCallbackRegistrar.add("Luminous.Master", boost::bind(&LuminousFloater::onMaster, this, _2));
     mCommitCallbackRegistrar.add("Luminous.LogSlider", boost::bind(&LuminousFloater::onLogSlider, this, _2));
     mCommitCallbackRegistrar.add("Luminous.VectorSlider", boost::bind(&LuminousFloater::onVectorSlider, this, _2));
+    mCommitCallbackRegistrar.add("Luminous.LensSlider", boost::bind(&LuminousFloater::onLensSlider, this, _1));
+    mCommitCallbackRegistrar.add("Luminous.LensText", boost::bind(&LuminousFloater::onLensText, this, _1));
+    mCommitCallbackRegistrar.add("Luminous.Aperture", boost::bind(&LuminousFloater::onAperture, this, _2));
+    mCommitCallbackRegistrar.add("Luminous.MaxBlur", boost::bind(&LuminousFloater::onMaxBlur, this));
     mCommitCallbackRegistrar.add("Luminous.HSL.Change", boost::bind(&LuminousFloater::onHSLChanged, this));
     mCommitCallbackRegistrar.add("Luminous.Shot.Save", boost::bind(&LuminousFloater::onSaveShot, this));
     mCommitCallbackRegistrar.add("Luminous.Shot.Go", boost::bind(&LuminousFloater::onGoToShot, this));
@@ -700,6 +716,21 @@ void LuminousFloater::refreshShapeButtons()
             shape->setValue(LLSD(shown)); // shown only: the setting is written on the user's own choice
         }
         shape->setEnabled(forced < 0);
+        // Greyed by a frame, the menu and its label say which frame gives the shape; their own words otherwise
+        static const std::string own_tip = shape->getToolTip();
+        const std::string tip = forced >= 0
+            ? llformat("%s, the print frame, gives the picture its shape. "
+                       "Choose None under Print frame to use a shape of your own.",
+                       LuminousPrintFrames::name(LuminousHDRSnapshot::printFrame()))
+            : own_tip;
+        if (shape->getToolTip() != tip)
+        {
+            shape->setToolTip(tip);
+            if (LLView* label = findChild<LLView>("snapshot_shape_label"))
+            {
+                label->setToolTip(tip);
+            }
+        }
     }
 }
 
@@ -729,19 +760,25 @@ void LuminousFloater::refreshCustomSize(bool typing_too)
 
 void LuminousFloater::refreshPrintFrame()
 {
-    // the frame a render is laid in, as LuminousHDRSnapshot takes it (0.9.4's Insta print switch included); the line
-    // of text usable while the frame writes it
+    // the frame a render is laid in, as LuminousHDRSnapshot takes it (0.9.4's Insta print switch included), in the
+    // Print frame menus of the Render and Portraits tabs; the line of text usable while the frame writes it
     const U32 frame = LuminousHDRSnapshot::printFrame();
-    if (LLComboBox* frames = findChild<LLComboBox>("print_frame"))
+    for (const char* name : PRINT_FRAME_MENUS)
     {
-        if ((U32)frames->getValue().asInteger() != frame)
+        if (LLComboBox* frames = findChild<LLComboBox>(name))
         {
-            frames->setValue(LLSD((S32)frame));
+            if ((U32)frames->getValue().asInteger() != frame)
+            {
+                frames->setValue(LLSD((S32)frame));
+            }
         }
     }
-    if (LLUICtrl* text = findChild<LLUICtrl>("insta_print_text"))
+    for (const char* name : { "render_insta_print_text", "insta_print_text" })
     {
-        text->setEnabled(LuminousPrintFrames::writesText(frame));
+        if (LLUICtrl* text = findChild<LLUICtrl>(name))
+        {
+            text->setEnabled(LuminousPrintFrames::writesText(frame));
+        }
     }
 }
 
@@ -830,8 +867,30 @@ bool LuminousFloater::postBuild()
     // An amount that runs both ways, 0 off -- lens distortion, clarity --
     // catches at 0 with the other sliders even about 0 (setUpSliders).
     setUpSliders(this);
+    setUpLensSliders(this);
+    refreshLens();
     refreshEffectSwitches();
     refreshCapture();
+    // The Lighting tab's direction and height sliders move the sun or the moon: a click on either button picks it (the
+    // sliders shown follow the setting, by their visibility controls); a sky chosen picks the one lighting it.
+    for (const char* name : { "env_pick_sun", "env_pick_moon" })
+    {
+        if (LLButton* button = findChild<LLButton>(name))
+        {
+            const bool moon = std::string(name) == "env_pick_moon";
+            button->setCommitCallback([this, moon](LLUICtrl*, const LLSD&)
+            {
+                gSavedSettings.setBOOL("LuminousEnvMoonMode", moon);
+                if (moon)
+                {
+                    LuminousPhotoMode::followShownMoon(true); // the moon's sliders where it is now
+                }
+                mMoonShown = -1;
+                refreshSunMoonButtons();
+            });
+        }
+    }
+    refreshSunMoonButtons();
     // the picture's shape lying or standing (refreshed with the size below)
     for (const char* name : { "snapshot_landscape", "snapshot_portrait" })
     {
@@ -858,20 +917,24 @@ bool LuminousFloater::postBuild()
         }
     }
     refreshShapeButtons();
-    // The Portraits tab's Frame (LuminousPrintFrame; it speaks for 0.9.4's Insta print switch too, cleared once a
-    // frame is chosen here): a frame of a shape of its own gives the picture that shape, so the Render tab's shape
-    // and size follow at once
-    if (LLComboBox* frames = findChild<LLComboBox>("print_frame"))
+    // Print frame, on the Render and Portraits tabs (LuminousPrintFrame; it speaks for 0.9.4's Insta print switch
+    // too, cleared once a frame is chosen here): a frame of a shape of its own gives the picture that shape, so the
+    // Render tab's shape and size follow at once, and the other tab's menu with them
+    for (const char* name : PRINT_FRAME_MENUS)
     {
-        frames->setCommitCallback([this](LLUICtrl* menu, const LLSD&)
+        if (LLComboBox* frames = findChild<LLComboBox>(name))
         {
-            const S32 chosen = llclamp((S32)menu->getValue().asInteger(), 0, (S32)LuminousPrintFrames::FRAME_COUNT - 1);
-            gSavedSettings.setU32("LuminousPrintFrame", (U32)chosen);
-            gSavedSettings.setBOOL("LuminousInstaPrint", false);
-            refreshPrintFrame();
-            refreshShapeButtons();
-            refreshCustomSize(true);
-        });
+            frames->setCommitCallback([this](LLUICtrl* menu, const LLSD&)
+            {
+                const S32 chosen =
+                    llclamp((S32)menu->getValue().asInteger(), 0, (S32)LuminousPrintFrames::FRAME_COUNT - 1);
+                gSavedSettings.setU32("LuminousPrintFrame", (U32)chosen);
+                gSavedSettings.setBOOL("LuminousInstaPrint", false);
+                refreshPrintFrame();
+                refreshShapeButtons();
+                refreshCustomSize(true);
+            });
+        }
     }
     refreshPrintFrame();
     // Custom's width and height, each up to what this GPU renders in one piece
@@ -928,6 +991,7 @@ bool LuminousFloater::postBuild()
         }
     }
     fitTabs();
+    refreshRTReflections(); // greyed from the start where this Mac cannot trace
 
     // The sidebar: the box with the tabs' content on the left, the column on
     // the right. The floater draws nothing itself; the box and the column do.
@@ -1213,9 +1277,8 @@ namespace
             { "LuminousPhotoAORadius",   0.25f, 0.5f, 1.f },
             { "LuminousPhotoAOStrength", 0.7f,  1.f,  1.6f },
         } },
-        // Lens: from a deep focus to a shallow one.
+        // Lens: from a deep focus to a shallow one. The aperture goes on real stops (onMaster), Maximum blur as before.
         { "DoF", "LuminousPhotoDoFBlur", 0.f, 1.f, {
-            { "CameraFNumber", 16.f, 5.6f, 1.4f },
             { "CameraMaxCoF",  5.f,  15.f, 40.f },
         } },
         // Colour.
@@ -1313,6 +1376,90 @@ namespace
     // catches there: from either side, 0 in a drag without hunting for it.
     constexpr S32 SLIDER_DETENT_PIXELS = 3;
 
+    // The Lens slider: its position, 0 to 1, on a logarithmic scale from 10 to 270 mm, and the notches it catches at.
+    constexpr F32 LENS_SHORTEST = 10.f;
+    constexpr F32 LENS_LONGEST = 270.f;
+    constexpr F32 LENS_NOTCHES[] = { 16.f, 24.f, 35.f, 50.f, 85.f, 100.f, 135.f, 200.f };
+
+    F32 lensPosition(F32 mm)
+    {
+        return llclamp(logf(mm / LENS_SHORTEST) / logf(LENS_LONGEST / LENS_SHORTEST), 0.f, 1.f);
+    }
+
+    F32 lensAt(F32 position)
+    {
+        return LENS_SHORTEST * powf(LENS_LONGEST / LENS_SHORTEST, llclamp(position, 0.f, 1.f));
+    }
+
+    // The Aperture slider: thirds of a stop from f/1 (6 log2 N); a third is about three pixels along it, so its full
+    // stops catch over a shorter reach than other detents.
+    constexpr S32 APERTURE_DETENT_PIXELS = 1;
+
+    F32 aperturePosition(F32 fnumber)
+    {
+        return 6.f * log2f(llmax(fnumber, 0.01f));
+    }
+
+    // The Lens's two rows, on Portraits and on Effects > Focus: one setting (the camera's view), so they always show
+    // the same and do the same.
+    struct LensRow
+    {
+        const char* slider;
+        const char* text;
+        const char* reset; // its D button
+    };
+    constexpr LensRow LENS_ROWS[] = {
+        { "portrait_lens", "portrait_lens_value", "portrait_view_default" },
+        { "effects_lens", "effects_lens_value", "effects_lens_default" },
+    };
+
+    // The Lens catches at its notches, the Aperture at the full stops; a double click gives the D button's lens and
+    // the shipped f-number.
+    void setUpLensSliders(LLView* root)
+    {
+        std::vector<F32> notches;
+        for (F32 mm : LENS_NOTCHES)
+        {
+            notches.push_back(lensPosition(mm));
+        }
+        for (const LensRow& row : LENS_ROWS)
+        {
+            if (LLSliderCtrl* lens = root->findChild<LLSliderCtrl>(row.slider))
+            {
+                lens->setDetents(notches, SLIDER_DETENT_PIXELS);
+                lens->setResetValue(lensPosition(LuminousPhotoMode::lensMillimetres(LuminousPhotoMode::defaultLensView())));
+            }
+        }
+        if (LLSliderCtrl* aperture = root->findChild<LLSliderCtrl>("dof_fnumber"))
+        {
+            std::vector<F32> stops;
+            for (S32 third = 3; third <= LuminousPhotoMode::APERTURE_SLOWEST_THIRD; third += 3)
+            {
+                stops.push_back((F32)third); // f/1.4, 2, 2.8 ... 22, 32
+            }
+            aperture->setDetents(stops, APERTURE_DETENT_PIXELS);
+            if (LLControlVariable* control = gSavedSettings.getControl("CameraFNumber"))
+            {
+                aperture->setResetValue(aperturePosition(LuminousPhotoMode::apertureScale() * (F32)control->getDefault().asReal()));
+            }
+        }
+    }
+
+    // Maximum blur: its slider's right end is Off.
+    constexpr F32 MAX_BLUR_SLIDER_MOST = 60.f;
+
+    // What the Lens and Aperture fields show (refreshLens): a Return in a field still showing it changes nothing, so
+    // the rounded text never replaces the value behind it
+    std::string lensShown()
+    {
+        return llformat("%d mm", (S32)ll_round(LuminousPhotoMode::lensMillimetres(LLViewerCamera::getInstance()->getView())));
+    }
+
+    std::string apertureShown()
+    {
+        return "f/" + LuminousPhotoMode::fNumberText(LuminousPhotoMode::realFNumber());
+    }
+
     // Sliders whose neutral value is 1, not 0: they catch at 1 the same way.
     const std::string SLIDERS_NEUTRAL_AT_ONE[] = { "look_contrast", "look_saturation" };
 
@@ -1385,6 +1532,15 @@ void LuminousFloater::setUpSliders(LLView* root)
 
 void LuminousFloater::onMaster(const LLSD& which)
 {
+    // Depth of field on real stops: the aperture from f/16 to f/1.4, at the third stop nearest; Maximum blur follows
+    // as before (MASTERS)
+    if (which.asString() == "DoF")
+    {
+        const F32 v = llclamp(gSavedSettings.getF32("LuminousPhotoDoFBlur"), 0.f, 1.f);
+        const F32 deep = aperturePosition(16.f);
+        const F32 shallow = aperturePosition(1.4f);
+        LuminousPhotoMode::setRealFNumber(LuminousPhotoMode::apertureThirdStop(ll_round(lerp(deep, shallow, v))));
+    }
     for (const Master& master : MASTERS)
     {
         if (which.asString() != master.name)
@@ -1437,6 +1593,154 @@ void LuminousFloater::onVectorSlider(const LLSD& which)
             LLVector3 value = gSavedSettings.getVector3(v.setting);
             value.mV[v.component] = slider->getValueF32();
             gSavedSettings.setVector3(v.setting, value);
+        }
+    }
+}
+
+void LuminousFloater::onLensSlider(LLUICtrl* ctrl)
+{
+    // the row's own slider, the one that committed: the other row's still shows the lens from before
+    if (LLSliderCtrl* slider = dynamic_cast<LLSliderCtrl*>(ctrl))
+    {
+        // to the tenth of a millimetre, so a notch is its lens exactly
+        const F32 mm = ll_round(lensAt(slider->getValueF32()), 0.1f);
+        LuminousPhotoMode::setLens(LuminousPhotoMode::lensViewAngle(mm));
+    }
+    refreshLens();
+}
+
+void LuminousFloater::onLensText(LLUICtrl* ctrl)
+{
+    if (LLLineEditor* text = dynamic_cast<LLLineEditor*>(ctrl))
+    {
+        const F32 mm = (F32)atof(text->getText().c_str());
+        if (mm > 0.f && text->getText() != lensShown())
+        {
+            LuminousPhotoMode::setLens(LuminousPhotoMode::lensViewAngle(llclamp(mm, LENS_SHORTEST, LENS_LONGEST)));
+        }
+        text->setText(lensShown());
+    }
+    refreshLens();
+}
+
+void LuminousFloater::onAperture(const LLSD& which)
+{
+    if (which.asString() == "text")
+    {
+        if (LLLineEditor* text = findChild<LLLineEditor>("dof_fnumber_value"))
+        {
+            if (text->getText() == apertureShown())
+            {
+                refreshLens();
+                return;
+            }
+            std::string typed = text->getText();
+            LLStringUtil::toLower(typed);
+            LLStringUtil::replaceString(typed, "f/", "");
+            LLStringUtil::replaceString(typed, "f", "");
+            const F32 fnumber = (F32)atof(typed.c_str());
+            if (fnumber > 0.f)
+            {
+                LuminousPhotoMode::setRealFNumber(llclamp(fnumber, 0.1f, 64.f));
+            }
+            text->setText(apertureShown());
+        }
+    }
+    else if (LLSliderCtrl* slider = findChild<LLSliderCtrl>("dof_fnumber"))
+    {
+        // At the shipped f-number's own place, where a double click puts the slider, that f-number itself; else the
+        // f-number marked on a lens at that third of a stop
+        LLControlVariable* control = gSavedSettings.getControl("CameraFNumber");
+        const F32 shipped = control ? (F32)control->getDefault().asReal() : 9.f;
+        const F32 position = slider->getValueF32();
+        if (position == aperturePosition(LuminousPhotoMode::apertureScale() * shipped))
+        {
+            gSavedSettings.setF32("CameraFNumber", shipped);
+        }
+        else
+        {
+            LuminousPhotoMode::setRealFNumber(LuminousPhotoMode::apertureThirdStop(ll_round(position)));
+        }
+    }
+    refreshLens();
+}
+
+void LuminousFloater::onMaxBlur()
+{
+    if (LLSliderCtrl* slider = findChild<LLSliderCtrl>("dof_max_blur"))
+    {
+        const F32 value = slider->getValueF32();
+        gSavedSettings.setF32("CameraMaxCoF", value > MAX_BLUR_SLIDER_MOST ? LuminousPhotoMode::MAX_BLUR_OFF : value);
+    }
+    refreshLens();
+}
+
+// To the camera and the settings, which a style, a look, a key or LEAP may have changed; a control being dragged or
+// typed in is left alone.
+void LuminousFloater::refreshLens()
+{
+    // mouselook and the joystick's flycam keep their own view: the Lens only shows it (setLens)
+    const bool mouselook = gAgentCamera.cameraMouselook() || LLViewerJoystick::getInstance()->getOverrideCamera();
+    const F32 mm = LuminousPhotoMode::lensMillimetres(LLViewerCamera::getInstance()->getView());
+    const std::string shown = lensShown();
+    for (const LensRow& row : LENS_ROWS)
+    {
+        if (LLSliderCtrl* lens = findChild<LLSliderCtrl>(row.slider))
+        {
+            lens->setEnabled(!mouselook);
+            if (!lens->hasFocus() && !lens->isMouseHeldDown() && fabsf(lensAt(lens->getValueF32()) / mm - 1.f) > 0.002f)
+            {
+                lens->setValue(lensPosition(mm));
+            }
+        }
+        if (LLLineEditor* text = findChild<LLLineEditor>(row.text))
+        {
+            text->setEnabled(!mouselook);
+            if (!text->hasFocus() && text->getText() != shown)
+            {
+                text->setText(shown);
+            }
+        }
+        if (LLButton* d = findChild<LLButton>(row.reset))
+        {
+            d->setEnabled(!mouselook);
+        }
+    }
+    const F32 fnumber = LuminousPhotoMode::realFNumber();
+    if (LLSliderCtrl* aperture = findChild<LLSliderCtrl>("dof_fnumber"))
+    {
+        const F32 position = aperturePosition(fnumber);
+        if (!aperture->hasFocus() && !aperture->isMouseHeldDown() && fabsf(aperture->getValueF32() - position) > 0.5f)
+        {
+            aperture->setValue(position);
+        }
+    }
+    if (LLLineEditor* text = findChild<LLLineEditor>("dof_fnumber_value"))
+    {
+        const std::string shown = apertureShown();
+        if (!text->hasFocus() && text->getText() != shown)
+        {
+            text->setText(shown);
+            text->setToolTip(fnumber < 1.395f ? std::string("Faster than real lenses: the widest real ones stop at about f/1.2. Type any value, such as 2.8 or 11.")
+                                              : std::string("The f-number: type any value, such as 2.8 or 11."));
+        }
+    }
+    const bool off = LuminousPhotoMode::maxBlurOff();
+    const F32 most = gSavedSettings.getF32("CameraMaxCoF");
+    if (LLSliderCtrl* blur = findChild<LLSliderCtrl>("dof_max_blur"))
+    {
+        const F32 position = off ? MAX_BLUR_SLIDER_MOST + 1.f : llclamp(most, 1.f, MAX_BLUR_SLIDER_MOST);
+        if (!blur->hasFocus() && !blur->isMouseHeldDown() && fabsf(blur->getValueF32() - position) > 0.5f)
+        {
+            blur->setValue(position);
+        }
+    }
+    if (LLTextBox* text = findChild<LLTextBox>("dof_max_blur_value"))
+    {
+        const std::string shown = off ? std::string("Off") : llformat("%d", (S32)ll_round(most));
+        if (text->getText() != shown)
+        {
+            text->setText(shown);
         }
     }
 }
@@ -1948,10 +2252,15 @@ void LuminousFloater::onOpen(const LLSD& key)
 void LuminousFloater::refreshSubjects(bool from_menu)
 {
     // Me, then the avatars nearby by display name, nearest first; two with
-    // one display name show their usernames too. Built again only when that
-    // changes and never while the list is dropped down, and then shows the
-    // subject. from_menu: the menu is about to drop down, or its wheel has
-    // just picked an item it is about to commit -- that item stays picked.
+    // one display name show their usernames too. Then, under a line, the
+    // animesh nearby, nearest first, by their own names, or while those are
+    // not known "Animesh" ("Animesh on" and the wearer's display name for a
+    // worn one); two with one name are numbered in the order the menu first
+    // offered them.
+    // Built again only when that changes and never while the list is
+    // dropped down, and then shows the subject. from_menu: the menu is about
+    // to drop down, or its wheel has just picked an item it is about to
+    // commit -- that item stays picked.
     LLComboBox* menu = findChild<LLComboBox>("portrait_subject");
     if (!menu || (!from_menu && !menu->isInVisibleChain()))
     {
@@ -1961,15 +2270,17 @@ void LuminousFloater::refreshSubjects(bool from_menu)
     const bool open = list && list->getVisible();
     const std::string picked = menu->getValue().asString();
     std::vector<LLVOAvatar*> avatars;
-    LuminousPhotoMode::portraitSubjects(avatars); // a chosen one that has gone goes back to me here
+    std::vector<LLVOAvatar*> animesh;
+    LuminousPhotoMode::portraitSubjects(avatars, animesh); // a chosen one that has gone goes back to me here
     const LLVOAvatar* subject = LuminousPhotoMode::portraitSubject();
-    const std::string chosen = subject && !subject->isSelf() ? subject->getID().asString() : std::string("me");
+    const std::string chosen = subject && !subject->isSelf() ? LuminousPhotoMode::subjectID(subject).asString() : std::string("me");
     const std::string me = getString("portrait_subject_me");
     struct Entry
     {
         LLUUID id;
         std::string name;
         std::string user;
+        bool named = true;
     };
     std::vector<Entry> entries;
     std::map<std::string, S32> shared;
@@ -2003,6 +2314,56 @@ void LuminousFloater::refreshSubjects(bool from_menu)
         }
         shown += entry.id.asString() + "\t" + entry.name + "\n";
     }
+    // The animesh. A wearer's name only where RLV lets names show (another's
+    // is offered only then anyway); never the name the viewer gives its
+    // control avatar, which is only a key.
+    std::vector<Entry> animesh_entries;
+    std::map<std::string, std::vector<size_t>> animesh_shared;
+    std::string animesh_shown;
+    for (LLVOAvatar* one : animesh)
+    {
+        Entry entry{ LuminousPhotoMode::subjectID(one) };
+        LLVOAvatar* wearer = LuminousPhotoMode::animeshWearer(one);
+        if (!LuminousPhotoMode::animeshName(one, entry.name))
+        {
+            entry.named = false;
+            entry.name = getString("portrait_subject_animesh");
+            LLAvatarName av_name;
+            if (wearer
+                && (wearer->isSelf() || !RlvActions::isRlvEnabled() || RlvActions::canShowName(RlvActions::SNC_DEFAULT, wearer->getID()))
+                && LLAvatarNameCache::get(wearer->getID(), &av_name) && !av_name.getDisplayName().empty())
+            {
+                entry.name = getString("portrait_subject_animesh_on", LLStringUtil::format_map_t{ { "[NAME]", av_name.getDisplayName() } });
+            }
+        }
+        mAnimeshOffered.emplace(entry.id, (U32)mAnimeshOffered.size());
+        animesh_shared[entry.name].push_back(animesh_entries.size());
+        animesh_entries.push_back(entry);
+        animesh_shown += " " + entry.id.asString() + (!wearer ? " free-standing" : wearer->isSelf() ? " worn by me" : " worn by another")
+                         + (entry.named ? "" : " (no name yet)");
+    }
+    for (auto& same : animesh_shared)
+    {
+        std::vector<size_t>& indices = same.second;
+        if (indices.size() < 2)
+        {
+            continue;
+        }
+        std::sort(indices.begin(), indices.end(),
+                  [&](size_t a, size_t b) { return mAnimeshOffered[animesh_entries[a].id] < mAnimeshOffered[animesh_entries[b].id]; });
+        for (size_t n = 0; n < indices.size(); ++n)
+        {
+            animesh_entries[indices[n]].name += llformat(" (%d)", (S32)n + 1);
+        }
+    }
+    if (!animesh_entries.empty())
+    {
+        shown += "-\n";
+    }
+    for (const Entry& entry : animesh_entries)
+    {
+        shown += entry.id.asString() + "\t" + entry.name + "\n";
+    }
     if (open)
     {
         return;
@@ -2016,6 +2377,21 @@ void LuminousFloater::refreshSubjects(bool from_menu)
         {
             menu->add(entry.name, LLSD(entry.id.asString()));
         }
+        if (!animesh_entries.empty())
+        {
+            menu->addSeparator();
+            for (const Entry& entry : animesh_entries)
+            {
+                menu->add(entry.name, LLSD(entry.id.asString()));
+            }
+        }
+        // Which animesh the menu offers, by root object (no names)
+        if (animesh_shown != mAnimeshShown)
+        {
+            mAnimeshShown = animesh_shown;
+            LL_INFOS("Luminous") << "Portrait subject menu: " << entries.size() << " avatars and " << animesh_entries.size() << " animesh"
+                                 << (animesh_shown.empty() ? std::string() : ":" + animesh_shown) << LL_ENDL;
+        }
     }
     if (from_menu && !picked.empty())
     {
@@ -2028,6 +2404,26 @@ void LuminousFloater::refreshSubjects(bool from_menu)
     if (menu->getValue().asString() != chosen)
     {
         menu->setValue(LLSD(chosen));
+    }
+}
+
+void LuminousFloater::refreshSunMoonButtons()
+{
+    // One of the two always lit, as the shape's lying / standing: the one the two sliders move
+    static LLCachedControl<bool> moon(gSavedSettings, "LuminousEnvMoonMode", false);
+    const S32 shown = moon ? 1 : 0;
+    if (shown == mMoonShown)
+    {
+        return;
+    }
+    mMoonShown = shown;
+    if (LLButton* sun_button = findChild<LLButton>("env_pick_sun"))
+    {
+        sun_button->setToggleState(!moon);
+    }
+    if (LLButton* moon_button = findChild<LLButton>("env_pick_moon"))
+    {
+        moon_button->setToggleState(moon);
     }
 }
 
@@ -2074,13 +2470,8 @@ void LuminousFloater::draw()
     refreshEffectSwitches();
     refreshCapture();
     refreshPauseButtons();
-    if (LLSliderCtrl* angle = findChild<LLSliderCtrl>("portrait_view_angle"))
-    {
-        if (!angle->hasFocus() && !angle->isMouseHeldDown())
-        {
-            angle->setValue(LLViewerCamera::getInstance()->getDefaultFOV());
-        }
-    }
+    refreshSunMoonButtons(); // cheap: set only on a change
+    refreshLens(); // cheap: set only on a change
     if (LLComboBox* styles = findChild<LLComboBox>("style_names"))
     {
         const std::string selected = gSavedSettings.getString("LuminousStyle");
@@ -2105,6 +2496,7 @@ void LuminousFloater::draw()
         refreshTonemapper();
         refreshSubjects(false); // avatars come and go, and names arrive
         LuminousPhotoMode::followShownSun(); // the sun's sliders show the region's sun
+        LuminousPhotoMode::followShownMoon(); // the moon's, the moon showing
         refreshHSL(); // a reset or a preset may have changed them
         // A table added another way (Luminous.ImportLUT) joins the menu.
         if (LLComboBox* luts = findChild<LLComboBox>("look_lut"))
@@ -2181,33 +2573,65 @@ void LuminousFloater::draw()
             }
         }
         // Under MetalFX temporal's check box, while it rests or is held at full size: why
-        if (LLTextBox* rest = findChild<LLTextBox>("metalfx_temporal_rest"))
-        {
-            const std::string text = LuminousPhotoMode::temporalRestText();
-            LLView* row = findChild<LLView>("metalfx_temporal_rest_lp");
-            if (rest->getText() != text)
-            {
-                rest->setText(text);
-                // The row as tall as its text, which wraps: one line or two.
-                const S32 text_height = llmax(rest->getTextPixelHeight(), 16);
-                const S32 row_height = text_height + 4;
-                if (row && !text.empty() && row->getRect().getHeight() != row_height)
-                {
-                    row->reshape(row->getRect().getWidth(), row_height);
-                    const LLRect at = rest->getRect();
-                    rest->setShape(LLRect(at.mLeft, at.mTop, at.mRight, at.mTop - text_height));
-                    mRowHeights[row] = row_height;
-                    fitTabs();
-                }
-            }
-            if (row && row->getVisible() == text.empty())
-            {
-                row->setVisible(!text.empty());
-                fitTabs();
-            }
-        }
+        showRestLine("metalfx_temporal_rest", "metalfx_temporal_rest_lp", LuminousPhotoMode::temporalRestText());
+        refreshRTReflections();
     }
     LLFloater::draw();
+}
+
+void LuminousFloater::showRestLine(const char* text_name, const char* row_name, const std::string& text)
+{
+    LLTextBox* rest = findChild<LLTextBox>(text_name);
+    if (!rest)
+    {
+        return;
+    }
+    LLView* row = findChild<LLView>(row_name);
+    if (rest->getText() != text)
+    {
+        rest->setText(text);
+        // The row as tall as its text, which wraps: one line or two.
+        const S32 text_height = llmax(rest->getTextPixelHeight(), 16);
+        const S32 row_height = text_height + 4;
+        if (row && !text.empty() && row->getRect().getHeight() != row_height)
+        {
+            row->reshape(row->getRect().getWidth(), row_height);
+            const LLRect at = rest->getRect();
+            rest->setShape(LLRect(at.mLeft, at.mTop, at.mRight, at.mTop - text_height));
+            mRowHeights[row] = row_height;
+            fitTabs();
+        }
+    }
+    if (row && row->getVisible() == text.empty())
+    {
+        row->setVisible(!text.empty());
+        fitTabs();
+    }
+}
+
+// The Settings tab's Ray-traced reflections box is bound to LuminousRTReflections. Where this Mac cannot trace
+// (LuminousRT::Life::supported) it is greyed and shows unchecked whatever the setting holds, with what tracing needs
+// on the line under it; a greyed box commits nothing, so the setting stays as it is.
+void LuminousFloater::refreshRTReflections()
+{
+    LLCheckBoxCtrl* box = findChild<LLCheckBoxCtrl>("rt_reflections");
+    if (!box)
+    {
+        return;
+    }
+    const bool supported = LuminousRT::Life::supported();
+    if (box->getEnabled() != supported)
+    {
+        box->setEnabled(supported);
+        box->setValue(supported && gSavedSettings.getBOOL("LuminousRTReflections"));
+    }
+    if (!supported && box->getValue().asBoolean())
+    {
+        box->setValue(false); // the setting changed while greyed: shown unchecked still
+    }
+    showRestLine("rt_reflections_rest", "rt_reflections_rest_lp",
+                 supported ? std::string()
+                           : getString(LuminousMetal::metal() ? "rt_reflections_needs_m3" : "rt_reflections_needs_metal"));
 }
 
 bool LuminousFloater::handleToolTip(S32 x, S32 y, MASK mask)
@@ -3454,6 +3878,12 @@ void LuminousPictureView::setNote(const std::string& note)
     {
         view->mNote = note;
     }
+}
+
+std::string LuminousPictureView::note()
+{
+    LuminousPictureView* view = instance();
+    return view ? view->mNote : std::string();
 }
 
 // Over the picture's top, a dark box with the note in lines as wide as it

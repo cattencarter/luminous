@@ -33,6 +33,7 @@
 #include "llrhi.h"
 #include "llviewercontrol.h"
 #include "pipeline.h"
+#include "luminousmetalrt.h"
 
 #include <initializer_list>
 #include <memory>
@@ -313,5 +314,6 @@ namespace LuminousMetal
         releaseDepthOfFieldTargets();
         releaseScreenSpaceTargets();
         releaseAirLightTargets();
+        LuminousRT::releaseTargets();
     }
 }

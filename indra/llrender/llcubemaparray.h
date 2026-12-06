@@ -37,6 +37,10 @@ namespace LL::RHI::GLNames
 {
     U32 of(LLCubeMapArray* array);
 }
+namespace LL::RHI
+{
+    class Texture;
+}
 
 class LLCubeMapArray : public LLRefCount
 {
@@ -70,6 +74,10 @@ public:
 
     // get number of cubemaps in the array
     U32 getCount() const { return mCount; }
+
+    // [Viewer Lab] the array's texture of the viewer's render device; null before allocate, after destroyGL, or when
+    // the array has only a raw GL name
+    LL::RHI::Texture* getRHITexture() const;
 
 protected:
     friend class LLTexUnit;

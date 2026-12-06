@@ -402,6 +402,17 @@ void LuminousNameBlock::onPropertiesFamily(LLMessageSystem* msg)
     }
 }
 
+bool LuminousNameBlock::knownName(const LLUUID& id, std::string& name) const
+{
+    const auto known = mKnownNames.find(id);
+    if (known == mKnownNames.end())
+    {
+        return false;
+    }
+    name = known->second.name;
+    return true;
+}
+
 void LuminousNameBlock::noteName(const LLUUID& id, const std::string& name, const LLUUID& owner)
 {
     mAsked.erase(id);

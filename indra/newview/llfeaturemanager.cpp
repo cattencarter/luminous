@@ -64,6 +64,7 @@
 #include "fscommon.h"
 #include "luminousphotomode.h" // <Luminous/>
 #include "luminousmetal.h" // <Luminous/>
+#include "luminousoptimise.h" // <Luminous/>
 #include <optional>
 #include <boost/filesystem.hpp>
 // </FS:Techwolf Lupindo>
@@ -674,11 +675,39 @@ void LLFeatureManager::applyHardwareCaps()
 }
 // [Viewer Lab] end
 
+// <Luminous>
+std::map<std::string, F32> LLFeatureManager::levelValues(U32 level, const std::vector<std::string>& names)
+{
+    const feature_map_t kept = mFeatures;
+    applyBaseMasks();
+    maskFeatures(getNameForGraphicsLevel(level));
+    std::map<std::string, F32> values;
+    for (const std::string& name : names)
+    {
+        if (mFeatures.count(name))
+        {
+            values[name] = getRecommendedValue(name);
+        }
+    }
+    mFeatures = kept;
+    return values;
+}
+// </Luminous>
+
 void LLFeatureManager::applyRecommendedSettings()
 {
     // apply saved settings
     // cap the level at 2 (high)
     U32 level = llmax(GPU_CLASS_0, llmin(mGPUClass, GPU_CLASS_5));
+    // <Luminous> On Apple's own GPUs the level Luminous's first start picks for this Mac's chip, not Second Life's cap
+    // at Mid-High (class 3), which turns shadows, transparent water and ambient occlusion off. This runs from
+    // Preferences' Reset to recommended, the Performance window's hardware defaults, and at start when the feature
+    // table's version or the GPU changed: none of them now quietly takes the Mac's level away.
+    if (gGLManager.mIsApple && !isSafe())
+    {
+        level = LuminousOptimise::levelForThisMac();
+    }
+    // </Luminous>
 
     LL_INFOS("RenderInit") << "Applying Recommended Features for level " << level << LL_ENDL;
 

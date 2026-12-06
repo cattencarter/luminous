@@ -100,6 +100,10 @@ public:
     /// An object's name and owner, from a reply or from the selection. Hides
     /// the object when its name is blocked for that owner.
     void noteName(const LLUUID& id, const std::string& name, const LLUUID& owner);
+    /// The name an object's ObjectPropertiesFamily reply gave this session
+    /// (ours, a hover tip's, anyone's), whether or not a name is blocked.
+    /// False while none has come.
+    bool knownName(const LLUUID& id, std::string& name) const;
 
     /// From LLViewerObjectList, for each object it creates.
     void onObjectCreated(const LLUUID& id, bool from_cache);

@@ -280,6 +280,11 @@ void LLCubeMapArray::unbind()
     mTextureStage = -1;
 }
 
+LL::RHI::Texture* LLCubeMapArray::getRHITexture() const
+{
+    return mImage.notNull() ? mImage->getRHITexture() : nullptr;
+}
+
 GLuint LLCubeMapArray::getGLName()
 {
     return LL::RHI::GLNames::of(mImage.get()); // [Viewer Lab]

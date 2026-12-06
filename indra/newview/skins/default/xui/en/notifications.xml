@@ -193,7 +193,7 @@ No tutorial is currently available.
    icon="alertmodal.tga"
    name="BadInstallation"
    type="alertmodal">
- Installation of [APP_NAME] is defective. Please [https://needfulsl.com/luminous/download.php download a new copy] and reinstall.
+ Installation of [APP_NAME] is defective. Please [https://luminousviewer.com/download.php download a new copy] and reinstall.
     <tag>fail</tag>
     <usetemplate
      name="okbutton"
@@ -14085,6 +14085,23 @@ Luminous keeps the settings it has now. Your settings from before the import are
      name="okbutton"
      yestext="OK"/>
   </notification>
+
+  <!-- <Luminous> Switching MetalFX upscaling on away from Retina (luminousphotomode.cpp, initTemporalTips); Cancel
+       switches it off again, and "don't show again" answers Switch on. -->
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousMetalFXNoHiDPI"
+   type="alertmodal">
+MetalFX upscaling works best on a Retina screen with HiDPI on, and [REASON]. People and things that move can look grainy, so the picture may look worse with it on.[HINT]
+
+Switch it on anyway?
+    <tag>confirm</tag>
+    <usetemplate
+     ignoretext="Ask before switching on MetalFX upscaling without Retina"
+     name="okcancelignore"
+     notext="Cancel"
+     yestext="Switch on"/>
+  </notification>
   <!-- </Luminous> -->
 
   <notification
@@ -15800,7 +15817,7 @@ Pause the scene before choosing a portrait style or framing.
    name="LuminousPortraitSubjectGone"
    type="notifytip">
     <unique/>
-The avatar chosen as the portrait subject is no longer nearby. Styles and framings are of you again.
+The subject chosen for portraits is no longer nearby. Styles and framings are of you again.
   </notification>
   <!-- Report a Bug, received (LuminousBugReportFloater::sent): the report's
        own page to follow it. The link is in the payload only, never in the

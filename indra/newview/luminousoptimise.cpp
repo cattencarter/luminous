@@ -34,12 +34,16 @@
 #include "llappviewer.h"
 #include "llbutton.h"
 #include "llcallbacklist.h"
+#include "llcheckboxctrl.h"
 #include "llfeaturemanager.h"
+#include "llfloaterpreference.h" // LLAvatarComplexityControls
 #include "llfloaterreg.h"
 #include "llrhi.h"
 #include "llfocusmgr.h"
 #include "llframetimer.h"
 #include "llnotificationsutil.h"
+#include "llperfstats.h"
+#include "llpresetsmanager.h"
 #include "llstartup.h"
 #include "lltexteditor.h"
 #include "lluictrl.h"
@@ -54,6 +58,7 @@
 #include "luminousphotomode.h"
 
 #include <algorithm>
+#include <cctype>
 #include <deque>
 
 #if LL_DARWIN
@@ -146,16 +151,53 @@ namespace
         return 1000.f / llmax(1.f, gSavedSettings.getF32("LuminousOptimiseTargetFPS"));
     }
 
-    // MetalFX upscaling is measured first where it could be switched on and could make the live view quicker: on
-    // Metal with MetalFX's temporal scaler, off (as Luminous ships), Half within its range, not refused at the
-    // window's size, and the live view larger than Half now. At Standard on a Retina display the live view already
-    // draws Half's pixels, so MetalFX could only add its own cost.
-    bool metalFXToMeasure()
+    // MetalFX upscaling could be switched on here at all: on Metal with MetalFX's temporal scaler, off (as Luminous
+    // ships), Half within its range and not refused at the window's size.
+    bool metalFXCouldBeOn()
     {
         const F32 most = LuminousMetal::temporalMaxScale();
         return LuminousMetal::temporalSupported() && !gSavedSettings.getBOOL("LuminousMetalFXTemporal")
-               && (most <= 0.f || most >= 2.f) && !LuminousMetal::temporalRefused()
-               && LuminousPhotoMode::chosenLiveScale() > 0.51f;
+               && (most <= 0.f || most >= 2.f) && !LuminousMetal::temporalRefused();
+    }
+
+    // MetalFX upscaling is measured first where it could be switched on and could make the live view quicker: the
+    // live view larger than Half now. At Standard on a Retina display the live view already draws Half's pixels, so
+    // MetalFX could only add its own cost. Not away from Retina (temporalScreen), where it looks grainy round what
+    // moves and switching it on asks first: the window never switches it on there for you.
+    bool metalFXToMeasure()
+    {
+        return metalFXCouldBeOn() && LuminousPhotoMode::chosenLiveScale() > 0.51f
+               && LuminousPhotoMode::temporalScreen() == LuminousPhotoMode::TemporalScreen::Retina;
+    }
+
+    // What the window says about MetalFX upscaling before it measures: that it is tried and why, or why not where
+    // it could be switched on but is not tried (the screen, Preview resolution). Nothing where it could not be on.
+    std::string metalFXIntro()
+    {
+        if (metalFXToMeasure())
+        {
+            return "Your display is Retina with HiDPI on, so Luminous first tries MetalFX upscaling and keeps it "
+                   "only if the live view gets faster.";
+        }
+        if (!metalFXCouldBeOn())
+        {
+            return "";
+        }
+        switch (LuminousPhotoMode::temporalScreen())
+        {
+            case LuminousPhotoMode::TemporalScreen::HiDPIOff:
+                return "MetalFX upscaling is not tried: HiDPI is off, and without it MetalFX looks grainy round "
+                       "what moves.";
+            case LuminousPhotoMode::TemporalScreen::NotRetina:
+                return "MetalFX upscaling is not tried: this display is not Retina, and there MetalFX looks grainy "
+                       "round what moves.";
+            default:
+                break;
+        }
+        // Retina with HiDPI on: the live view draws Half's pixels or fewer (metalFXToMeasure).
+        return std::string("MetalFX upscaling is not tried: at Preview resolution ")
+               + (gSavedSettings.getF32("LuminousPhotoLiveScale") <= 0.f ? "Standard" : "Half")
+               + " the live view already draws only half the pixels each way, so it would not get faster.";
     }
 
     // --- the Mac ---------------------------------------------------------
@@ -525,6 +567,11 @@ namespace LuminousOptimise
         return sMeasuring;
     }
 
+    U32 levelForThisMac()
+    {
+        return levelFor(tierOf(graphicsCores(), chipName()), LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal);
+    }
+
     void setUpForThisMac()
     {
         // Only a Mac that has never run Luminous: LastRunVersion is still
@@ -622,6 +669,8 @@ bool LuminousOptimiseFloater::postBuild()
     getChild<LLButton>("apply_btn")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onApply(); });
     getChild<LLButton>("put_back_btn")->setCommitCallback([this](LLUICtrl*, const LLSD&) { onPutBack(); });
     getChild<LLButton>("close_btn")->setCommitCallback([this](LLUICtrl*, const LLSD&) { closeFloater(); });
+    getChild<LLCheckBoxCtrl>("mac_check")->setCommitCallback([this](LLUICtrl*, const LLSD&) { updateApply(); });
+    getChildView("mac_check")->setEnabled(false);
     getChildView("apply_btn")->setEnabled(false);
     getChildView("put_back_btn")->setEnabled(false);
     return true;
@@ -632,22 +681,26 @@ void LuminousOptimiseFloater::onOpen(const LLSD& key)
     // Opened by hand, it is not offered again this session.
     sOfferedThisSession = true;
     const S32 target = ll_round(gSavedSettings.getF32("LuminousOptimiseTargetFPS"));
-    const bool metalfx = metalFXToMeasure();
+    const std::string metalfx = metalFXIntro();
+    const std::string measures = llformat("measures what each live effect costs where you are, and suggests what "
+                                          "to change to reach %d fps in the live view.", target);
     std::string intro;
     if (key.has("slow_fps"))
     {
-        intro = llformat("The live view has run at about %d fps here for the last minute. Luminous can %s what each "
-                         "live effect costs where you are, and suggest what to change to reach %d fps.",
-                         llmax(1, ll_round((F32)key["slow_fps"].asReal())),
-                         metalfx ? "try MetalFX upscaling and measure" : "measure", target);
+        intro = llformat("The live view has run at about %d fps here for the last minute. ",
+                         llmax(1, ll_round((F32)key["slow_fps"].asReal())));
+    }
+    // MetalFX upscaling tried: said first, as it comes first. Not tried: why, after what the window does.
+    if (metalFXToMeasure())
+    {
+        intro += metalfx + " Then it " + measures;
     }
     else
     {
-        intro = llformat("Luminous %s what each live effect costs where you are, and suggests what to change to "
-                         "reach %d fps in the live view.",
-                         metalfx ? "tries MetalFX upscaling and measures" : "measures", target);
+        intro += "Luminous " + measures + (metalfx.empty() ? "" : " " + metalfx);
     }
     getChild<LLUICtrl>("intro")->setValue(intro);
+    LL_INFOS("LuminousOptimise") << "Window opened: " << intro << LL_ENDL;
     if (!sMeasuring)
     {
         showStatus("");
@@ -693,23 +746,29 @@ void LuminousOptimiseFloater::onMeasure()
 
     mSteps.clear();
     mChanges.clear();
+    mMacChanges.clear();
+    mPresetName = gSavedSettings.getString("PresetGraphicActive");
+    getChild<LLCheckBoxCtrl>("mac_check")->set(false);
+    getChildView("mac_check")->setEnabled(false);
     mKept.clear();
     mFirst = 0;
+    mTogether = 0;
     mMetalFXWeighed = false;
     mMetalFXKept = false;
     mMeasureMetalFX = metalFXToMeasure();
     mSteps.push_back(baselineStep());
     if (mMeasureMetalFX)
     {
-        // MetalFX upscaling first, at Preview resolution Half as its check box sets it, between two measures of the
-        // view as it is; what comes after depends on what it gives (next, weighMetalFX).
+        // MetalFX upscaling first, at Preview resolution Standard as its check box sets it on Retina (Half's pixels
+        // there, and it follows the screen), between two measures of the view as it is; what comes after depends on
+        // what it gives (next, weighMetalFX). Measured only on Retina with HiDPI on (metalFXToMeasure).
         Step s;
         s.label = "MetalFX upscaling";
         s.settings.push_back({ "LuminousMetalFXTemporal", true, LLSD() });
-        if (std::fabs(LuminousPhotoMode::settingLiveScale() - 0.5f) > 0.01f)
+        if (gSavedSettings.getF32("LuminousPhotoLiveScale") > 0.f)
         {
-            s.label += " and preview resolution half";
-            s.settings.push_back({ "LuminousPhotoLiveScale", 0.5, LLSD() });
+            s.label += " and preview resolution Standard";
+            s.settings.push_back({ "LuminousPhotoLiveScale", 0.0, LLSD() });
         }
         s.settle = SCALER_SETTLE;
         s.metalfx = true;
@@ -849,6 +908,10 @@ void LuminousOptimiseFloater::beginStep()
     {
         what = s.label;
     }
+    else if (s.together)
+    {
+        what = s.label + " in renders only, together";
+    }
     else if (!s.settings.empty())
     {
         what = s.label + " in renders only";
@@ -877,6 +940,7 @@ void LuminousOptimiseFloater::stop(const std::string& status)
         endStep();
     }
     putKeptBack();
+    keepPresetName();
     mStep = mSteps.size();
     sMeasuring = false;
     getChildView("measure_btn")->setEnabled(true);
@@ -1002,7 +1066,7 @@ bool LuminousOptimiseFloater::next()
             weighMetalFX();
         }
     }
-    if (mStep < mSteps.size())
+    if (mStep < mSteps.size() || addTogether())
     {
         beginStep();
         return false;
@@ -1068,9 +1132,142 @@ void LuminousOptimiseFloater::putKeptBack()
     mKept.clear();
 }
 
+// The view as it is (with MetalFX upscaling from mFirst, where it is kept): the mean of its measures, and the lowest
+// and highest of them
+F32 LuminousOptimiseFloater::baseMs(F32* lowest, F32* highest) const
+{
+    F32 base = 0.f;
+    S32 baselines = 0;
+    for (size_t i = mFirst; i < mSteps.size(); ++i)
+    {
+        const Step& s = mSteps[i];
+        if (s.baseline)
+        {
+            base += s.ms;
+            if (lowest)
+            {
+                *lowest = llmin(*lowest, s.ms);
+            }
+            if (highest)
+            {
+                *highest = llmax(*highest, s.ms);
+            }
+            ++baselines;
+        }
+    }
+    // MetalFX upscaling reaching the aim alone ends the measure: the view with it is its own step then
+    return baselines > 0 ? base / (F32)baselines : (mMetalFXKept ? mSteps[mMetalFX].ms : 0.f);
+}
+
+// What each step that changes something saved (MetalFX upscaling apart: weighMetalFX), against the view as it stood
+// then, interpolated between the measures of it before and after. A saving must stand above a twentieth of the frame
+// and above a millisecond, and above twice what the swing leaves uncertain, in the step and in the view round it.
+std::vector<LuminousOptimiseFloater::Saving> LuminousOptimiseFloater::savings() const
+{
+    std::vector<Saving> out;
+    const F32 noise = llmax(1.f, baseMs() * 0.05f);
+    for (size_t i = mFirst; i < mSteps.size(); ++i)
+    {
+        const Step& s = mSteps[i];
+        if (s.baseline || s.metalfx)
+        {
+            continue;
+        }
+        size_t before = i;
+        size_t after = i;
+        while (before > 0 && !mSteps[before].baseline)
+        {
+            --before;
+        }
+        while (after + 1 < mSteps.size() && !mSteps[after].baseline)
+        {
+            ++after;
+        }
+        const F32 f = (F32)(i - before) / (F32)llmax((size_t)1, after - before);
+        const F32 then = mSteps[before].ms + (mSteps[after].ms - mSteps[before].ms) * f;
+        const F32 then_err = llmax(mSteps[before].err, mSteps[after].err);
+        out.push_back({ &s, then, then - s.ms, llmax(noise, 2.f * sqrtf(s.err * s.err + then_err * then_err)) });
+    }
+    return out;
+}
+
+// Effects that each save too little to count alone can together give what the live view needs (a base M4 at
+// 4 Dec: GTAO 1.9, sun shafts 2.3, clarity 2.1 and contact shadows 0.8 ms, each under a twentieth of a 48 ms frame, 7 ms
+// together). Where the effects that count alone do not reach the aim, those others that saved something are measured
+// once more, all kept for renders at once, and the view as it is after them. Once, at the end of the measure.
+bool LuminousOptimiseFloater::addTogether()
+{
+    if (mTogether)
+    {
+        return false;
+    }
+    F32 lowest = 1e9f;
+    F32 highest = 0.f;
+    const F32 base = baseMs(&lowest, &highest);
+    F32 swing = 0.f;
+    for (const Step& s : mSteps)
+    {
+        if (s.baseline)
+        {
+            swing = llmax(swing, s.spread);
+        }
+    }
+    // As propose judges it: nothing to add where the view already reaches the aim (MetalFX upscaling alone among
+    // them), nor where it swung or changed too much to be judged
+    const F32 target_ms = targetMs();
+    if (base <= target_ms * 1.05f || swing > TOO_UNSTEADY || highest - lowest > base * 0.25f)
+    {
+        return false;
+    }
+    F32 predicted = base;
+    std::vector<Saving> small;
+    const F32 least = llmax(0.5f, base * 0.01f);
+    for (const Saving& m : savings())
+    {
+        if (m.step->resolution)
+        {
+            continue;
+        }
+        if (m.ms > m.noise)
+        {
+            predicted -= m.ms;
+        }
+        else if (m.ms > least)
+        {
+            small.push_back(m);
+        }
+    }
+    if (predicted <= target_ms || small.size() < 2)
+    {
+        return false;
+    }
+    std::sort(small.begin(), small.end(), [](const Saving& a, const Saving& b) { return a.ms > b.ms; });
+    Step together;
+    together.together = true;
+    for (size_t k = 0; k < small.size(); ++k)
+    {
+        std::string name = small[k].step->label;
+        // Lower case after the first, but GTAO keeps its capitals
+        if (k > 0 && name.size() > 1 && !std::isupper((unsigned char)name[1]))
+        {
+            name[0] = (char)std::tolower((unsigned char)name[0]);
+        }
+        together.label += (k == 0 ? "" : k + 1 == small.size() ? " and " : ", ") + name;
+        together.settings.push_back({ small[k].step->settings.front().name, true, LLSD() });
+    }
+    mTogether = mSteps.size();
+    mSteps.push_back(together);
+    mSteps.push_back(baselineStep());
+    LL_INFOS("LuminousOptimise") << "Measuring together, each too little alone: " << mSteps[mTogether].label
+                                 << " (the effects that count alone come to " << predicted << " ms, the aim "
+                                 << target_ms << " ms)" << LL_ENDL;
+    return true;
+}
+
 void LuminousOptimiseFloater::finish()
 {
     putKeptBack();
+    keepPresetName();
     sMeasuring = false;
     getChildView("measure_btn")->setEnabled(true);
     propose();
@@ -1081,23 +1278,9 @@ void LuminousOptimiseFloater::propose()
     // The view as it is (with MetalFX upscaling from mFirst, where it is kept), measured between the changes: its
     // mean is the frame now, and each change is measured against it as it stood then, interpolated between the
     // measurements before and after.
-    F32 base = 0.f;
     F32 lowest = 1e9f;
     F32 highest = 0.f;
-    S32 baselines = 0;
-    for (size_t i = mFirst; i < mSteps.size(); ++i)
-    {
-        const Step& s = mSteps[i];
-        if (s.baseline)
-        {
-            base += s.ms;
-            lowest = llmin(lowest, s.ms);
-            highest = llmax(highest, s.ms);
-            ++baselines;
-        }
-    }
-    // MetalFX upscaling reaching the aim alone ends the measure: the view with it is its own step then
-    base = baselines > 0 ? base / (F32)baselines : (mMetalFXKept ? mSteps[mMetalFX].ms : 0.f);
+    const F32 base = baseMs(&lowest, &highest);
     // The view as the user has it, before MetalFX upscaling
     F32 now = 0.f;
     S32 nows = 0;
@@ -1131,7 +1314,8 @@ void LuminousOptimiseFloater::propose()
                                           "crowd. Pause the scene (the pause button beside Reset) and measure again, "
                                           "or measure somewhere steadier.",
                                           ll_round(swing * 100.f));
-        getChild<LLUICtrl>("results")->setValue(text);
+        getChild<LLUICtrl>("results")->setValue(text + compareWithMac(true, true));
+        updateApply();
         showStatus("Not measured: the frame rate swung too much.");
         LL_INFOS("LuminousOptimise") << text << LL_ENDL;
         return;
@@ -1142,7 +1326,8 @@ void LuminousOptimiseFloater::propose()
                                           "likely the region is still loading, or much in view moves. Measure again "
                                           "once it has settled.",
                                           fps(highest), fps(lowest));
-        getChild<LLUICtrl>("results")->setValue(text);
+        getChild<LLUICtrl>("results")->setValue(text + compareWithMac(true, true));
+        updateApply();
         showStatus("Not measured: the view kept changing.");
         LL_INFOS("LuminousOptimise") << text << LL_ENDL;
         return;
@@ -1151,53 +1336,62 @@ void LuminousOptimiseFloater::propose()
     // millisecond.
     const F32 noise = llmax(1.f, base * 0.05f);
 
-    struct Saving { const Step* step; F32 ms; };
     std::vector<Saving> effects;
     const Step* scale = nullptr;
     F32 scale_ratio = 1.f;
+    const Saving* together = nullptr;
     std::string costs;
-    for (size_t i = mFirst; i < mSteps.size(); ++i)
+    // An effect measured again with the small ones together (addTogether) counts only there
+    auto grouped = [this](const Step& s)
     {
-        const Step& s = mSteps[i];
-        if (s.baseline || s.metalfx)
+        if (!mTogether || s.settings.empty())
         {
-            continue;
+            return false;
         }
-        size_t before = i;
-        size_t after = i;
-        while (before > 0 && !mSteps[before].baseline)
+        for (const Setting& setting : mSteps[mTogether].settings)
         {
-            --before;
+            if (setting.name == s.settings.front().name)
+            {
+                return true;
+            }
         }
-        while (after + 1 < mSteps.size() && !mSteps[after].baseline)
-        {
-            ++after;
-        }
-        const F32 f = (F32)(i - before) / (F32)llmax((size_t)1, after - before);
-        const F32 then = mSteps[before].ms + (mSteps[after].ms - mSteps[before].ms) * f;
-        const F32 saved = then - s.ms;
-        // A saving must also stand above twice what the swing leaves
-        // uncertain, in the step and in the view as it is round it
-        const F32 then_err = llmax(mSteps[before].err, mSteps[after].err);
-        const F32 step_noise = llmax(noise, 2.f * sqrtf(s.err * s.err + then_err * then_err));
+        return false;
+    };
+    const std::vector<Saving> measured = savings();
+    for (const Saving& m : measured)
+    {
+        const Step& s = *m.step;
         if (s.resolution)
         {
-            if (saved > step_noise)
+            if (m.ms > m.noise)
             {
                 scale = &s;
-                scale_ratio = s.ms / llmax(then, 1.f);
+                scale_ratio = s.ms / llmax(m.then, 1.f);
             }
             continue;
         }
-        costs += llformat("\n  %s: %.1f ms", s.label.c_str(), llmax(saved, 0.f));
-        if (saved > step_noise)
+        if (s.together)
         {
-            effects.push_back({ &s, saved });
+            together = &m;
+            continue;
         }
-        else if (saved > noise)
+        costs += llformat("\n  %s: %.1f ms", s.label.c_str(), llmax(m.ms, 0.f));
+        if (grouped(s))
+        {
+            continue;
+        }
+        if (m.ms > m.noise)
+        {
+            effects.push_back(m);
+        }
+        else if (m.ms > noise)
         {
             costs += " (no more than the swing here)";
         }
+    }
+    if (together)
+    {
+        costs += llformat("\n  %s, together: %.1f ms", together->step->label.c_str(), llmax(together->ms, 0.f));
     }
     std::sort(effects.begin(), effects.end(), [](const Saving& a, const Saving& b) { return a.ms > b.ms; });
 
@@ -1207,7 +1401,7 @@ void LuminousOptimiseFloater::propose()
     const bool metalfx_alone = mMetalFXKept && base <= target_ms * 1.05f;
     if (!mMetalFXKept && base <= target_ms * 1.05f)
     {
-        text += "\n\nThe live view already reaches it here: nothing needs to change.";
+        text += "\n\nThe live view already reaches it here: no live effect needs to change.";
     }
     else
     {
@@ -1235,6 +1429,20 @@ void LuminousOptimiseFloater::propose()
                                  { { saving.step->settings.front().name, saving.step->settings.front().value } },
                                  1000.f / predicted });
             text += llformat("\n- %s in renders only: %d -> %d fps", saving.step->label.c_str(), from, fps(predicted));
+        }
+        // The effects that each saved too little alone, measured together
+        if (!metalfx_alone && predicted > target_ms && together && together->ms > together->noise)
+        {
+            const S32 from = fps(predicted);
+            predicted = llmax(predicted - together->ms, 1.f);
+            Change change{ together->step->label + " in renders only", {}, 1000.f / predicted };
+            for (const Setting& setting : together->step->settings)
+            {
+                change.settings.push_back({ setting.name, setting.value });
+            }
+            mChanges.push_back(change);
+            text += llformat("\n- %s in renders only: %d -> %d fps (each too little alone, measured together)",
+                             together->step->label.c_str(), from, fps(predicted));
         }
         if (!metalfx_alone && predicted > target_ms && scale && scale_ratio < 0.97f)
         {
@@ -1273,6 +1481,10 @@ void LuminousOptimiseFloater::propose()
         text += llformat("\n\nMetalFX upscaling does not help here (about %d fps with it, %d without), so it is left "
                          "out.", fps(mSteps[mMetalFX].ms), fps(without));
     }
+    // Second Life's own settings against this Mac's: down where the measured changes still miss the aim, up where the
+    // view as the user has it already reaches it (MetalFX upscaling may still be proposed where it helps)
+    const bool reaches = now <= target_ms * 1.05f;
+    text += compareWithMac(!reaches && !metalfx_alone && predicted > target_ms, reaches);
     if (!costs.empty())
     {
         text += std::string("\n\nWhat each live effect costs here") + (mMetalFXKept ? ", with MetalFX upscaling:" : ":")
@@ -1284,7 +1496,7 @@ void LuminousOptimiseFloater::propose()
                 "only savings larger than the swing are suggested.";
     }
     getChild<LLUICtrl>("results")->setValue(text);
-    getChildView("apply_btn")->setEnabled(!mChanges.empty());
+    updateApply();
     showStatus("Measured.");
     LL_INFOS("LuminousOptimise") << text << LL_ENDL;
 }
@@ -1292,7 +1504,10 @@ void LuminousOptimiseFloater::propose()
 void LuminousOptimiseFloater::onApply()
 {
     LuminousPhotoMode::HoldSettingTips quiet; // the window says what it changed
-    for (const Change& change : mChanges)
+    const bool mac = getChild<LLCheckBoxCtrl>("mac_check")->get() && !mMacChanges.empty();
+    // saved: Second Life's settings put back as the user saved them, not a value held for a while -- a draw distance
+    // stepping up after a teleport (gSavedDrawDistance), object detail halved while memory is short
+    auto apply = [this](const Change& change, bool saved)
     {
         for (const auto& [name, value] : change.settings)
         {
@@ -1303,15 +1518,36 @@ void LuminousOptimiseFloater::onApply()
             }
             if (!mPutBack.count(name))
             {
-                mPutBack[name] = control->getValue();
+                mPutBack[name] = !saved ? control->getValue()
+                                 : (name == "RenderFarClip" && gSavedDrawDistance > 0.f ? LLSD((F64)gSavedDrawDistance)
+                                                                                        : control->getSaveValue());
             }
             control->setValue(value);
         }
+    };
+    // Changing a graphics setting clears the name of the graphics preset in use; Put back gives it back
+    if ((!mChanges.empty() || mac) && !mPutBack.count("PresetGraphicActive"))
+    {
+        mPutBack["PresetGraphicActive"] = gSavedSettings.getString("PresetGraphicActive");
     }
-    if (!mChanges.empty())
+    for (const Change& change : mChanges)
+    {
+        apply(change, false);
+    }
+    if (mac)
+    {
+        for (const Change& change : mMacChanges)
+        {
+            apply(change, true);
+        }
+        LLAvatarComplexityControls::setIndirectControls();
+        LL_INFOS("LuminousOptimise") << "Applied " << mMacChanges.size() << " Second Life settings for this Mac" << LL_ENDL;
+    }
+    if (!mChanges.empty() || mac)
     {
         showStatus("Applied. Put back undoes it.");
         getChildView("apply_btn")->setEnabled(false);
+        getChildView("mac_check")->setEnabled(false);
         getChildView("put_back_btn")->setEnabled(true);
     }
 }
@@ -1321,13 +1557,181 @@ void LuminousOptimiseFloater::onPutBack()
     LuminousPhotoMode::HoldSettingTips quiet;
     for (const auto& [setting, value] : mPutBack)
     {
-        if (LLControlVariable* control = gSavedSettings.getControl(setting))
+        if (setting != "PresetGraphicActive")
         {
-            control->setValue(value);
+            if (LLControlVariable* control = gSavedSettings.getControl(setting))
+            {
+                control->setValue(value);
+            }
         }
+    }
+    if (mPutBack.count("PresetGraphicActive"))
+    {
+        // Last: putting the graphics settings back cleared it again
+        gSavedSettings.setString("PresetGraphicActive", mPutBack["PresetGraphicActive"].asString());
+        LLAvatarComplexityControls::setIndirectControls();
+        LLPresetsManager::getInstance()->triggerChangeSignal();
     }
     mPutBack.clear();
     getChildView("put_back_btn")->setEnabled(false);
-    getChildView("apply_btn")->setEnabled(!mChanges.empty());
+    updateApply();
     showStatus("Put back as it was.");
+}
+
+// Every graphics setting a step changes clears the name of the graphics preset in use (LLPresetsManager); the measure
+// puts each one back, so the name comes back with them.
+void LuminousOptimiseFloater::keepPresetName()
+{
+    if (!mPresetName.empty() && gSavedSettings.getString("PresetGraphicActive").empty())
+    {
+        gSavedSettings.setString("PresetGraphicActive", mPresetName);
+        LLPresetsManager::getInstance()->triggerChangeSignal();
+    }
+}
+
+void LuminousOptimiseFloater::updateApply()
+{
+    LLCheckBoxCtrl* mac = getChild<LLCheckBoxCtrl>("mac_check");
+    if (mMacChanges.empty())
+    {
+        mac->set(false);
+    }
+    mac->setEnabled(!mMacChanges.empty());
+    getChildView("apply_btn")->setEnabled(!mChanges.empty() || (mac->get() && !mMacChanges.empty()));
+}
+
+// Second Life's own graphics settings against what this Mac's level gives them (the level the first start picks for
+// the chip, levelForThisMac, read from the feature table without applying it), as the user saved them. Not measured:
+// one far over the Mac's value is named only where the live view misses the aim (down), one far under it only where
+// the view reaches it (up); both where the measure could not tell. Each goes back to the Mac's value, and only with
+// the window's check box: draw distance and the avatars drawn in full reach renders too, and people choose them on
+// purpose. Anisotropic filtering is left out: Second Life's Mac table has it off at every level.
+std::string LuminousOptimiseFloater::compareWithMac(bool down, bool up)
+{
+    mMacChanges.clear();
+    if (!down && !up)
+    {
+        return "";
+    }
+    const U32 level = LuminousOptimise::levelForThisMac();
+    const std::map<std::string, F32> mac = LLFeatureManager::getInstance()->levelValues(level,
+        { "RenderFarClip", "RenderVolumeLODFactor", "RenderAvatarMaxNonImpostors", "RenderShadowDetail",
+          "RenderTransparentWater", "RenderDeferredSSAO" });
+    auto macValue = [&mac](const char* name)
+    {
+        const auto it = mac.find(name);
+        return it == mac.end() ? -1.f : it->second;
+    };
+    auto saved = [](const char* name)
+    {
+        LLControlVariable* control = gSavedSettings.getControl(name);
+        return control ? (F32)control->getSaveValue().asReal() : -1.f;
+    };
+    std::string lines;
+    std::vector<std::string> left_out;
+    const bool auto_tune = LLPerfStats::tunables.userAutoTuneEnabled;
+    auto add = [this, &lines](const std::string& line, std::vector<std::pair<std::string, LLSD>> settings)
+    {
+        mMacChanges.push_back({ line, std::move(settings), 0.f });
+        lines += "\n- " + line;
+    };
+
+    // Draw distance: twice the Mac's draws about four times the ground; under half, little of the region shows
+    const F32 far_mac = macValue("RenderFarClip");
+    const F32 far = gSavedDrawDistance > 0.f ? gSavedDrawDistance : saved("RenderFarClip");
+    if (auto_tune && LLPerfStats::tunables.userFPSTuningStrategy != 0)
+    {
+        left_out.push_back("the draw distance");
+    }
+    else if (far_mac > 0.f && far > 0.f && ((down && far > far_mac * 2.f) || (up && far < far_mac * 0.5f)))
+    {
+        add(llformat("Draw distance %d m -> %d m: this Mac draws %d m well.%s", ll_round(far), ll_round(far_mac),
+                     ll_round(far_mac), far > far_mac ? " Renders then draw less far too." : ""),
+            { { "RenderFarClip", LLSD::Real(far_mac) } });
+    }
+
+    // Object detail: Preferences' slider runs from 1 to 4; renders draw full detail whatever it is
+    const F32 lod_mac = macValue("RenderVolumeLODFactor");
+    const F32 lod = saved("RenderVolumeLODFactor");
+    if (lod_mac > 0.f && lod > 0.f
+        && ((down && lod > 3.f && lod > lod_mac) || (up && lod <= 1.25f && lod < lod_mac)))
+    {
+        add(llformat("Object detail %.3g -> %.3g: %s", lod, lod_mac,
+                     lod > lod_mac ? "renders keep full detail." : "distant objects keep their shape."),
+            { { "RenderVolumeLODFactor", LLSD::Real(lod_mac) } });
+    }
+
+    // Avatars drawn in full: 0, or 66 and more, is no limit (the slider's top)
+    const F32 avatars_mac = macValue("RenderAvatarMaxNonImpostors");
+    const S32 avatars = ll_round(saved("RenderAvatarMaxNonImpostors"));
+    const bool no_limit = avatars == 0 || avatars >= 66;
+    if (auto_tune && LLPerfStats::tunables.userImpostorDistanceTuningEnabled)
+    {
+        left_out.push_back("the avatars drawn in full");
+    }
+    else if (avatars_mac > 0.f && avatars >= 0
+             && ((down && (no_limit || avatars > avatars_mac * 2.f))
+                 || (up && !no_limit && avatars <= 3 && avatars < avatars_mac)))
+    {
+        add(llformat("Avatars drawn in full: %s -> %d.%s",
+                     no_limit ? "no limit" : llformat("%d", avatars).c_str(), ll_round(avatars_mac),
+                     no_limit || avatars > avatars_mac ? " The others are drawn simply, in renders too." : ""),
+            { { "RenderAvatarMaxNonImpostors", LLSD::Integer(ll_round(avatars_mac)) } });
+    }
+
+    // Shadows, transparent water and ambient occlusion: Second Life's own recommended level turns them off on every
+    // Mac, and Luminous's soft shadows, volumetric light and GTAO need the shadows
+    if (up)
+    {
+        std::vector<std::pair<std::string, LLSD>> settings;
+        std::vector<std::string> names;
+        const F32 shadows_mac = macValue("RenderShadowDetail");
+        if (shadows_mac > 0.f && saved("RenderShadowDetail") < 0.5f) // off; sun only where the Mac has projectors too is a choice
+        {
+            settings.push_back({ "RenderShadowDetail", LLSD::Integer(ll_round(shadows_mac)) });
+            names.push_back("Shadows");
+        }
+        if (macValue("RenderTransparentWater") > 0.f && saved("RenderTransparentWater") < 0.5f)
+        {
+            settings.push_back({ "RenderTransparentWater", LLSD::Boolean(true) });
+            names.push_back("transparent water");
+        }
+        if (macValue("RenderDeferredSSAO") > 0.f && saved("RenderDeferredSSAO") < 0.5f)
+        {
+            settings.push_back({ "RenderDeferredSSAO", LLSD::Boolean(true) });
+            names.push_back("ambient occlusion");
+        }
+        if (!names.empty())
+        {
+            std::string list = names.front();
+            for (size_t i = 1; i < names.size(); ++i)
+            {
+                list += (i + 1 == names.size() ? " and " : ", ") + names[i];
+            }
+            list[0] = (char)toupper(list[0]);
+            const bool shadows = names.front() == "Shadows";
+            add(list + " off -> on: this Mac draws " + (names.size() > 1 || shadows ? "them" : "it") + " well."
+                    + (shadows ? " Luminous's soft shadows, volumetric light and GTAO need the shadows." : ""),
+                std::move(settings));
+        }
+    }
+
+    std::string text;
+    if (!lines.empty())
+    {
+        text = "\n\nSecond Life settings far from what this Mac draws well (not measured):" + lines
+               + "\nTo change them too, tick \"Also change these Second Life settings\" before Apply.";
+    }
+    if (!left_out.empty())
+    {
+        const std::string what = left_out.size() > 1 ? left_out[0] + " and " + left_out[1] : left_out[0];
+        text += "\n\nAuto tune is on (Performance window) and sets " + what + " itself, so "
+                + (left_out.size() > 1 ? "they are" : "it is") + " left out here.";
+    }
+    LL_INFOS("LuminousOptimise") << "Second Life settings against level " << level << " (down " << down << ", up "
+                                 << up << "): draw distance " << far << "/" << far_mac << ", object detail " << lod
+                                 << "/" << lod_mac << ", avatars " << avatars << "/" << avatars_mac << ", shadows "
+                                 << saved("RenderShadowDetail") << "/" << macValue("RenderShadowDetail") << "; "
+                                 << mMacChanges.size() << " named" << LL_ENDL;
+    return text;
 }

@@ -210,6 +210,9 @@ public:
 
     // Get system UI size based on DPI (for 96 DPI UI size should be 1.0)
     virtual F32 getSystemUISize() { return 1.0f; }
+    // <Luminous> The backing scale of the screen the window is on, whatever RenderHiDPI is: 2 on a Retina screen also
+    // with HiDPI off, where getSystemUISize is 1. getSystemUISize where the platform does not say.
+    virtual F32 getScreenBackingScale() { return getSystemUISize(); }
 
     static std::vector<std::string> getDisplaysResolutionList();
 

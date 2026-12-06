@@ -30,6 +30,7 @@
 #include "llf32uictrl.h"
 #include "v4color.h"
 #include "lluiimage.h"
+#include <vector> // <Luminous/>
 
 class LLSlider : public LLF32UICtrl
 {
@@ -79,6 +80,10 @@ public:
     // side without crossing gives the values next to it as any slider does.
     // Keys, the scroll wheel and typed values are not caught.
     void            setDetent(F32 value, S32 pixels);
+    // Several detents (a lens's notches), each as setDetent's; empty: none.
+    // Detents close together catch over fewer pixels, so the values between
+    // them stay within reach of a drag.
+    void            setDetents(const std::vector<F32>& values, S32 pixels);
     // The detent's decision for one drag position: offset, the thumb's
     // pixels from the detent; side, the side it was last on (-1, 1; 0
     // none yet) and held, whether it holds there, both kept between calls.
@@ -135,10 +140,14 @@ private:
     void            dragTo(S32 pos, S32 low_edge, S32 high_edge); // the thumb's centre along the track
     void            commitExactValue(F32 value); // not rounded to the increment: a detent's, a reset's
 
-    F32             mDetentValue = 0.f;
+    struct Detent
+    {
+        F32         value = 0.f;
+        S32         side = 0;      // the drag's side of the detent (detentHolds)
+        bool        held = false;  // the drag holds at the detent
+    };
+    std::vector<Detent> mDetents;
     S32             mDetentPixels = 0;
-    S32             mDetentSide = 0;      // the drag's side of the detent (detentHolds)
-    bool            mDetentHeld = false;  // the drag holds at the detent
     bool            mHasResetValue = false;
     F32             mResetValue = 0.f;
     // </Luminous>

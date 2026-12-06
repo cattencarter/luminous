@@ -3384,15 +3384,15 @@ bool LLAppViewer::initConfiguration()
         if (gDirUtilp->fileExists(settings_file_list))
         {
             LL_ERRS() << "Cannot load default configuration file settings_files.xml. "
-                << "Please reinstall viewer from https://needfulsl.com/luminous/download.php "
-                << "and report it at https://needfulsl.com/luminous/report.php if the problem persists."
+                << "Please reinstall viewer from https://luminousviewer.com/download.php "
+                << "and report it at https://luminousviewer.com/report.php if the problem persists."
                 << LL_ENDL;
         }
         else
         {
             LL_ERRS() << "Default configuration file settings_files.xml not found. "
-                << "Please reinstall viewer from https://needfulsl.com/luminous/download.php "
-                << "and report it at https://needfulsl.com/luminous/report.php if the problem persists."
+                << "Please reinstall viewer from https://luminousviewer.com/download.php "
+                << "and report it at https://luminousviewer.com/report.php if the problem persists."
                 << LL_ENDL;
         }
     }
@@ -6123,7 +6123,7 @@ void LLAppViewer::badNetworkHandler()
         "the issue. \n"
         " \n"
         "If the problem continues, see the Tech Support FAQ at: \n"
-        "needfulsl.com/luminous/report.php";
+        "luminousviewer.com/report.php";
     forceDisconnect(message.str());
 
     LLApp::instance()->writeMiniDump();

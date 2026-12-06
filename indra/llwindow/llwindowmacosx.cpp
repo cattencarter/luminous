@@ -2934,6 +2934,13 @@ F32 LLWindowMacOSX::getSystemUISize()
     return ::getDeviceUnitSize(mGLView);
 }
 
+// <Luminous>
+F32 LLWindowMacOSX::getScreenBackingScale()
+{
+    return mGLView ? ::getWindowBackingScale(mGLView) : 1.f;
+}
+// </Luminous>
+
 #if LL_OS_DRAGDROP_ENABLED
 /*
 S16 LLWindowMacOSX::dragTrackingHandler(DragTrackingMessage message, WindowRef theWindow,

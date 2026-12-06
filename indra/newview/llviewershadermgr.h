@@ -329,6 +329,7 @@ extern LLGLSLShader         gLuminousDoFTileProgram;         // <Luminous/> Phot
 extern LLGLSLShader         gLuminousPresentProgram;         // <Luminous/> Photo mode
 extern LLGLSLShader         gLuminousBloomDownProgram;       // <Luminous/> Photo mode
 extern LLGLSLShader         gLuminousBloomUpProgram;         // <Luminous/> Photo mode
+extern LLGLSLShader         gLuminousAirUpProgram;           // <Luminous/> Photo mode: half-size air onto the frame
 extern LLGLSLShader         gLuminousChromaticAberrationProgram; // <Luminous/> Photo mode
 extern LLGLSLShader         gLuminousClarityProgram;         // <Luminous/> Photo mode
 extern LLGLSLShader         gLuminousDiffusionProgram;       // <Luminous/> Photo mode

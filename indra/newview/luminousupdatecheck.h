@@ -36,13 +36,13 @@
 
 /// The update message, when a new version is out. Once a session, as the
 /// login screen shows, so that users have it before they log in: one GET of
-/// a small JSON file on needfulsl.com (`LuminousUpdateURL`):
+/// a small JSON file on luminousviewer.com (`LuminousUpdateURL`):
 ///
 ///     { "version": "0.9.0",
-///       "url": "https://needfulsl.com/luminous/",
+///       "url": "https://luminousviewer.com/",
 ///       "notes": "What is new, a line or two.",
 ///       "prerelease": { "version": "0.9.1",
-///                       "url": "https://needfulsl.com/luminous/download.php#pre-release",
+///                       "url": "https://luminousviewer.com/download.php#pre-release",
 ///                       "notes": "What the pre-release changes." } }
 ///
 /// `version` is the release; `prerelease`, optional, the newest pre-release.

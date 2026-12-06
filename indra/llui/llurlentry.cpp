@@ -1769,7 +1769,7 @@ std::string LLUrlEntryJira::getUrl(const std::string &string) const
     {
         // <Lumen> A ticket id typed in chat would link to FIRESTORM's bug
         // tracker. There is no Jira here; point at this project's bug reports.
-        return std::string("https://needfulsl.com/luminous/report.php"); // <Luminous> our bug reports
+        return std::string("https://luminousviewer.com/report.php"); // <Luminous> our bug reports
     }
     else
     {

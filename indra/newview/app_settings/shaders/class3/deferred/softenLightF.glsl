@@ -47,6 +47,10 @@ uniform float ssao_irradiance_max;
 #if defined(LUMINOUS_GTAO) // <Luminous>
 uniform int luminous_gtao; // 1 while photo mode's GTAO is drawn
 #endif // </Luminous>
+#if defined(LUMINOUS_RT) // <Luminous> traced reflections (Metal only)
+uniform sampler2D luminous_rt_reflection; // rgb the traced radiance times its share, a the share; 0: no answer
+uniform vec4 luminous_rt;                 // x 1 when this frame's reflections were traced
+#endif // </Luminous>
 
 // Inputs
 uniform vec4 clipPlane;
@@ -190,6 +194,15 @@ void main()
         float gloss      = 1.0 - perceptualRoughness;
 
         sampleReflectionProbes(irradiance, radiance, tc, pos.xyz, gb.normal, gloss, false, amblit_linear);
+#if defined(LUMINOUS_RT) // <Luminous>
+        // the traced share replaces the probes' radiance; screen-space reflections and the mirror probe are mixed in
+        // before, so they keep only the share the rays leave
+        if (luminous_rt.x > 0.5)
+        {
+            vec4 traced = texture(luminous_rt_reflection, tc);
+            radiance = radiance * (1.0 - traced.a) + traced.rgb;
+        }
+#endif // </Luminous>
 
         adjustIrradiance(irradiance, ambocc);
 
@@ -230,6 +243,15 @@ void main()
         vec3 legacyenv = vec3(0);
 
         sampleReflectionProbesLegacy(irradiance, glossenv, legacyenv, tc, pos.xyz, gb.normal, spec.a, envIntensity, false, amblit_linear);
+#if defined(LUMINOUS_RT) // <Luminous>
+        // the traced share replaces the probes' mirror term; screen-space reflections and the mirror probe are mixed
+        // in before, so they keep only the share the rays leave
+        if (luminous_rt.x > 0.5)
+        {
+            vec4 traced = texture(luminous_rt_reflection, tc);
+            legacyenv = legacyenv * (1.0 - traced.a) + traced.rgb;
+        }
+#endif // </Luminous>
 
         adjustIrradiance(irradiance, ambocc);
 

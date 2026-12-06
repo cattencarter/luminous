@@ -159,7 +159,18 @@ void LLSlider::setValueAndCommit(F32 value)
 // <Luminous>
 void LLSlider::setDetent(F32 value, S32 pixels)
 {
-    mDetentValue = value;
+    setDetents({ value }, pixels);
+}
+
+void LLSlider::setDetents(const std::vector<F32>& values, S32 pixels)
+{
+    mDetents.clear();
+    for (F32 value : values)
+    {
+        Detent detent;
+        detent.value = value;
+        mDetents.push_back(detent);
+    }
     mDetentPixels = llmax(pixels, 0);
 }
 
@@ -202,14 +213,42 @@ void LLSlider::commitExactValue(F32 value)
 
 void LLSlider::dragTo(S32 pos, S32 low_edge, S32 high_edge)
 {
-    if (mDetentPixels > 0 && high_edge > low_edge && mDetentValue >= mMinValue && mDetentValue <= mMaxValue)
+    if (mDetentPixels > 0 && high_edge > low_edge)
     {
-        // where updateThumbRect draws the thumb at the detent's value
-        const F32 detent_t = (mDetentValue - mMinValue) / (mMaxValue - mMinValue);
-        const S32 detent_pos = low_edge + S32(detent_t * (high_edge - low_edge));
-        if (detentHolds(pos - detent_pos, mDetentPixels, mDetentSide, mDetentHeld))
+        // where updateThumbRect draws the thumb at a detent's value
+        auto in_range = [this](const Detent& detent) { return detent.value >= mMinValue && detent.value <= mMaxValue; };
+        auto detent_pos = [&](const Detent& detent)
         {
-            commitExactValue(mDetentValue);
+            const F32 detent_t = (detent.value - mMinValue) / (mMaxValue - mMinValue);
+            return low_edge + S32(detent_t * (high_edge - low_edge));
+        };
+        // each detent follows the drag (its side, whether it holds); the first that holds takes the value
+        const Detent* caught = nullptr;
+        for (Detent& detent : mDetents)
+        {
+            if (!in_range(detent))
+            {
+                continue;
+            }
+            const S32 at = detent_pos(detent);
+            // Detents close together catch over less: a drag through one holds no nearer the next than a pixel
+            // short of halfway, so the values between them can still be reached
+            S32 reach = mDetentPixels;
+            for (const Detent& other : mDetents)
+            {
+                if (&other != &detent && in_range(other))
+                {
+                    reach = llmin(reach, (std::abs(detent_pos(other) - at) - 2) / 2);
+                }
+            }
+            if (detentHolds(pos - at, llmax(reach, 0), detent.side, detent.held) && !caught)
+            {
+                caught = &detent;
+            }
+        }
+        if (caught)
+        {
+            commitExactValue(caught->value);
             return;
         }
     }
@@ -317,8 +356,11 @@ bool LLSlider::handleMouseDown(S32 x, S32 y, MASK mask)
         mDragStartThumbRect = mThumbRect;
         // <Luminous> the drag begins on the value's side of the detent, not held
         const F32 value = getValueF32();
-        mDetentSide = (value > mDetentValue) - (value < mDetentValue);
-        mDetentHeld = false;
+        for (Detent& detent : mDetents)
+        {
+            detent.side = (value > detent.value) - (value < detent.value);
+            detent.held = false;
+        }
         // </Luminous>
     }
     make_ui_sound("UISndClick");

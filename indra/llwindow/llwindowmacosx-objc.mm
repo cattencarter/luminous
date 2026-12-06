@@ -314,6 +314,13 @@ float getDeviceUnitSize(GLViewRef view)
     return gHiDPISupport ? [(LLOpenGLView*)view llConvertSizeToBacking:NSMakeSize(1, 1)].width : 1.f;
 }
 
+// <Luminous> The backing scale of the screen the view's window is on, with HiDPI or without (the test override's when
+// set): what getDeviceUnitSize would be with HiDPI on.
+float getWindowBackingScale(GLViewRef view)
+{
+    return (float)[(LLOpenGLView*)view windowBackingScale];
+}
+
 CGRect getContentViewRect(NSWindowRef window)
 {
     return [[(LLNSWindow*)window contentView] bounds];

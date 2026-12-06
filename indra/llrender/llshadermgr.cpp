@@ -1981,6 +1981,12 @@ void LLShaderMgr::initAttribsAndUniforms()
     mReservedUniforms.push_back("border_thickness");
     mReservedUniforms.push_back("frame_rect");
     // </FS:Beq>
+    // <Luminous> traced reflections
+    mReservedUniforms.push_back("luminous_rt_reflection");
+    mReservedUniforms.push_back("luminous_rt");
+    mReservedUniforms.push_back("luminous_rt_glow");
+    mReservedUniforms.push_back("luminous_rt_water");
+    // </Luminous>
 
     llassert(mReservedUniforms.size() == END_RESERVED_UNIFORMS);
 

@@ -46,11 +46,11 @@ bool LLTransUtil::parseStrings(const std::string& xml_filename, const std::set<s
     {
         const std::string error_string =
             "Luminous couldn't access some of the files it needs and will be closed."
-            "\n\nPlease reinstall the viewer from https://needfulsl.com/luminous/download.php and "
-            "report it at https://needfulsl.com/luminous/report.php if the problem persists.";
+            "\n\nPlease reinstall the viewer from https://luminousviewer.com/download.php and "
+            "report it at https://luminousviewer.com/report.php if the problem persists.";
         LLError::LLUserWarningMsg::show(error_string, LLError::LLUserWarningMsg::ERROR_MISSING_FILES);
         gDirUtilp->dumpCurrentDirectories(LLError::LEVEL_WARN);
-        LL_ERRS() << "Couldn't load string table " << xml_filename << ". Please reinstall the viewer from https://needfulsl.com/luminous/download.php and report it at https://needfulsl.com/luminous/report.php if the problem persists." << LL_ENDL;
+        LL_ERRS() << "Couldn't load string table " << xml_filename << ". Please reinstall the viewer from https://luminousviewer.com/download.php and report it at https://luminousviewer.com/report.php if the problem persists." << LL_ENDL;
         return false;
     }
 

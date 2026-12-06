@@ -249,6 +249,7 @@ LLGLSLShader            gLuminousDoFTileProgram;         // <Luminous/> Photo mo
 LLGLSLShader            gLuminousPresentProgram;         // <Luminous/> Photo mode
 LLGLSLShader            gLuminousBloomDownProgram;       // <Luminous/> Photo mode
 LLGLSLShader            gLuminousBloomUpProgram;         // <Luminous/> Photo mode
+LLGLSLShader            gLuminousAirUpProgram;           // <Luminous/> Photo mode: half-size air onto the frame, edges kept
 LLGLSLShader            gLuminousChromaticAberrationProgram; // <Luminous/> Photo mode
 LLGLSLShader            gLuminousClarityProgram;         // <Luminous/> Photo mode
 LLGLSLShader            gLuminousDiffusionProgram;       // <Luminous/> Photo mode
@@ -1530,6 +1531,13 @@ bool LLViewerShaderMgr::loadShadersWater()
         {
             gWaterProgram.addPermutation("HAS_SUN_SHADOW", "1");
         }
+        // <Luminous> the traced water reflection's join, on Metal with ray tracing whatever the option: luminous_rt
+        // switches it, so live view and renders share one program
+        if (LuminousMetal::metal() && LL::RHI::viewerDevice() && LL::RHI::viewerDevice()->capabilities().rayTracing)
+        {
+            gWaterProgram.addPermutation("LUMINOUS_RT", "1");
+        }
+        // </Luminous>
 
         gWaterProgram.mShaderGroup = LLGLSLShader::SG_WATER;
         gWaterProgram.mShaderLevel = mShaderLevel[SHADER_WATER];
@@ -1648,6 +1656,13 @@ bool LLViewerShaderMgr::loadShadersEffects()
         {
             gGlowExtractProgram.addPermutation("HAS_NOISE", "1");
         }
+        // <Luminous> the traced glow's join, on Metal with ray tracing whatever the option: luminous_rt switches it,
+        // so live view and renders share one program
+        if (LuminousMetal::metal() && LL::RHI::viewerDevice() && LL::RHI::viewerDevice()->capabilities().rayTracing)
+        {
+            gGlowExtractProgram.addPermutation("LUMINOUS_RT", "1");
+        }
+        // </Luminous>
 
         success = gGlowExtractProgram.createShader();
         if (!success)
@@ -1778,6 +1793,7 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gLuminousPresentProgram.unload();         // <Luminous/>
         gLuminousBloomDownProgram.unload();       // <Luminous/>
         gLuminousBloomUpProgram.unload();         // <Luminous/>
+        gLuminousAirUpProgram.unload();           // <Luminous/>
         gLuminousChromaticAberrationProgram.unload(); // <Luminous/>
         gLuminousClarityProgram.unload();         // <Luminous/>
         gLuminousDiffusionProgram.unload();       // <Luminous/>
@@ -2855,6 +2871,12 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         if (LuminousPhotoMode::ambientOcclusion())
         {
             gDeferredSoftenProgram.addPermutation("LUMINOUS_GTAO", "1");
+        }
+        // the traced reflections' join, on Metal with ray tracing whatever the option: luminous_rt switches it, so
+        // live view and renders share one program
+        if (LuminousMetal::metal() && LL::RHI::viewerDevice() && LL::RHI::viewerDevice()->capabilities().rayTracing)
+        {
+            gDeferredSoftenProgram.addPermutation("LUMINOUS_RT", "1");
         }
         // </Luminous>
 
@@ -3987,6 +4009,18 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         if (!gLuminousBloomDownProgram.createShader() || !gLuminousBloomUpProgram.createShader())
         {
             LL_WARNS("Shader") << "Luminous bloom shaders failed to build; photo mode continues without it" << LL_ENDL;
+        }
+        // The volumetric light and the beams drawn at half size, added onto the frame through the same tent, kept to
+        // its side of an edge. Without it they are added through bloom's plain tent.
+        gLuminousAirUpProgram.mName = "Luminous Air Up Shader";
+        gLuminousAirUpProgram.mShaderFiles.clear();
+        gLuminousAirUpProgram.clearPermutations();
+        gLuminousAirUpProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
+        gLuminousAirUpProgram.mShaderFiles.push_back(make_pair("deferred/luminousAirUpF.glsl", GL_FRAGMENT_SHADER));
+        gLuminousAirUpProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gLuminousAirUpProgram.createShader())
+        {
+            LL_WARNS("Shader") << "Luminous air upsample shader failed to build; the half-size air is added through bloom's tent" << LL_ENDL;
         }
     }
 

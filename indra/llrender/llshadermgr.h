@@ -365,6 +365,15 @@ public:
         SNAPSHOT_BORDER_THICKNESS,          // "border_thickness"
         SNAPSHOT_FRAME_RECT,                // "frame_rect"
         // </FS:Beq>
+        // <Luminous> traced reflections
+        LUMINOUS_RT_REFLECTION,             // "luminous_rt_reflection" sampler2D: traced reflections, rgb the radiance times
+                                            // its share, a the share
+        LUMINOUS_RT,                        // "luminous_rt" vec4: x 1 when this frame's reflections were traced
+        LUMINOUS_RT_GLOW,                   // "luminous_rt_glow" sampler2D: the glow traced reflections give a pixel;
+                                            // a 1x1 0 when not traced
+        LUMINOUS_RT_WATER,                  // "luminous_rt_water" sampler2D: the water plane's traced reflection, a -1
+                                            // where no water ray left the pixel; a 1x1 0 when not traced
+        // </Luminous>
         END_RESERVED_UNIFORMS
     } eGLSLReservedUniforms;
     // clang-format on

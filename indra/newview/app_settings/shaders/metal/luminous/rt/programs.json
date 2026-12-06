@@ -1,0 +1,25 @@
+{
+  "libraries": [
+    {
+      "name": "rt",
+      "files": [
+        "luminous/rt/rttrace.metal",
+        "luminous/rt/rtshade.metal",
+        "luminous/rt/rtalpha.metal"
+      ],
+      "defines": {},
+      "compute": [],
+      "render": [
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_rt_view_fs",
+          "colorFormats": [
+            "RGBA16Float"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        }
+      ]
+    }
+  ]
+}

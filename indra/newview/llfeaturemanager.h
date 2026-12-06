@@ -148,6 +148,10 @@ public:
 
     void applyBaseMasks();
     void applyRecommendedSettings();
+    // <Luminous> What a graphics level gives each named setting, read without applying the level: the feature list
+    // is put back as it was. Names the level does not set are left out.
+    std::map<std::string, F32> levelValues(U32 level, const std::vector<std::string>& names);
+    // </Luminous>
 
     // apply the basic masks.  Also, skip one saved
     // in the skip list if true

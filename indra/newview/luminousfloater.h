@@ -102,6 +102,10 @@ private:
     void refreshShapeButtons(); ///< the Render tab's lying / standing buttons, by the chosen shape
     void refreshCustomSize(bool typing_too); ///< Custom's width and height fields, from the size chosen
     void refreshPrintFrame(); ///< the Portraits tab's Frame menu and its line of text, from the frame chosen
+    void refreshRTReflections(); ///< the Settings tab's Ray-traced reflections box, by what this Mac can trace
+    /// The greyed line under a check box, in its own row: shown with text, hidden without; the row as tall as the
+    /// text, which wraps
+    void showRestLine(const char* text_name, const char* row_name, const std::string& text);
     void onCustomSide(bool width_side); ///< a width or height typed for Custom
     void refreshShots(const std::string& select = std::string());
     void refreshTonemapper();
@@ -113,6 +117,13 @@ private:
     void refreshLogSliders();
     void onVectorSlider(const LLSD& which);
     void refreshVectorSliders();
+    // The Lens in mm (Portraits, and Effects > Focus: one setting, two rows), the Aperture in real stops and Maximum
+    // blur with its Off end (Effects > Focus)
+    void onLensSlider(LLUICtrl* ctrl);
+    void onLensText(LLUICtrl* ctrl);
+    void onAperture(const LLSD& which);
+    void onMaxBlur();
+    void refreshLens();
     void onHSLChanged();
     void onLoadLUT();
     void onSaveShot();
@@ -120,8 +131,10 @@ private:
     void onDeleteShot();
     void refreshSkies();   // the Sky menu: the region's, Luminous's, the user's own PBR skies
     void scanSkies();
-    void refreshSubjects(bool force); // the Portraits tab's Subject menu: me and the avatars nearby
+    void refreshSubjects(bool force); // the Portraits tab's Subject menu: me, and the avatars and animesh nearby
     std::string mSubjectsShown;       // that menu's entries as built, to build it again only on a change
+    std::string mAnimeshShown;        // its animesh as logged last
+    std::map<LLUUID, U32> mAnimeshOffered; // each animesh it has offered, in the order first offered
     void refreshPresets(const std::string& select = std::string());
     void onSavePreset();
     void onLoadPreset();
@@ -149,6 +162,8 @@ private:
     bool mFolded = false;
     S32 mPauseShown = -1;      // the pause buttons' icon: 0 pause, 1 play again
     void refreshPauseButtons();
+    S32 mMoonShown = -1;       // the Lighting tab's sun / moon buttons: 0 the sun lit, 1 the moon
+    void refreshSunMoonButtons();
     S32 mOpenWidth = 0; // as laid out: the content and the column
     std::vector<LLHandle<LLView>> mTopBars;       // Firestorm's navigation and favourites bars
     std::vector<std::pair<LLHandle<LLButton>, S32>> mEffectButtons; // per EFFECT_MODES: the button, the state shown
@@ -244,6 +259,9 @@ public:
     /// render smaller than asked, why, and what helps ("\n" between
     /// paragraphs). Cleared when the next render begins.
     static void setNote(const std::string& note);
+    /// The note as shown now, so that a paragraph can be added after it;
+    /// empty without a note or a render shown.
+    static std::string note();
     static bool rendering();
     /// Stop was asked for, with the Stop button or Esc: the render ends
     /// without a picture.

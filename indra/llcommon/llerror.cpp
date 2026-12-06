@@ -1643,8 +1643,8 @@ namespace LLError
         // Files Are missing, likely can't localize.
         const std::string error_string =
             "Luminous couldn't access some of the files it needs and will be closed."
-            "\n\nPlease reinstall the viewer from https://needfulsl.com/luminous/download.php and "
-            "report it at https://needfulsl.com/luminous/report.php if the problem persists.";
+            "\n\nPlease reinstall the viewer from https://luminousviewer.com/download.php and "
+            "report it at https://luminousviewer.com/report.php if the problem persists.";
         sHandler("Missing Files", error_string, ERROR_MISSING_FILES);
     }
 

@@ -2,13 +2,14 @@
 <!-- <Luminous> Optimise my settings: measures where the user stands what
      MetalFX upscaling gives (on Metal, where it is off) and what each live
      effect costs, and proposes MetalFX upscaling, what to keep for renders, or
-     a lower preview resolution, to reach LuminousOptimiseTargetFPS. Nothing
+     a lower preview resolution, to reach LuminousOptimiseTargetFPS, and lists
+     Second Life settings far from what this Mac draws well (mac_check). Nothing
      changes until Apply. LuminousOptimiseFloater. -->
 <floater
  can_close="true"
  can_minimize="false"
  can_resize="false"
- height="450"
+ height="506"
  layout="topleft"
  name="luminous_optimise"
  positioning="centered"
@@ -18,7 +19,7 @@
  width="420">
 	<text
 	 follows="left|top"
-	 height="62"
+	 height="96"
 	 layout="topleft"
 	 left="12"
 	 name="intro"
@@ -66,6 +67,17 @@
 	 width="404"
 	 word_wrap="true" />
 	<check_box
+	 enabled="false"
+	 follows="left|top"
+	 height="16"
+	 label="Also change these Second Life settings"
+	 layout="topleft"
+	 left="12"
+	 name="mac_check"
+	 tool_tip="Second Life settings far from what this Mac draws well, listed above when there are any. Off unless you tick it: draw distance and the avatars drawn in full change your renders too."
+	 top_pad="8"
+	 width="396" />
+	<check_box
 	 control_name="LuminousOptimiseOffer"
 	 follows="left|top"
 	 height="16"
@@ -73,7 +85,7 @@
 	 layout="topleft"
 	 left="12"
 	 name="offer_check"
-	 top_pad="8"
+	 top_pad="6"
 	 width="300" />
 	<button
 	 follows="left|top"

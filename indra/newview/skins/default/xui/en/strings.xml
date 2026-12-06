@@ -11,7 +11,7 @@
 	<string name="CAPITALIZED_APP_NAME">LUMEN</string>
 	<string name="SECOND_LIFE_GRID">Second Life Grid</string>
 	<string name="SUPPORT_SITE">Second Life Support</string>
-	<string name="DOWNLOAD_URL">https://needfulsl.com/luminous/download.php</string>
+	<string name="DOWNLOAD_URL">https://luminousviewer.com/download.php</string>
 	<string name="CURRENT_GRID"/> <!-- Will be set in fsgridhandler.cpp / llviewernetwork.cpp -->
 	<string name="VIEWER_GENERATION">Viewer [VERSION]</string>
 	<string name="SHORT_VIEWER_GENERATION">V[VERSION]</string>
@@ -142,7 +142,7 @@ Voice Server Version: [VOICE_VERSION]
     <string name="AgniGridLabelShort">Agni (production)</string>
     <string name="AditiGridLabelShort">Aditi (beta)</string>
 	
-	<string name="ViewerDownloadURL">https://needfulsl.com/luminous/download.php</string>
+	<string name="ViewerDownloadURL">https://luminousviewer.com/download.php</string>
 	<string name="LoginFailedViewerNotPermitted">
 The viewer you are using can no longer access Second Life. Please visit the following page to download a new viewer:
 https://secondlife.com/support/downloads/
@@ -409,7 +409,7 @@ are allowed.
 
 	<string name="ReleaseNotes">Release Notes</string>
 	<!-- Always mark translate="false" for strings that are nothing but URLs, as they don't need translation. -->
-	<string name="RELEASE_NOTES_BASE_URL" translate="false">https://needfulsl.com/luminous/releases.php#v</string>
+	<string name="RELEASE_NOTES_BASE_URL" translate="false">https://luminousviewer.com/releases.php#v</string>
 
 	<!-- Indicates something is being loaded. Maybe should be merged with RetrievingData -->
 	<string name="LoadingData">Loading...</string>

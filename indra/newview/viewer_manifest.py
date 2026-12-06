@@ -986,7 +986,7 @@ class Windows_x86_64_Manifest(ViewerManifest):
         # this viewer's download page, not firestormviewer.org's per-channel
         # pages, which do not publish it. One page, because there is one
         # build.
-        return "https://needfulsl.com/luminous/download.php"
+        return "https://luminousviewer.com/download.php"
         # </Lumen>
         
 

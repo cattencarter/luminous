@@ -6714,6 +6714,19 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
     S32 original_height = 0;
     bool reset_deferred = false;
     F32 original_fov = LLViewerCamera::getInstance()->getView();
+    // <Luminous> depth of field's lens is the live view's, whatever the picture's shape does to the camera's view
+    struct LuminousLensView
+    {
+        bool set;
+        ~LuminousLensView()
+        {
+            if (set)
+            {
+                LuminousPhotoMode::endLensView();
+            }
+        }
+    } luminous_lens_view{ LuminousPhotoMode::beginLensView(original_fov) };
+    // </Luminous>
 
     LLRenderTarget scratch_space;
     // <Luminous> a resize of the targets the world view's change asked for, held while they are at the picture's size

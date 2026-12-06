@@ -663,6 +663,58 @@ namespace LuminousMetal
         }
     }
 
+    namespace
+    {
+        const Texture* sWholeSceneMips = nullptr; // the whole view's scene map, its levels made (wholeSceneMapDrawn)
+
+        // A texture's own levels, below level 0, made by compute.
+        bool makeOwnMips(Texture* own)
+        {
+            Device* device = viewerDevice();
+            if (!device || !own || !sProgram.ready() || !device->capabilities().computePasses)
+            {
+                return false;
+            }
+            ComputePipeline* spd = sProgram.compute(KERNEL_SPD);
+            ComputePipeline* down = sProgram.compute(KERNEL_MIP_DOWN);
+            const TextureDesc& desc = own->desc();
+            if (!ready(spd) || !ready(down) || !spdBuffers(*device) || desc.samples > 1 || desc.mipLevels <= 1
+                || !(desc.usage & TEXTURE_STORAGE))
+            {
+                return false;
+            }
+            Encoder& encoder = device->encoder();
+            LL_PROFILE_GPU_ZONE("luminous whole scene mips");
+            if (!encoder.beginComputePass({ "luminous whole scene mips" }))
+            {
+                return false;
+            }
+            recordSceneMips(encoder, own, spd, down);
+            encoder.endComputePass();
+            return true;
+        }
+    }
+
+    void wholeSceneMapDrawn(LLRenderTarget* scene, bool wanted)
+    {
+        sWholeSceneMips = nullptr;
+        if (!metal() || !scene || !wanted)
+        {
+            return;
+        }
+        Texture* own = scene->getRHITexture(0);
+        if (makeOwnMips(own))
+        {
+            sWholeSceneMips = own;
+        }
+    }
+
+    Texture* wholeSceneMipChain(LLRenderTarget* scene)
+    {
+        Texture* own = scene ? scene->getRHITexture(0) : nullptr;
+        return metal() && own && own == sWholeSceneMips ? own : nullptr;
+    }
+
     void sceneMapDrawn(LLRenderTarget* scene, bool wanted)
     {
         if (!metal())

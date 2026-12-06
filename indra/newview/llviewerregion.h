@@ -434,6 +434,8 @@ public:
     U32 getNumOfActiveCachedObjects() const;
     LLSpatialPartition* getSpatialPartition(U32 type);
     LLVOCachePartition* getVOCachePartition();
+    /// A list in the log of the cached entries within radius of a point in agent space (diagnostic)
+    void logCacheEntriesNear(const LLVector3& agent_point, F32 radius, const std::string& what);
 
     bool objectIsReturnable(const LLVector3& pos, const std::vector<LLBBox>& boxes) const;
     bool childrenObjectReturnable( const std::vector<LLBBox>& boxes ) const;

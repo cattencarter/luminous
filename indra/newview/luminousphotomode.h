@@ -293,9 +293,17 @@ namespace LuminousPhotoMode
     /// at the window's size (a frame not drawn for the scaler, as it settles). Where MetalFX cannot scale
     /// (LuminousMetal::temporalUsable false), the live view is at full size and FXAA runs.
     bool fxaaLeftOut();
-    /// Called from settings_setup_listeners: switching MetalFX temporal on where the live view is at full size or at
-    /// Quarter sets Preview resolution to Half, with a tip; choosing full size while it is on says that it rests.
-    /// Only for the user's own changes in the world, never while settings are set together (settingTipsHeld).
+    /// The screen MetalFX temporal would scale to, from the window's pixels: Retina where the window has a Retina
+    /// screen's pixels (HiDPI on, a backing scale of 2), HiDPIOff on a Retina screen with HiDPI off, NotRetina on a
+    /// screen of one pixel per point. Away from Retina, the live view MetalFX builds up has pixels large enough to see:
+    /// the edges of what moves look grainy, without anti-aliasing, until they settle.
+    enum class TemporalScreen { Retina, HiDPIOff, NotRetina };
+    TemporalScreen temporalScreen();
+    /// Called from settings_setup_listeners: switching MetalFX temporal on away from Retina (temporalScreen) asks
+    /// first, and Cancel switches it off again; switched on where the live view is at full size or at Quarter, it
+    /// sets Preview resolution to Half (Three quarters away from Retina), with a tip; choosing full size while it is
+    /// on says that it rests. Only for the user's own changes in the world, never while settings are set together
+    /// (settingTipsHeld).
     void initTemporalTips();
     /// Held while Luminous sets settings for the user rather than the user setting them -- the Optimise window's
     /// measures, Apply and Put back, the settings for the Mac at the first start -- so that the tips that answer the
@@ -434,6 +442,9 @@ namespace LuminousPhotoMode
     F32 lensShare(F32 aperture);                    ///< sampled aperture over the f-number's; 0 unless sampled
     F32 lensFill();                                 ///< of the sampled blur, what each frame's own keeps
     void jitterShadowCaster(LLVector3& caster_dir); ///< toward the sun or moon: moved across its disc
+    /// The tangent radius of the light each frame's soft shadow filter spreads round the frame's point on the
+    /// sun's disc (luminous_shadow_softness), 0 when soft shadows are not drawn now
+    F32 shadowFillRadius();
 
     /// Photo mode's ambient occlusion, LuminousPhotoAO: GTAO in place of
     /// Linden's (aoUtil.glsl, LUMINOUS_GTAO), where Firestorm computes AO --
@@ -543,6 +554,14 @@ namespace LuminousPhotoMode
     void moveEnvironmentSun();
     /// While the region's own sky shows: the sun settings follow its sun.
     void followShownSun();
+    /// The moon moved to LuminousEnvMoonAzimuth / ...Elevation in the sky
+    /// showing, its sun left where it is; kept as the sun moves, until
+    /// another sky (as a style's moon). The region's sky freezes as for the sun.
+    void moveEnvironmentMoon();
+    /// LuminousEnvMoonAzimuth / ...Elevation follow the moon showing: the
+    /// sky's own, or where it was placed. Only when it has moved since the
+    /// last time, unless `now` (a sky chosen, the moon button).
+    void followShownMoon(bool now = false);
     /// As applyEnvironment, the sun where given instead, and the moon where
     /// given (kept as the sun moves, until another sky).
     bool applyEnvironmentWithSun(const std::string& name, const F32* sun_azimuth, const F32* sun_elevation,
@@ -569,22 +588,96 @@ namespace LuminousPhotoMode
     /// The camera's view angle as Luminous ships it (View > Zoom Default),
     /// also the one a pause gives back when it ends.
     void resetViewAngle();
-    /// The camera framed on the subject from its skeleton: [framing] face,
-    /// half, low, tilted, behind or sidelow; [around] and [pitch] in degrees
-    /// change it. view_direction, if given, gets where it looks.
+
+    /// The lens as a full-frame camera's: the picture's height is 24 mm, so a
+    /// vertical view angle (radians) is a focal length of 12 / tan(view / 2)
+    /// mm. Every picture shape is a centred crop of the camera's view, so a
+    /// shape never changes the number; a 3:2 picture is exactly full frame.
+    F32 lensMillimetres(F32 view);
+    F32 lensViewAngle(F32 millimetres);
+    /// The live camera's vertical view angle: the camera's own, or during a
+    /// render or snapshot the one it had before the frame's margin and the
+    /// picture's shape changed it (beginLensView). Depth of field takes its
+    /// focal length from this.
+    F32 lensView();
+    /// Called at the start of a render or snapshot with the camera's view
+    /// before it is changed, and endLensView when it is put back; nested
+    /// calls keep the outermost view. True if this call set it (and so ends it).
+    bool beginLensView(F32 view);
+    void endLensView();
+    /// The one way the Lens control, its notches, its text, its D button and
+    /// LEAP change the lens. While the scene is paused the camera moves along
+    /// its axis so the plane in focus keeps its size in the picture (the
+    /// perspective changes); otherwise, or where that move would pass the
+    /// camera's distance limits or the focus is far (a building), the camera
+    /// stays and only the view angle changes, as View > Zoom does. Nothing in
+    /// mouselook or under the joystick's flycam, which keep their own view.
+    /// Play gives back the view angle from before the pause.
+    void setLens(F32 view);
+    /// The vertical view the Portraits tab's D button gives (about 21 mm).
+    F32 defaultLensView();
+
+    /// The f-number of a real full-frame lens for the stored CameraFNumber:
+    /// Second Life's depth of field counts the view angle in CameraFieldOfView
+    /// as a CameraFocalLength lens and takes 1.414 f / N as the aperture's
+    /// radius, so its blur at an f-number is a real lens's at that f-number
+    /// times 1 / apertureScale() (0.147 at the defaults). The setting keeps
+    /// its meaning; the Aperture control shows and sets real stops through it.
+    F32 apertureScale();
+    F32 realFNumber();                ///< apertureScale() * CameraFNumber
+    void setRealFNumber(F32 fnumber); ///< CameraFNumber = fnumber / apertureScale()
+    /// CameraMaxCoF at or above this is no limit of the user's: Maximum blur Off.
+    constexpr F32 MAX_BLUR_OFF = 1000.f;
+    bool maxBlurOff();
+    /// The safety cap on the blur that is always on, in window pixels
+    /// (CameraMaxCoF's unit): 8 % of the picture's height or the lens's
+    /// frame's, whichever is smaller. frame_view is the vertical view of the
+    /// frame being drawn, the lens's own in the live view; a render's frame
+    /// is larger or smaller by its margin and shape.
+    F32 blurSafetyCap(F32 frame_view);
+    /// The Aperture control's scale, in thirds of a stop from f/1 (6 log2 N):
+    /// f/0.4 to f/32, and the f-number marked on a lens at each.
+    constexpr S32 APERTURE_FASTEST_THIRD = -8;
+    constexpr S32 APERTURE_SLOWEST_THIRD = 30;
+    F32 apertureThirdStop(S32 third);
+    std::string fNumberText(F32 fnumber); ///< "0.45", "2.8", "11"
+    /// "85 mm f/2.8, focus 2.1 m, blur limit off", for a render's log.
+    std::string lensSummary();
+    /// The camera framed on the subject: [framing] face, half, low, tilted,
+    /// behind or sidelow; [around] and [pitch] in degrees change it.
+    /// view_direction, if given, gets where it looks. A person is framed
+    /// from the skeleton; an animesh from a box round its mesh as posed:
+    /// for a face its head where the mesh is rigged to the head, else and
+    /// for the other framings all of it, fitted to the picture's height and
+    /// width.
     bool frameAvatar(const LLSD& camera, LLVector3* view_direction);
-    // While the camera is the one a framing set: the framed avatar's eyes,
-    // in agent coordinates, for depth of field to focus on.
+    // While the camera is the one a framing set: the framed avatar's eyes
+    // (an animesh's eyes or the near side of its head), in agent
+    // coordinates, for depth of field to focus on.
     bool eyeFocus(LLVector3& focus_agent);
-    /// Whom styles and framings are of (LuminousPortraitSubject, an avatar's
-    /// UUID, "" for my own): that avatar while it is a person's, drawn, with
-    /// a head and a pelvis, drawn within 64 m of mine, and RLV lets nearby
-    /// people show; otherwise my own, and the setting goes back to "" with a
-    /// notice. nullptr only while my own avatar is not there either.
+    /// Whom styles and framings are of (LuminousPortraitSubject: an avatar's
+    /// UUID, an animesh's root object's UUID, "" for my own): that avatar
+    /// while it is a person's, drawn, with a head and a pelvis, drawn within
+    /// 64 m of mine, and RLV lets nearby people show; or that animesh (its
+    /// control avatar) while it is drawn in full within 64 m, free-standing,
+    /// worn by me, or worn by someone who could be chosen; otherwise my own,
+    /// and the setting goes back to "" with a notice. nullptr only while my
+    /// own avatar is not there either.
     LLVOAvatar* portraitSubject();
-    /// The avatars the Portraits tab offers besides mine: drawn within 30 m
-    /// (the chosen one while portraitSubject keeps it), nearest first.
-    void portraitSubjects(std::vector<LLVOAvatar*>& avatars);
+    /// What the Portraits tab offers besides mine: the avatars drawn within
+    /// 30 m, nearest first, and the animesh drawn within 30 m (as
+    /// portraitSubject takes them), the 8 nearest; the chosen one stays in
+    /// either list while portraitSubject keeps it.
+    void portraitSubjects(std::vector<LLVOAvatar*>& avatars, std::vector<LLVOAvatar*>& animesh);
+    /// What LuminousPortraitSubject holds for a subject: an animesh's root
+    /// object's UUID (which outlives its control avatar), else the avatar's.
+    LLUUID subjectID(const LLVOAvatar* subject);
+    /// The avatar wearing an animesh; nullptr for one that stands free.
+    LLVOAvatar* animeshWearer(LLVOAvatar* animesh);
+    /// An animesh's own name: the inventory item's for one I wear, else the
+    /// object's name from the region, asked for once (as a hover tip asks).
+    /// False while it is not known.
+    bool animeshName(LLVOAvatar* animesh, std::string& name);
     /// True while only the sun of the sky showing is being moved: then
     /// LLEnvironment keeps the reflection probes, which catch up as they
     /// update, instead of emptying them all (emptied, they would turn the

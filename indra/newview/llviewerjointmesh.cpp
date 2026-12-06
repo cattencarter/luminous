@@ -210,6 +210,30 @@ bool LLViewerJointMesh::luminousMotionDraw(LuminousMotionDraw& draw)
 }
 
 //-----------------------------------------------------------------------------
+// luminousDrawnTexture()
+// The texture drawShape binds for this mesh, by drawShape's own choice.
+//-----------------------------------------------------------------------------
+LLGLTexture* LLViewerJointMesh::luminousDrawnTexture(bool& composite) const
+{
+    composite = false;
+    if (mTestImage)
+    {
+        return nullptr;
+    }
+    LLViewerTexLayerSet* layerset = dynamic_cast<LLViewerTexLayerSet*>(mLayerSet);
+    if (layerset)
+    {
+        if (layerset->hasComposite())
+        {
+            composite = true;
+            return layerset->getViewerComposite();
+        }
+        return nullptr;
+    }
+    return mTexture.get();
+}
+
+//-----------------------------------------------------------------------------
 // luminousJointMatrices()
 // uploadJointMatrices' matrices without the view: each joint's world matrix (the agent frame) with its pivot
 // added through its rotation, transposed into the same layout.
@@ -283,6 +307,145 @@ void LLViewerJointMesh::luminousJointMatrices(F32 matrices[LUMINOUS_JOINT_FLOATS
             memcpy(matrices + offset * 4, joint_mats[joint_num].mMatrix[axis], sizeof(F32) * 4);
         }
     }
+}
+
+//-----------------------------------------------------------------------------
+// luminousPose()
+// The drawn mesh posed as the avatar programs pose it (skinned) or as drawShape places it (rigid).
+//-----------------------------------------------------------------------------
+bool LLViewerJointMesh::luminousPose(const F32 matrices[LUMINOUS_JOINT_FLOATS], std::vector<LLVector4a>& positions,
+                                     std::vector<LLVector4a>& normals, std::vector<LLVector2>& tex_coords,
+                                     std::vector<U16>& indices, LLColor4& colour)
+{
+    LuminousMotionDraw draw;
+    if (!luminousMotionDraw(draw))
+    {
+        return false;
+    }
+    const bool skinned = draw.skinned;
+
+    // The vertices drawShape draws: its face's buffer as updateFaceData filled it (the buffer's CPU copy), else the
+    // poly mesh updateFaceData copies from. Positions and normals are four floats a vertex in both.
+    U32 vertices = 0;
+    const F32* coords = nullptr;
+    const F32* mesh_normals = nullptr;
+    const LLVector2* uvs = nullptr;
+    const F32* weights = nullptr;
+    const LLVertexBuffer* buffer = draw.buffer;
+    if (buffer && buffer->getMappedData() && buffer->getMappedIndices() &&
+        buffer->hasDataType(LLVertexBuffer::TYPE_VERTEX) && buffer->hasDataType(LLVertexBuffer::TYPE_NORMAL) &&
+        buffer->hasDataType(LLVertexBuffer::TYPE_TEXCOORD0) &&
+        (!skinned || buffer->hasDataType(LLVertexBuffer::TYPE_WEIGHT)) && draw.end < buffer->getNumVerts() &&
+        draw.offset + draw.count <= buffer->getNumIndices() &&
+        buffer->getIndicesSize() >= buffer->getNumIndices() * sizeof(U16))
+    {
+        vertices = draw.end - draw.start + 1;
+        if (vertices > 65536 || draw.count < 3)
+        {
+            return false;
+        }
+        const U8* data = buffer->getMappedData();
+        coords = reinterpret_cast<const F32*>(data + buffer->getOffset(LLVertexBuffer::TYPE_VERTEX)) + size_t(draw.start) * 4;
+        mesh_normals = reinterpret_cast<const F32*>(data + buffer->getOffset(LLVertexBuffer::TYPE_NORMAL)) + size_t(draw.start) * 4;
+        uvs = reinterpret_cast<const LLVector2*>(data + buffer->getOffset(LLVertexBuffer::TYPE_TEXCOORD0)) + draw.start;
+        if (skinned)
+        {
+            weights = reinterpret_cast<const F32*>(data + buffer->getOffset(LLVertexBuffer::TYPE_WEIGHT)) + draw.start;
+        }
+        const U16* drawn = reinterpret_cast<const U16*>(buffer->getMappedIndices()) + draw.offset;
+        indices.resize(size_t(draw.count / 3) * 3);
+        for (size_t k = 0; k < indices.size(); ++k)
+        {
+            const U32 index = drawn[k];
+            if (index < draw.start || index > draw.end)
+            {
+                return false;
+            }
+            indices[k] = U16(index - draw.start);
+        }
+    }
+    else
+    {
+        vertices = mMesh->getNumVertices();
+        const S32 faces = mMesh->getNumFaces();
+        const LLPolyFace* poly_faces = mMesh->getFaces();
+        coords = mMesh->getCoords() ? mMesh->getCoords()->getF32ptr() : nullptr;
+        mesh_normals = mMesh->getNormals() ? mMesh->getNormals()->getF32ptr() : nullptr;
+        uvs = mMesh->getTexCoords();
+        weights = skinned ? mMesh->getWeights() : nullptr;
+        if (vertices == 0 || vertices > 65536 || faces <= 0 || !poly_faces)
+        {
+            return false;
+        }
+        indices.resize(size_t(faces) * 3);
+        for (S32 f = 0; f < faces; ++f)
+        {
+            for (S32 c = 0; c < 3; ++c)
+            {
+                const S32 index = poly_faces[f][c];
+                if (index < 0 || U32(index) >= vertices)
+                {
+                    return false;
+                }
+                indices[size_t(f) * 3 + c] = U16(index);
+            }
+        }
+    }
+    if (!coords || !mesh_normals || !uvs || (skinned && !weights))
+    {
+        return false;
+    }
+
+    positions.resize(vertices);
+    normals.resize(vertices);
+    tex_coords.assign(uvs, uvs + vertices);
+    if (skinned)
+    {
+        // avatarSkinV: rows i, i + 15 and i + 30 of joint floor(w), mixed toward the next joint's by fract(w)
+        constexpr S32 last = LL_CHARACTER_MAX_JOINTS_PER_MESH - 1;
+        for (U32 v = 0; v < vertices; ++v)
+        {
+            const F32 w = weights[v];
+            const F32 whole = floorf(w);
+            const S32 i = llclamp(S32(whole), 0, last);
+            const S32 next = llmin(i + 1, last);
+            const F32 x = w - whole;
+            const F32* p = coords + size_t(v) * 4;
+            const F32* n = mesh_normals + size_t(v) * 4;
+            F32 pos[3];
+            F32 nor[3];
+            for (U32 axis = 0; axis < 3; ++axis)
+            {
+                const F32* a = matrices + (LL_CHARACTER_MAX_JOINTS_PER_MESH * axis + U32(i)) * 4;
+                const F32* b = matrices + (LL_CHARACTER_MAX_JOINTS_PER_MESH * axis + U32(next)) * 4;
+                F32 row[4];
+                for (U32 c = 0; c < 4; ++c)
+                {
+                    row[c] = a[c] + (b[c] - a[c]) * x;
+                }
+                pos[axis] = row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3];
+                nor[axis] = row[0] * n[0] + row[1] * n[1] + row[2] * n[2];
+            }
+            positions[v].set(pos[0], pos[1], pos[2], 0.f);
+            normals[v].set(nor[0], nor[1], nor[2], 0.f);
+            normals[v].normalize3fast();
+        }
+    }
+    else
+    {
+        const LLMatrix4 joint_to_world = getWorldMatrix();
+        const LLMatrix3 rotation = joint_to_world.getMat3();
+        for (U32 v = 0; v < vertices; ++v)
+        {
+            const LLVector3 p = LLVector3(coords + size_t(v) * 4) * joint_to_world;
+            LLVector3 n = LLVector3(mesh_normals + size_t(v) * 4) * rotation;
+            n.normVec();
+            positions[v].set(p.mV[VX], p.mV[VY], p.mV[VZ], 0.f);
+            normals[v].set(n.mV[VX], n.mV[VY], n.mV[VZ], 0.f);
+        }
+    }
+    colour = mColor;
+    return true;
 }
 // </Luminous>
 

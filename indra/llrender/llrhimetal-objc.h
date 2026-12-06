@@ -1873,6 +1873,18 @@ public:
     /// frames into drawables); false after a WARN line. detachSecond takes both off it again.
     bool attachSecond(IdMTL4CommandQueue queue, CAMetalLayer* layer);
     void detachSecond(IdMTL4CommandQueue queue, CAMetalLayer* layer);
+    /// A set of its own, on no queue yet: the ray tracer's scene holds what its kernels reach through addresses and
+    /// resource IDs in one. False after a WARN line.
+    bool create(IdMTLDevice device, std::string_view label);
+    /// The set on a classic queue too (the ray tracer's), for every command buffer committed there from now on
+    /// (MTLCommandQueue.h, addResidencySet:); false after a WARN line. detachClassic takes it off again.
+    bool attachClassic(IdMTLCommandQueue queue);
+    void detachClassic(IdMTLCommandQueue queue);
+    /// Commits the set when it changed, then the classic command buffer, under the mutex as commitToQueue does: the
+    /// set's admissions so far are resident for that command buffer.
+    void commitClassic(IdMTLCommandBuffer buffer);
+    /// Takes every allocation out of the set and commits it, so the set holds nothing when it goes.
+    void retireAll();
     /// The allocations in the set, admitted and not yet retired (so released ones the lifecycle has not
     /// freed yet are counted), grouped by what they are -- a texture's size, format, levels and samples, a
     /// buffer's name -- largest first: each group's count and bytes (MTLAllocation's allocatedSize), the
@@ -2806,6 +2818,19 @@ public:
     /// The time limit of submitAndWait's, drainFeedback's and waitForFrame's waits; METAL_WAIT_MS unless a test
     /// shortens it.
     void limitWaits(U32 ms) { mWaitLimitMs = ms; }
+    /// The time limit of the device's waits for the GPU now (limitWaits), for a wait on the hand-off's event.
+    U32 waitLimitMs() const { return mWaitLimitMs; }
+    /// What another queue's work comes after: the frame slot's event and the serial this queue signals it with once
+    /// the GPU has finished everything recorded so far. A null event: nothing was sent.
+    struct HandOff
+    {
+        IdMTLSharedEvent event = nil;
+        U64 value = 0;
+    };
+    /// The hand-off to the ray tracer's queue between passes, main thread: what is recorded so far is sent as
+    /// submitPending sends it, the new targets' clears first, and the event and value come back. This queue waits for
+    /// nothing; the CPU waits for the value before the other queue's work is committed.
+    HandOff sendForHandOff();
     /// The visibility ring's slots, before its buffer is made (METAL_VISIBILITY_SLOTS otherwise).
     void limitVisibilitySlots(U32 slots)
     {

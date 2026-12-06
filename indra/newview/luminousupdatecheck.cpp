@@ -112,7 +112,7 @@ namespace
         std::string link = offered["url"].asString();
         if (link.rfind("https://", 0) != 0)
         {
-            link = "https://needfulsl.com/luminous/";
+            link = "https://luminousviewer.com/";
         }
         std::string notes = offered["notes"].asString();
         LLStringUtil::trim(notes);

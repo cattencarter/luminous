@@ -103,11 +103,14 @@ if (DARWIN)
   include(Metal)
   list(APPEND llrender_SOURCE_FILES llrhimsl.cpp llrhimetaldevice-objc.mm llrhimetalresource-objc.mm
        llrhimetalencoder-objc.mm llrhimetalpipeline-objc.mm llrhimetalsurface-objc.mm
-       llrhimetalbinding-objc.mm llrhimetalnative-objc.mm llrhimetalbc7-objc.mm)
-  list(APPEND llrender_HEADER_FILES llrhimsl.h llrhimetal.h llrhimetal-objc.h llrhimetalbc7.metal.inc)
+       llrhimetalbinding-objc.mm llrhimetalnative-objc.mm llrhimetalbc7-objc.mm
+       llrhimetalraytrace-objc.mm)
+  list(APPEND llrender_HEADER_FILES llrhimsl.h llrhimetal.h llrhimetal-objc.h llrhimetalbc7.metal.inc
+       llrhiraytrace.h)
   ll_metal_sources(llrhimetaldevice-objc.mm llrhimetalresource-objc.mm llrhimetalencoder-objc.mm
                    llrhimetalpipeline-objc.mm llrhimetalsurface-objc.mm
-                   llrhimetalbinding-objc.mm llrhimetalnative-objc.mm llrhimetalbc7-objc.mm) # the Metal backend
+                   llrhimetalbinding-objc.mm llrhimetalnative-objc.mm llrhimetalbc7-objc.mm
+                   llrhimetalraytrace-objc.mm) # the Metal backend
 endif ()
 
 add_library (llrender ${llrender_SOURCE_FILES})

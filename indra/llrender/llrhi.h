@@ -519,6 +519,11 @@ struct Capabilities
     /// 0 without a temporal scaler
     F32 temporalMinScale = 0.f;
     F32 temporalMaxScale = 0.f;
+    /// RayTrace::Tracer (llrhiraytrace.h): compute kernels that trace rays through acceleration structures, where the
+    /// Metal device supports ray tracing; false on GL
+    bool rayTracing = false;
+    /// Ray tracing in the GPU's hardware (Apple9 and later); without it rayTracing runs in shader code, much slower
+    bool rayTracingHardware = false;
     bool depthClamp = false;
     bool debugLabels = false;
 

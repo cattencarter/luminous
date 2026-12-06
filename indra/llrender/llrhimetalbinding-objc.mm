@@ -290,6 +290,68 @@ void MetalResidency::detachSecond(IdMTL4CommandQueue queue, CAMetalLayer* layer)
     }
 }
 
+bool MetalResidency::create(IdMTLDevice device, std::string_view label)
+{
+    MTLResidencySetDescriptor* descriptor = [MTLResidencySetDescriptor new];
+    descriptor.label = metalString(label);
+    NSError* error = nil;
+    IdMTLResidencySet set = [device newResidencySetWithDescriptor:descriptor error:&error]; // MTLDevice.h
+    if (!set)
+    {
+        warnCreateFailed("residency set", label, error ? error.description.UTF8String : "no residency set");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(mMutex);
+    mSet = set;
+    return true;
+}
+
+bool MetalResidency::attachClassic(IdMTLCommandQueue queue)
+{
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (!mSet || !queue)
+    {
+        warnCreateFailed("ray tracing queue", "Metal", "no residency set to put on it");
+        return false;
+    }
+    [queue addResidencySet:mSet];
+    return true;
+}
+
+void MetalResidency::detachClassic(IdMTLCommandQueue queue)
+{
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (mSet && queue)
+    {
+        [queue removeResidencySet:mSet];
+    }
+}
+
+void MetalResidency::commitClassic(IdMTLCommandBuffer buffer)
+{
+    // Only committed allocations are resident (MTLResidencySet.h), and API validation reads the queue's sets while it
+    // checks the commit, so the upload thread's admit waits for both.
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (mChanged && mSet)
+    {
+        [mSet commit];
+        mChanged = false;
+    }
+    [buffer commit];
+}
+
+void MetalResidency::retireAll()
+{
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (mSet)
+    {
+        [mSet removeAllAllocations];
+        [mSet commit];
+    }
+    mCensus.clear();
+    mChanged = false;
+}
+
 IdMTLResidencySet MetalResidency::layerSet() const
 {
     std::lock_guard<std::mutex> lock(mMutex);

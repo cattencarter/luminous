@@ -5,9 +5,13 @@
 // - luminous_air_mask: the shafts' mask (the darkest of a 3 x 3 grid of the sky round the sun) and
 //   its 5 x 5 tent softening in one kernel, the mask of a tile and its halo kept in threadgroup memory;
 // - luminous_air_half: what is drawn at half size this frame (any of the shafts' gather, the
-//   volumetric light and the beams, every projector of a batch in one pass), summed into one texture;
+//   volumetric light and the beams, every projector of a batch in one pass), summed into one texture,
+//   with the distance each texel's march saw in its alpha;
 // - luminous_air_fs: what is drawn at full size, plus the half-size sum through the tent, added to the
-//   HDR frame in one draw.
+//   HDR frame in one draw. The tent keeps to its own side of an edge (airAcross): a sum texel counts as
+//   far as the distance its march saw is near the pixel's, so a near avatar against the sky keeps a
+//   clean outline instead of the sum's coarse steps. Where every texel in reach saw about the pixel's
+//   distance, it is the plain tent of bilinear taps.
 // Every target has GL's row order: a GL texture coordinate reads the same texel as in the reference.
 
 #include <metal_stdlib>
@@ -333,6 +337,94 @@ namespace luminous_air
         return sum;
     }
 
+    /// The distance from the eye the half-size sum's march saw for a texel read at tc (the depth read as airAt reads
+    /// it), no farther than far: beyond it every distance marches the same air.
+    inline float airDistance(constant LuminousAirParams& p, depth2d<float, access::read> depth, float2 tc,
+                             float2 depth_size, float far)
+    {
+        return min(length(eyePosition(p, tc, depth.read(nearestTexel(tc, depth_size)))), far);
+    }
+
+    /// luminousBloomUpF's tent (a 3 x 3 tent of bilinear taps half a texel apart) along one axis: the weight of a
+    /// texel whose centre is x texels from where it is read. Over the texels round any place it adds up to 1.
+    inline float tentWeight(float x)
+    {
+        x = abs(x);
+        return 0.25 * max(0.0, 1.0 - abs(x - 0.5)) + 0.5 * max(0.0, 1.0 - x) + 0.25 * max(0.0, 0.5 - x);
+    }
+
+    /// How sharply the tent keeps to its side of an edge: a texel whose march saw a distance a tenth off the pixel's
+    /// counts e^-1 of its tent weight, one a third off almost nothing.
+    constant float EDGE_SHARPNESS = 100.0; // 1 / 0.1^2
+    /// Below this gap every weight is above 0.9 of the tent's: the plain tent.
+    constant float EDGE_NONE = 0.03;
+
+    /// How far apart two distances are, for the edge: relative to the nearer.
+    inline float4 gaps(float4 there, float here)
+    {
+        return abs(there - here) / max(min(there, float4(here)), float4(1e-3));
+    }
+
+    /// The half-size sum read at uv for a pixel whose march would see `here` metres (no farther than the draw's
+    /// airFar), the sum's alpha holding each texel's own. The tent's weights over the 4 x 4 sum texels round uv
+    /// (clamped to the edge, as the sampler), each also weighed by how near the distance its march saw is to here:
+    /// light in the air marched past an edge (the sky behind an avatar) does not reach across it, nor the avatar's
+    /// short march onto the sky. Where no texel in reach saw anything this near (a strand thinner than a texel), the
+    /// texel nearest in distance. Where every one saw about here -- most of the frame -- the plain tent of bilinear
+    /// taps (luminousBloomUpF's), as before the edge was kept.
+    float3 airAcross(constant LuminousAirDraw& draw, texture2d<float> air, float2 uv, float here)
+    {
+        const float2 size = float2(air.get_width(), air.get_height());
+        const float2 at = uv * size - 0.5;
+        const float2 base = floor(at);
+
+        // The 4 x 4 texels' distances in four gathers: each the 2 x 2 texels round a corner between texels.
+        const float4 g0 = air.gather(linearClamp, base / size, int2(0), component::w);
+        const float4 g1 = air.gather(linearClamp, (base + float2(2.0, 0.0)) / size, int2(0), component::w);
+        const float4 g2 = air.gather(linearClamp, (base + float2(0.0, 2.0)) / size, int2(0), component::w);
+        const float4 g3 = air.gather(linearClamp, (base + 2.0) / size, int2(0), component::w);
+        const float4 widest = max(max(gaps(g0, here), gaps(g1, here)), max(gaps(g2, here), gaps(g3, here)));
+        if (max(max(widest.x, widest.y), max(widest.z, widest.w)) < EDGE_NONE)
+        {
+            const float2 d = draw.airTexel * 0.5;
+            float3 s = air.sample(linearClamp, uv).rgb * 4.0;
+            s += (air.sample(linearClamp, uv + float2(-d.x, 0.0)).rgb + air.sample(linearClamp, uv + float2(d.x, 0.0)).rgb +
+                  air.sample(linearClamp, uv + float2(0.0, -d.y)).rgb + air.sample(linearClamp, uv + float2(0.0, d.y)).rgb) * 2.0;
+            s += air.sample(linearClamp, uv + float2(-d.x, -d.y)).rgb + air.sample(linearClamp, uv + float2(d.x, -d.y)).rgb +
+                 air.sample(linearClamp, uv + float2(-d.x, d.y)).rgb + air.sample(linearClamp, uv + float2(d.x, d.y)).rgb;
+            return s * (1.0 / 16.0);
+        }
+
+        const float2 f = at - base;
+        float3 sum = float3(0.0);
+        float weights = 0.0;
+        float3 closest = float3(0.0);
+        float closest_gap = INFINITY;
+        for (int y = -1; y <= 2; ++y)
+        {
+            const float ky = tentWeight(float(y) - f.y);
+            for (int x = -1; x <= 2; ++x)
+            {
+                const float k = tentWeight(float(x) - f.x) * ky;
+                if (k <= 0.0)
+                {
+                    continue;
+                }
+                const float4 c = air.read(uint2(clamp(base + float2(x, y), float2(0.0), size - 1.0)));
+                const float gap = abs(c.a - here) / max(min(c.a, here), 1e-3);
+                const float w = k * exp(-gap * gap * EDGE_SHARPNESS);
+                sum += c.rgb * w;
+                weights += w;
+                if (gap < closest_gap)
+                {
+                    closest_gap = gap;
+                    closest = c.rgb;
+                }
+            }
+        }
+        return weights > 1e-5 ? sum / weights : closest;
+    }
+
     /// The sky's colour at uv, or black where something nearer than the sky is.
     inline float3 sky(texture2d<float> frame, depth2d<float, access::read> depth, float2 uv, float2 depth_size)
     {
@@ -467,11 +559,13 @@ kernel void luminous_air_half(
     {
         sum += air.read(gid).rgb;
     }
-    air.write(float4(sum, 0.0), gid);
+    // alpha: the distance this texel's march saw (airAt's depth read), for the tent's edge (airAcross)
+    air.write(float4(sum, airDistance(p, depth, tc + draw.jitter, draw.depthSize, draw.airFar)), gid);
 }
 
 /// What this frame draws at full size, and the half-size sum through the tent (luminousBloomUpF: a 3 x 3 tent
-/// of bilinear taps half a texel apart), added to the frame; alpha is left alone by the pipeline's mask.
+/// of bilinear taps half a texel apart) kept to its side of an edge (airAcross), added to the frame; alpha is
+/// left alone by the pipeline's mask.
 fragment float4 luminous_air_fs(
     LuminousFullscreenOut in [[stage_in]],
     constant LuminousAirParams& p [[buffer(LUMINOUS_AIR_BUFFER_PARAMS)]],
@@ -494,13 +588,9 @@ fragment float4 luminous_air_fs(
     float3 sum = airAt(p, draw, beams, depth, sun0, sun1, sun2, sun3, spot0, spot1, mask, textures, uv, in.position.xy);
     if (draw.addAir != 0)
     {
-        const float2 d = draw.airTexel * 0.5;
-        float3 s = air.sample(linearClamp, uv).rgb * 4.0;
-        s += (air.sample(linearClamp, uv + float2(-d.x, 0.0)).rgb + air.sample(linearClamp, uv + float2(d.x, 0.0)).rgb +
-              air.sample(linearClamp, uv + float2(0.0, -d.y)).rgb + air.sample(linearClamp, uv + float2(0.0, d.y)).rgb) * 2.0;
-        s += air.sample(linearClamp, uv + float2(-d.x, -d.y)).rgb + air.sample(linearClamp, uv + float2(d.x, -d.y)).rgb +
-             air.sample(linearClamp, uv + float2(-d.x, d.y)).rgb + air.sample(linearClamp, uv + float2(d.x, d.y)).rgb;
-        sum += s * (1.0 / 16.0);
+        // the pixel's distance as its own march would see it: airAt's depth read, at uv + the jitter
+        const float here = airDistance(p, depth, uv + draw.jitter, draw.depthSize, draw.airFar);
+        sum += airAcross(draw, air, uv, here);
     }
     return float4(sum, 0.0);
 }

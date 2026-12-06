@@ -47,6 +47,17 @@ uniform vec2 luminous_glow_spread;
 
 in vec2 vary_texcoord0;
 
+#if defined(LUMINOUS_RT) // <Luminous> traced reflections (Metal only)
+uniform sampler2D luminous_rt_glow; // the glow mirrored things give the pixel; a 1x1 0 when not traced
+uniform vec4 luminous_rt;           // x 1 when this frame's reflections were traced
+
+// The glow traced reflections add to the frame's glow mask at uv, as the glow pool adds its own
+float luminousTracedGlow(vec2 uv)
+{
+    return luminous_rt.x > 0.5 ? texture(luminous_rt_glow, uv).r : 0.0;
+}
+#endif // </Luminous>
+
 // <Luminous> The glow a texel of the frame gives, as main() computes it
 float luminousExtractAlpha(vec4 col)
 {
@@ -59,6 +70,9 @@ float luminousExtractAlpha(vec4 col)
 void main()
 {
     vec4 col = texture(diffuseMap, vary_texcoord0.xy + luminous_jitter_uv); // <Luminous/>
+#if defined(LUMINOUS_RT) // <Luminous>
+    col.a += luminousTracedGlow(vary_texcoord0.xy + luminous_jitter_uv);
+#endif // </Luminous>
     /// CALCULATING LUMINANCE (Using NTSC lum weights)
     /// http://en.wikipedia.org/wiki/Luma_%28video%29
     float lum = smoothstep(minLuminance, minLuminance+1.0, dot(col.rgb, lumWeights ) );
@@ -74,6 +88,9 @@ void main()
         {
             vec2 corner = vec2((i == 0 || i == 2) ? -1.0 : 1.0, (i < 2) ? -1.0 : 1.0);
             vec4 c = texture(diffuseMap, vary_texcoord0.xy + luminous_jitter_uv + corner * luminous_glow_spread);
+#if defined(LUMINOUS_RT)
+            c.a += luminousTracedGlow(vary_texcoord0.xy + luminous_jitter_uv + corner * luminous_glow_spread);
+#endif
             float a = luminousExtractAlpha(c);
             light += c.rgb * a;
             glow += a;

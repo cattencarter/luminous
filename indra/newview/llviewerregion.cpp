@@ -1585,6 +1585,62 @@ void LLViewerRegion::updateVisibleEntries(F32 max_time)
     return;
 }
 
+void LLViewerRegion::logCacheEntriesNear(const LLVector3& agent_point, F32 radius, const std::string& what)
+{
+    const LLVector3 local = agent_point - getOriginAgent();
+    const U32 frame = LLViewerOctreeEntryData::getCurrentFrame();
+    S32 listed = 0;
+    for (auto& it : mImpl->mCacheMap)
+    {
+        LLVOCacheEntry* entry = it.second;
+        if (!entry || !entry->getEntry())
+        {
+            continue;
+        }
+        LLVOCacheEntry* root = entry;
+        if (entry->getParentID() > 0)
+        {
+            root = getCacheEntry(entry->getParentID(), false);
+            if (root && !root->getEntry())
+            {
+                root = nullptr;
+            }
+        }
+        LLVector3 pos(entry->getPositionGroup().getF32ptr());
+        const F32 dist = (pos - local).length();
+        LLVector3 root_pos = root ? LLVector3(root->getPositionGroup().getF32ptr()) : LLVector3::zero;
+        const F32 root_dist = root ? (root_pos - local).length() : -1.f;
+        if (dist > radius && (root_dist < 0.f || root_dist - (root ? root->getBinRadius() : 0.f) > radius))
+        {
+            continue;
+        }
+        LLUUID id;
+        gObjectList.getUUIDFromLocal(id, entry->getLocalID(), getHost().getAddress(), getHost().getPort());
+        LLViewerObject* obj = id.notNull() ? gObjectList.findObject(id) : nullptr;
+        LLViewerOctreeGroup* group = root ? root->getGroup() : nullptr;
+        const bool group_seen = group && group->getVisible(LLViewerCamera::CAMERA_WORLD) >= (S32)frame - 2;
+        LL_DEBUGS("LuminousRT") << what << ": cache entry " << entry->getLocalID() << " parent " << entry->getParentID()
+                               << (entry->getParentID() > 0 && !root ? " (parent not in cache)" : "")
+                               << " valid " << entry->isValid() << " state " << entry->getState()
+                               << " tree " << (root ? root->hasState(LLVOCacheEntry::IN_VO_TREE) : false)
+                               << " in list " << (obj != nullptr) << (obj && obj->mDrawable.notNull() ? " drawable" : "")
+                               << (obj && obj->mDrawable.notNull() ? llformat(" faces %d sgroup %s", obj->mDrawable->getNumFaces(),
+                                   !obj->mDrawable->getSpatialGroup() ? "none"
+                                   : obj->mDrawable->getSpatialGroup()->hasState(LLSpatialGroup::GEOM_DIRTY) ? "dirty"
+                                   : obj->mDrawable->getSpatialGroup()->isEmpty() ? "empty" : "built") : std::string())
+                               << " at " << pos << " " << dist << " m, root at " << root_pos << " " << root_dist
+                               << " m bin " << (root ? root->getBinRadius() : 0.f) << " contrib "
+                               << (root ? root->getSceneContribution() : 0.f) << " group "
+                               << (group ? (group_seen ? "seen" : "not seen") : "none") << " children "
+                               << entry->getNumOfChildren() << LL_ENDL;
+        ++listed;
+    }
+    LL_DEBUGS("LuminousRT") << what << ": " << listed << " of " << mImpl->mCacheMap.size() << " cache entries within "
+                           << radius << " m; paused " << mPaused << ", visible groups " << mImpl->mVisibleGroups.size()
+                           << ", must-make " << mImpl->mVisibleEntries.size() << ", waiting " << mImpl->mWaitingList.size()
+                           << ", objects " << gObjectList.getNumObjects() << LL_ENDL;
+}
+
 void LLViewerRegion::createVisibleObjects(F32 max_time)
 {
     if(mDead)
@@ -1609,6 +1665,10 @@ void LLViewerRegion::createVisibleObjects(F32 max_time)
         {
             addNewObject(vo_entry);
             has_new_obj = true;
+            if(LLVOCacheEntry::sKeepAllRadius > 0.f)
+            {
+                ++LLVOCacheEntry::sKeepAllMade;
+            }
             if(throttle > 0 && !(--throttle) && update_timer.getElapsedTimeF32() > max_time)
             {
                 break;

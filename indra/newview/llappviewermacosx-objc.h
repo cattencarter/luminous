@@ -43,4 +43,11 @@ void luminousRevealInFinder(const std::string& path);
 bool luminousCopyPictureFileToClipboard(const std::string& path);
 // </Luminous>
 
+// <Luminous> Work the user waits for while it holds the app for minutes. From begin to end macOS neither lets the
+// Mac sleep idle nor naps the app; the display may still sleep. The reason is the text macOS's own tools show for
+// it. One at a time: a begin before the end of another does nothing. Main thread.
+void luminous_begin_long_work(const char* reason);
+void luminous_end_long_work();
+// </Luminous>
+
 #endif // LL_LLAPPVIEWERMACOSX_OBJC_H

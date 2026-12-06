@@ -31,6 +31,10 @@
  title="Luminous"
  width="356">
 	<string name="portrait_subject_me">Me</string>
+	<string name="portrait_subject_animesh">Animesh</string>
+	<string name="portrait_subject_animesh_on">Animesh on [NAME]</string>
+	<string name="rt_reflections_needs_m3">Requires M3 or newer</string>
+	<string name="rt_reflections_needs_metal">Requires M3 or newer and the Metal graphics backend</string>
 	<panel
 	 background_visible="true"
 	 bg_alpha_image="Window_NoTitle_Background"
@@ -131,7 +135,7 @@
 							 left="10"
 							 mouse_opaque="true"
 							 name="light_env_title"
-							 tool_tip="The sky and the sun. Only you see them."
+							 tool_tip="The sky, its sun and its moon. Only you see them."
 							 top="8"
 							 width="96">Environment</text>
 							<button
@@ -198,14 +202,39 @@
 						 name="env_sun_lp"
 						 user_resize="false"
 						 width="316">
+							<!-- the sun's button here, the moon's under it: the two rows' sliders move the sun or the moon
+							     (LuminousEnvMoonMode); a sky chosen picks the one lighting it -->
+							<button
+							 follows="left|top"
+							 height="22"
+							 image_overlay="Luminous_Sun"
+							 is_toggle="true"
+							 label=""
+							 layout="topleft"
+							 left="20"
+							 name="env_pick_sun"
+							 tab_stop="false"
+							 tool_tip="The two sliders move the sun, the light by day."
+							 top="2"
+							 width="22" />
+							<text
+							 follows="left|top"
+							 height="16"
+							 invisibility_control="LuminousEnvMoonMode"
+							 layout="topleft"
+							 left="46"
+							 name="env_sun_label"
+							 top="7"
+							 width="94">Sun direction</text>
 							<text
 							 follows="left|top"
 							 height="16"
 							 layout="topleft"
-							 left="20"
-							 name="env_sun_label"
+							 left="46"
+							 name="env_moon_label"
 							 top="7"
-							 width="110">Sun direction</text>
+							 visibility_control="LuminousEnvMoonMode"
+							 width="94">Moon direction</text>
 							<slider
 							 control_name="LuminousEnvSunAzimuth"
 							 decimal_digits="0"
@@ -213,6 +242,7 @@
 							 height="16"
 							 increment="1"
 							 initial_value="90"
+							 invisibility_control="LuminousEnvMoonMode"
 							 label=""
 							 label_width="0"
 							 layout="topleft"
@@ -227,6 +257,28 @@
 								<slider.commit_callback
 								 function="Luminous.EnvSun" />
 							</slider>
+							<slider
+							 control_name="LuminousEnvMoonAzimuth"
+							 decimal_digits="0"
+							 follows="left|top"
+							 height="16"
+							 increment="1"
+							 initial_value="270"
+							 label=""
+							 label_width="0"
+							 layout="topleft"
+							 left="141"
+							 max_val="360"
+							 min_val="0"
+							 name="env_moon_azimuth"
+							 text_width="44"
+							 tool_tip="Where the moon is around you. By night it lights the scene: turn it until the light falls on the face as you want. By day it moves only the moon in the sky."
+							 top="4"
+							 visibility_control="LuminousEnvMoonMode"
+							 width="165">
+								<slider.commit_callback
+								 function="Luminous.EnvMoon" />
+							</slider>
 						</layout_panel>
 						<layout_panel
 						 auto_resize="false"
@@ -236,14 +288,37 @@
 						 name="env_height_lp"
 						 user_resize="false"
 						 width="316">
+							<button
+							 follows="left|top"
+							 height="22"
+							 image_overlay="Luminous_Moon"
+							 is_toggle="true"
+							 label=""
+							 layout="topleft"
+							 left="20"
+							 name="env_pick_moon"
+							 tab_stop="false"
+							 tool_tip="The two sliders move the moon: by night its light and shadows, by day only the moon in the sky. A sky chosen where the sun is down picks the moon."
+							 top="2"
+							 width="22" />
+							<text
+							 follows="left|top"
+							 height="16"
+							 invisibility_control="LuminousEnvMoonMode"
+							 layout="topleft"
+							 left="46"
+							 name="env_height_label"
+							 top="7"
+							 width="94">Sun height</text>
 							<text
 							 follows="left|top"
 							 height="16"
 							 layout="topleft"
-							 left="20"
-							 name="env_height_label"
+							 left="46"
+							 name="env_moon_height_label"
 							 top="7"
-							 width="110">Sun height</text>
+							 visibility_control="LuminousEnvMoonMode"
+							 width="94">Moon height</text>
 							<slider
 							 control_name="LuminousEnvSunElevation"
 							 decimal_digits="0"
@@ -251,6 +326,7 @@
 							 height="16"
 							 increment="1"
 							 initial_value="30"
+							 invisibility_control="LuminousEnvMoonMode"
 							 label=""
 							 label_width="0"
 							 layout="topleft"
@@ -264,6 +340,28 @@
 							 width="165">
 								<slider.commit_callback
 								 function="Luminous.EnvSun" />
+							</slider>
+							<slider
+							 control_name="LuminousEnvMoonElevation"
+							 decimal_digits="0"
+							 follows="left|top"
+							 height="16"
+							 increment="1"
+							 initial_value="30"
+							 label=""
+							 label_width="0"
+							 layout="topleft"
+							 left="141"
+							 max_val="90"
+							 min_val="-10"
+							 name="env_moon_elevation"
+							 text_width="44"
+							 tool_tip="How high the moon is. By night: low for weaker, warmer light and long shadows; under the horizon it gives no light."
+							 top="4"
+							 visibility_control="LuminousEnvMoonMode"
+							 width="165">
+								<slider.commit_callback
+								 function="Luminous.EnvMoon" />
 							</slider>
 						</layout_panel>
 						<layout_panel
@@ -2749,7 +2847,7 @@
 				<panel
 				 background_visible="false"
 				 follows="left|top"
-				 height="606"
+				 height="632"
 				 layout="topleft"
 				 left="0"
 				 name="luminous_lens_content"
@@ -2759,7 +2857,7 @@
 					 animate="false"
 					 border_size="0"
 					 follows="left|top|right"
-					 height="606"
+					 height="632"
 					 layout="topleft"
 					 left="0"
 					 name="luminous_lens_stack"
@@ -2782,7 +2880,7 @@
 							 left="10"
 							 mouse_opaque="true"
 							 name="lens_focus_title"
-							 tool_tip="What is sharp and what is blurred, as with a real lens."
+							 tool_tip="The lens, and what is sharp and what is blurred, as with a real camera."
 							 top="8"
 							 width="216">Focus</text>
 							<view_border
@@ -2794,6 +2892,72 @@
 							 name="lens_focus_line"
 							 top="28"
 							 width="296" />
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="26"
+						 layout="topleft"
+						 name="effects_lens_lp"
+						 user_resize="false"
+						 width="316">
+							<text
+							 follows="left|top"
+							 height="16"
+							 layout="topleft"
+							 left="46"
+							 mouse_opaque="true"
+							 name="effects_lens_label"
+							 tool_tip="The lens, as on a full-frame camera: 16 and 24 mm wide, 35 and 50 mm normal, 85 to 135 mm for portraits, 200 mm long. The same Lens as on Portraits."
+							 top="7"
+							 width="91">Lens</text>
+							<slider
+							 decimal_digits="3"
+							 follows="left|top"
+							 height="16"
+							 increment="0.001"
+							 initial_value="0.222"
+							 label=""
+							 label_width="0"
+							 layout="topleft"
+							 left="141"
+							 max_val="1"
+							 min_val="0"
+							 name="effects_lens"
+							 show_text="false"
+							 tool_tip="The lens in millimetres, as on a full-frame camera; it catches at 16, 24, 35, 50, 85, 100, 135 and 200. While the scene is paused the camera moves so the subject keeps its size and the perspective changes; Play gives back the lens from before the pause. Otherwise the camera stays and the lens zooms. The picture's height counts as 24 mm: a standing picture counts its height too."
+							 top="5"
+							 width="84">
+								<slider.commit_callback
+								 function="Luminous.LensSlider" />
+							</slider>
+							<line_editor
+							 commit_on_focus_lost="true"
+							 follows="left|top"
+							 height="18"
+							 layout="topleft"
+							 left="227"
+							 max_length_chars="8"
+							 name="effects_lens_value"
+							 tool_tip="The lens in millimetres: type a value from 10 to 270."
+							 top="4"
+							 width="54">
+								<line_editor.commit_callback
+								 function="Luminous.LensText" />
+							</line_editor>
+							<button
+							 follows="left|top"
+							 height="16"
+							 label="D"
+							 layout="topleft"
+							 left="285"
+							 name="effects_lens_default"
+							 tool_tip="21 mm, Second Life's usual view, keeping your framing while the scene is paused."
+							 top="5"
+							 width="20">
+								<button.commit_callback
+								 function="Luminous.PortraitViewAngleDefault" />
+							</button>
 						</layout_panel>
 						<layout_panel
 						 auto_resize="false"
@@ -2856,7 +3020,7 @@
 							 min_val="0"
 							 name="dof_amount"
 							 text_width="44"
-							 tool_tip="Right blurs more, left keeps more sharp."
+							 tool_tip="Right blurs more, left keeps more sharp: the aperture from f/16 to f/1.4, and Maximum blur from 5 to 40."
 							 top="4"
 							 width="165">
 								<slider.commit_callback
@@ -2905,25 +3069,42 @@
 							 top="26"
 							 width="209" />
 							<slider
-							 control_name="CameraFNumber"
-							 decimal_digits="1"
+							 decimal_digits="0"
 							 follows="left|top"
 							 height="16"
-							 increment="0.1"
-							 initial_value="9"
-							 label="Aperture (f-number)"
+							 increment="1"
+							 initial_value="2"
+							 label="Aperture"
 							 label_width="102"
 							 layout="topleft"
 							 left="36"
-							 max_val="22"
-							 min_val="0.5"
+							 max_val="30"
+							 min_val="-8"
 							 name="dof_fnumber"
-							 text_width="44"
-							 tool_tip="Lower blurs more. Blur is strongest with a close subject and a far background."
+							 show_text="false"
+							 tool_tip="The f-number, as on a real lens with the Lens above: lower blurs more. It catches at the full stops from f/1.4 to f/32, and the arrow keys step by a third of a stop. Below f/1.4 is faster than real lenses. Blur is strongest with a long lens, a close subject and a far background. Maximum blur stops it at its own size; Off there gives a real lens's full blur."
 							 top="50"
-							 width="270" />
+							 width="226">
+								<slider.commit_callback
+								 function="Luminous.Aperture"
+								 parameter="slider" />
+							</slider>
+							<line_editor
+							 commit_on_focus_lost="true"
+							 follows="left|top"
+							 height="18"
+							 layout="topleft"
+							 left="262"
+							 max_length_chars="8"
+							 name="dof_fnumber_value"
+							 tool_tip="The f-number: type any value, such as 2.8 or 11."
+							 top="49"
+							 width="44">
+								<line_editor.commit_callback
+								 function="Luminous.Aperture"
+								 parameter="text" />
+							</line_editor>
 							<slider
-							 control_name="CameraMaxCoF"
 							 decimal_digits="0"
 							 follows="left|top"
 							 height="16"
@@ -2933,13 +3114,24 @@
 							 label_width="102"
 							 layout="topleft"
 							 left="36"
-							 max_val="60"
+							 max_val="61"
 							 min_val="1"
 							 name="dof_max_blur"
-							 text_width="44"
-							 tool_tip="The most blur allowed. Raise it if a lower F-number stops making a difference."
+							 show_text="false"
+							 tool_tip="The most blur, in pixels of the window's height: lower gives a softer look than the lens. Off at the right end gives a real lens's full blur, which Luminous keeps within a safe size; without Enhance, Second Life's own blur then stops at 60."
 							 top="74"
-							 width="270" />
+							 width="226">
+								<slider.commit_callback
+								 function="Luminous.MaxBlur" />
+							</slider>
+							<text
+							 follows="left|top"
+							 height="16"
+							 layout="topleft"
+							 left="262"
+							 name="dof_max_blur_value"
+							 top="74"
+							 width="44">10</text>
 							<slider
 							 control_name="LuminousPhotoDoFBlades"
 							 decimal_digits="0"
@@ -3741,7 +3933,7 @@
 							 left="46"
 							 mouse_opaque="true"
 							 name="distortion_name"
-							 tool_tip="Bends straight lines: right bows them out (wide lens), left pulls them in (long lens)."
+							 tool_tip="Bends straight lines as a lens with distortion does: right bows them out (barrel), left pulls them in (pincushion). The lens itself, and its perspective, is the Lens on Portraits."
 							 top="7"
 							 width="91">Lens distortion</text>
 							<slider
@@ -3759,7 +3951,7 @@
 							 min_val="-1"
 							 name="luminousphotodistortion_amount"
 							 text_width="44"
-							 tool_tip="Bends straight lines: right bows them out (wide lens), left pulls them in (long lens)."
+							 tool_tip="Bends straight lines as a lens with distortion does: right bows them out (barrel), left pulls them in (pincushion). The lens itself, and its perspective, is the Lens on Portraits."
 							 top="4"
 							 width="165" />
 						</layout_panel>
@@ -4756,6 +4948,85 @@
 						<layout_panel
 						 auto_resize="false"
 						 follows="left|top|right"
+						 height="30"
+						 layout="topleft"
+						 name="render_print_frame_lp"
+						 user_resize="false"
+						 width="316">
+							<text
+							 follows="left|top"
+							 height="16"
+							 layout="topleft"
+							 left="22"
+							 mouse_opaque="true"
+							 name="render_print_frame_label"
+							 tool_tip="Lays the render in a frame, with or without a style. The same choice as on the Portraits tab."
+							 top="7"
+							 width="115">Print frame</text>
+							<combo_box
+							 follows="left|top"
+							 height="22"
+							 layout="topleft"
+							 left="138"
+							 name="render_print_frame"
+							 tool_tip="Lays the render in a frame: an instant print, a slide's mount, a strip of film, a photo booth's strip of four, a Victorian cabinet card, or a home camcorder's viewfinder display drawn on the picture (REC, the tape counter, the battery, the date and time it is made). Every effect stays on the picture. Insta print makes the picture square, a slide or a film strip 3:2, a photo booth 4:3, and the Shape above follows. Photo booth renders four pictures a moment apart, the scene going on between them. Preview shows the frame; the live view shows only its shape. The same choice as on the Portraits tab."
+							 top="4"
+							 width="161">
+								<combo_box.item
+								 label="None"
+								 name="render_print_frame_none"
+								 value="0" />
+								<combo_box.item
+								 label="Insta print"
+								 name="render_print_frame_insta_print"
+								 value="1" />
+								<combo_box.item
+								 label="Slide"
+								 name="render_print_frame_slide"
+								 value="2" />
+								<combo_box.item
+								 label="Film strip"
+								 name="render_print_frame_film_strip"
+								 value="3" />
+								<combo_box.item
+								 label="Photo booth"
+								 name="render_print_frame_photo_booth"
+								 value="4" />
+								<combo_box.item
+								 label="Cabinet card"
+								 name="render_print_frame_cabinet_card"
+								 value="6" />
+								<combo_box.item
+								 label="Camcorder"
+								 name="render_print_frame_camcorder"
+								 value="9" />
+							</combo_box>
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="30"
+						 layout="topleft"
+						 name="render_insta_print_text_lp"
+						 user_resize="false"
+						 width="316">
+							<line_editor
+							 allow_emoji="false"
+							 control_name="LuminousInstaPrintText"
+							 follows="left|top"
+							 height="22"
+							 label="Your text here"
+							 layout="topleft"
+							 left="40"
+							 max_length_chars="48"
+							 name="render_insta_print_text"
+							 tool_tip="A line of your own on the frame, as the frame has it: by hand on an instant print, typed on a slide's mount, along a film's edge. Empty: no text. The same text as on the Portraits tab."
+							 top="4"
+							 width="259" />
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
 						 height="22"
 						 layout="topleft"
 						 name="snapshot_px_lp"
@@ -4770,6 +5041,26 @@
 							 name="snapshot_size_px"
 							 top="0"
 							 width="170">0 x 0</text>
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="22"
+						 layout="topleft"
+						 name="snapshot_show_frame_lp"
+						 user_resize="false"
+						 width="316">
+							<check_box
+							 control_name="LuminousPhotoShowPictureFrame"
+							 follows="left|top"
+							 height="16"
+							 label="Show shape frame"
+							 layout="topleft"
+							 left="138"
+							 name="snapshot_show_frame"
+							 tool_tip="When the picture's shape is not the window's, the live view shows what a render keeps: the rest dimmed, a thin line along its edge. Untick to see the whole view as it is. Also on the Portraits tab. Renders are the same either way."
+							 top="2"
+							 width="170" />
 						</layout_panel>
 						<layout_panel
 						 auto_resize="false"
@@ -5165,7 +5456,7 @@
 			 width="118">
 				<button.commit_callback
 				 function="Luminous.ResetSettings"
-				 parameter="LuminousSnapshotScale,LuminousSnapshotLongSide,LuminousSnapshotWidth,LuminousSnapshotHeight,LuminousHDRSnapshotSmooth,LuminousSnapshotFrames,LuminousSnapshotMargin,LuminousSnapshotSampledDoF,LuminousSnapshotSampledShadows,LuminousSnapshotFullTextures,LuminousSnapshotOpen,LuminousAnimationSpeed,LuminousSnapshotFormat,LuminousRenderToDisk,LuminousSnapshotAspect,LuminousSnapshotPortrait" />
+				 parameter="LuminousSnapshotScale,LuminousSnapshotLongSide,LuminousSnapshotWidth,LuminousSnapshotHeight,LuminousHDRSnapshotSmooth,LuminousSnapshotFrames,LuminousSnapshotMargin,LuminousSnapshotSampledDoF,LuminousSnapshotSampledShadows,LuminousSnapshotFullTextures,LuminousSnapshotOpen,LuminousAnimationSpeed,LuminousSnapshotFormat,LuminousRenderToDisk,LuminousSnapshotAspect,LuminousSnapshotPortrait,LuminousPhotoShowPictureFrame,LuminousPrintFrame,LuminousInstaPrint,LuminousInstaPrintText" />
 			</button>
 			<button
 			 control_name="LuminousScenePaused"
@@ -5313,7 +5604,7 @@
 							 layout="topleft"
 							 left="22"
 							 name="portrait_subject_label"
-							 tool_tip="Whom styles and framings are of: you, or an avatar within 30 m. Only your own camera moves; nothing is sent to them."
+							 tool_tip="Whom styles and framings are of: you, or an avatar or animesh within 30 m. Only your own camera moves; nothing is sent to them."
 							 top="7"
 							 width="115">Subject</text>
 							<combo_box
@@ -5322,7 +5613,7 @@
 							 layout="topleft"
 							 left="138"
 							 name="portrait_subject"
-							 tool_tip="You, or an avatar within 30 m, nearest first. Styles and framings are of your choice, and the eye focus stays on whoever was framed. If they leave, it goes back to you."
+							 tool_tip="You, or an avatar within 30 m, nearest first, then up to 8 animesh (pets and other animated objects, free-standing or worn). Styles and framings are of your choice, and the eye focus stays on whoever was framed. If they leave, it goes back to you."
 							 top="4"
 							 width="161">
 								<combo_box.item
@@ -5449,40 +5740,53 @@
 							 height="16"
 							 layout="topleft"
 							 left="22"
+							 mouse_opaque="true"
 							 name="portrait_view_label"
 							 top="7"
-							 width="115">View angle</text>
+							 tool_tip="The lens, as on a full-frame camera: 16 and 24 mm wide, 35 and 50 mm normal, 85 to 135 mm for portraits, 200 mm long. The same Lens as on Effects."
+							 width="115">Lens</text>
 							<slider
-							 can_edit_text="true"
 							 decimal_digits="3"
-							 enabled_control="LuminousScenePaused"
 							 follows="left|top"
-							 height="22"
-							 increment="0.002"
-							 initial_value="1.048"
+							 height="16"
+							 increment="0.001"
+							 initial_value="0.222"
 							 label=""
 							 label_width="0"
 							 layout="topleft"
 							 left="138"
-							 max_val="3.06"
-							 min_val="0.08"
-							 name="portrait_view_angle"
-							 text_width="44"
-							 tool_tip="Changes perspective while keeping the subject roughly the same size in the picture. The camera moves automatically. Play restores the previous view angle."
-							 top="4"
-							 width="137">
+							 max_val="1"
+							 min_val="0"
+							 name="portrait_lens"
+							 show_text="false"
+							 tool_tip="The lens in millimetres, as on a full-frame camera; it catches at 16, 24, 35, 50, 85, 100, 135 and 200. While the scene is paused the camera moves so the subject keeps its size and the perspective changes; Play gives back the lens from before the pause. Otherwise the camera stays and the lens zooms. The picture's height counts as 24 mm: a standing picture counts its height too."
+							 top="7"
+							 width="83">
 								<slider.commit_callback
-								 function="Luminous.PortraitViewAngle" />
+								 function="Luminous.LensSlider" />
 							</slider>
+							<line_editor
+							 commit_on_focus_lost="true"
+							 follows="left|top"
+							 height="20"
+							 layout="topleft"
+							 left="223"
+							 max_length_chars="8"
+							 name="portrait_lens_value"
+							 tool_tip="The lens in millimetres: type a value from 10 to 270."
+							 top="5"
+							 width="54">
+								<line_editor.commit_callback
+								 function="Luminous.LensText" />
+							</line_editor>
 							<button
-							 enabled_control="LuminousScenePaused"
 							 follows="left|top"
 							 height="16"
 							 label="D"
 							 layout="topleft"
 							 left="279"
 							 name="portrait_view_default"
-							 tool_tip="Reset the portrait view angle to 1.048 while keeping your framing."
+							 tool_tip="21 mm, Second Life's usual view, keeping your framing while the scene is paused."
 							 top="7"
 							 width="20">
 								<button.commit_callback
@@ -5511,7 +5815,7 @@
 							 layout="topleft"
 							 left="138"
 							 name="print_frame"
-							 tool_tip="Lays the render in a frame: an instant print, a slide's mount, a strip of film, a photo booth's strip of four, a Victorian cabinet card, or a home camcorder's viewfinder display drawn on the picture (REC, the tape counter, the battery, the date and time it is made). Every effect stays on the picture. Insta print makes the picture square, a slide or a film strip 3:2, a photo booth 4:3. Photo booth renders four pictures a moment apart, the scene going on between them."
+							 tool_tip="Lays the render in a frame: an instant print, a slide's mount, a strip of film, a photo booth's strip of four, a Victorian cabinet card, or a home camcorder's viewfinder display drawn on the picture (REC, the tape counter, the battery, the date and time it is made). Every effect stays on the picture. Insta print makes the picture square, a slide or a film strip 3:2, a photo booth 4:3. Photo booth renders four pictures a moment apart, the scene going on between them. Also on the Render tab, for any render."
 							 top="4"
 							 width="161">
 								<combo_box.item
@@ -5562,8 +5866,28 @@
 							 left="40"
 							 max_length_chars="48"
 							 name="insta_print_text"
-							 tool_tip="A line of your own on the frame, as the frame has it: by hand on an instant print, typed on a slide's mount, along a film's edge. Empty: no text."
+							 tool_tip="A line of your own on the frame, as the frame has it: by hand on an instant print, typed on a slide's mount, along a film's edge. Empty: no text. Also on the Render tab."
 							 top="4"
+							 width="259" />
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="22"
+						 layout="topleft"
+						 name="portrait_show_frame_lp"
+						 user_resize="false"
+						 width="316">
+							<check_box
+							 control_name="LuminousPhotoShowPictureFrame"
+							 follows="left|top"
+							 height="16"
+							 label="Show shape frame"
+							 layout="topleft"
+							 left="40"
+							 name="portrait_show_frame"
+							 tool_tip="When the picture's shape is not the window's (Insta print's square, a slide's 3:2, or a shape chosen on the Render tab), the live view shows what a render keeps: the rest dimmed, a thin line along its edge. Untick to see the whole view as it is. The same switch as on the Render tab. Renders are the same either way."
+							 top="2"
 							 width="259" />
 						</layout_panel>
 						<layout_panel
@@ -6090,7 +6414,7 @@
 							 layout="topleft"
 							 left="22"
 							 name="metalfx_temporal"
-							 tool_tip="Builds the 3D view up to every pixel of the screen from a smaller picture and several frames, with Apple's MetalFX: sharper than Standard on a Retina screen, and faster where the view would otherwise draw every pixel. Anti-aliasing is left out while it runs. Finished pictures are not affected."
+							 tool_tip="Builds the 3D view up to every pixel of the screen from a smaller picture and several frames, with Apple's MetalFX: sharper than Standard on a Retina screen, and faster where the view would otherwise draw every pixel. Made for a Retina screen with HiDPI on: on other screens what moves can look grainy, and Luminous asks before switching it on. Anti-aliasing is left out while it runs. Finished pictures are not affected."
 							 top="4"
 							 width="284" />
 						</layout_panel>
@@ -6204,6 +6528,46 @@
 							 name="q_effects_line"
 							 top="28"
 							 width="296" />
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="24"
+						 layout="topleft"
+						 name="rt_reflections_lp"
+						 user_resize="false"
+						 width="316">
+							<check_box
+							 control_name="LuminousRTReflections"
+							 follows="left|top"
+							 height="16"
+							 label="Ray-traced reflections"
+							 layout="topleft"
+							 left="22"
+							 name="rt_reflections"
+							 tool_tip="Render traces reflections with rays: mirrors, polished surfaces and water show what stands in front of them, avatars included. Renders take longer. The live view and Preview are not traced."
+							 top="4"
+							 width="284" />
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="20"
+						 layout="topleft"
+						 name="rt_reflections_rest_lp"
+						 user_resize="false"
+						 visible="false"
+						 width="316">
+							<text
+							 follows="left|top"
+							 height="16"
+							 layout="topleft"
+							 left="42"
+							 name="rt_reflections_rest"
+							 text_color="LabelDisabledColor"
+							 top="0"
+							 width="264"
+							 wrap="true">-</text>
 						</layout_panel>
 						<layout_panel
 						 auto_resize="false"
@@ -6401,7 +6765,7 @@
 			 width="118">
 				<button.commit_callback
 				 function="Luminous.ResetSettingsForMac"
-				 parameter="LuminousMetalFXTemporal,LuminousPhotoLiveScale,LuminousPhotoLowQualityLiveShadows,LuminousPhotoLowQualityLiveVolumetric,LuminousPhotoLowQualityLiveBeams,LuminousPhotoLowQualityLiveAO,LuminousPhotoVolumetricSamples,LuminousPhotoShadowMapSize,RenderShadowSplitExponent,RenderShadowBias" />
+				 parameter="LuminousMetalFXTemporal,LuminousRTReflections,LuminousPhotoLiveScale,LuminousPhotoLowQualityLiveShadows,LuminousPhotoLowQualityLiveVolumetric,LuminousPhotoLowQualityLiveBeams,LuminousPhotoLowQualityLiveAO,LuminousPhotoVolumetricSamples,LuminousPhotoShadowMapSize,RenderShadowSplitExponent,RenderShadowBias" />
 			</button>
 			<button
 			 control_name="LuminousScenePaused"

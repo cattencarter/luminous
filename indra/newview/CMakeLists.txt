@@ -116,12 +116,16 @@ set(viewer_SOURCE_FILES
     luminousmetaldof.cpp
     luminousmetallens.cpp
     luminousmetalrender.cpp
+    luminousmetalrt.cpp
     luminousmetalscreen.cpp
     luminousmetalshadow.cpp
     luminousmetaltone.cpp
     luminousobjectmotion.cpp
     luminousphotomode.cpp
     luminousprintframes.cpp
+    luminousrtdrawn.cpp
+    luminousrtlife.cpp
+    luminousrtscene.cpp
     luminoussettingsimport.cpp
     luminousupdatecheck.cpp
     fsassetblacklist.cpp
@@ -1004,9 +1008,13 @@ set(viewer_HEADER_FILES
     luminoushdrsnapshot.h
     luminousmetal.h
     luminousmetalparams.h
+    luminousmetalrt.h
     luminousobjectmotion.h
     luminousphotomode.h
     luminousprintframes.h
+    luminousrtdrawn.h
+    luminousrtlife.h
+    luminousrtscene.h
     luminoussettingsimport.h
     luminousupdatecheck.h
     fsassetblacklist.h
@@ -1895,20 +1903,41 @@ list(APPEND viewer_HEADER_FILES ${CMAKE_CURRENT_BINARY_DIR}/exoflickrkeys.h)
 # </exodus>
 
 # <Luminous> The bug report API's key, kept out of this repository: the
-# first line of internal/bug-report-key, a file beside the source, or the
-# environment's LUMINOUS_BUG_REPORT_KEY. Empty: the build cannot send reports.
+# environment's LUMINOUS_BUG_REPORT_KEY, or the first line of
+# internal/bug-report-key, a file beside the source. A git worktree has no
+# internal/ of its own, so the file is also looked for beside the checkout
+# the worktree belongs to. Empty: the build cannot send reports, and
+# scripts/sign-mac.sh refuses to sign it.
 if (NOT DEFINED LUMINOUS_BUG_REPORT_KEY)
   set(LUMINOUS_BUG_REPORT_KEY "$ENV{LUMINOUS_BUG_REPORT_KEY}")
-  if (NOT LUMINOUS_BUG_REPORT_KEY AND EXISTS "${CMAKE_SOURCE_DIR}/../internal/bug-report-key")
-    file(STRINGS "${CMAKE_SOURCE_DIR}/../internal/bug-report-key" LUMINOUS_BUG_REPORT_KEY LIMIT_COUNT 1)
+  set(luminous_key_files "${CMAKE_SOURCE_DIR}/../internal/bug-report-key")
+  find_package(Git QUIET)
+  if (GIT_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --path-format=absolute --git-common-dir
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE luminous_git_common
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE luminous_git_result)
+    if (luminous_git_result EQUAL 0 AND luminous_git_common)
+      get_filename_component(luminous_main_checkout "${luminous_git_common}" DIRECTORY)
+      list(APPEND luminous_key_files "${luminous_main_checkout}/internal/bug-report-key")
+    endif ()
   endif ()
+  foreach (luminous_key_file IN LISTS luminous_key_files)
+    if (NOT LUMINOUS_BUG_REPORT_KEY AND EXISTS "${luminous_key_file}")
+      file(STRINGS "${luminous_key_file}" LUMINOUS_BUG_REPORT_KEY LIMIT_COUNT 1)
+    endif ()
+  endforeach ()
 endif ()
 string(STRIP "${LUMINOUS_BUG_REPORT_KEY}" LUMINOUS_BUG_REPORT_KEY)
 string(REGEX REPLACE "[^A-Za-z0-9_.-]" "" LUMINOUS_BUG_REPORT_KEY "${LUMINOUS_BUG_REPORT_KEY}")
 if (LUMINOUS_BUG_REPORT_KEY)
   message(STATUS "Luminous: bug report key found, Report a Bug can send")
 else ()
-  message(STATUS "Luminous: no bug report key, Report a Bug cannot send")
+  message(WARNING "Luminous: no bug report key, so Report a Bug cannot send. "
+                  "Put the key in internal/bug-report-key or LUMINOUS_BUG_REPORT_KEY.")
 endif ()
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/luminousbugreportkey.h.in

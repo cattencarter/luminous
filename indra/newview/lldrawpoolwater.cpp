@@ -45,6 +45,7 @@
 #include "llworld.h"
 #include "pipeline.h"
 #include "luminoushdrsnapshot.h" // <Luminous/>
+#include "luminousmetalrt.h" // <Luminous/>
 #include "llviewershadermgr.h"
 #include "llenvironment.h"
 #include "llsettingssky.h"
@@ -245,6 +246,10 @@ void LLDrawPoolWater::renderPostDeferred(S32 pass)
     }
 
     gPipeline.bindWaterExclusionMask(*shader); // <Luminous/>
+    if (!underwater)
+    {
+        LuminousRT::bindTracedWater(*shader); // <Luminous/> the water's traced reflection, or none
+    }
 
     shader->uniform1f(LLShaderMgr::BLEND_FACTOR, blend_factor);
 

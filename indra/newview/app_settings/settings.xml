@@ -3144,7 +3144,7 @@
   <key>CameraMaxCoF</key>
   <map>
     <key>Comment</key>
-    <string>Maximum camera circle of confusion for DoF effect</string>
+    <string>Maximum camera circle of confusion for DoF effect, in pixels of the window's height. 1000 or more: Off, no limit but the safety cap (8 % of the picture's height; Second Life's own blur, without Enhance, then stops at 60 pixels of the window and of a render's frame).</string>
     <key>Persist</key>
     <integer>1</integer>
     <key>Type</key>
@@ -14070,7 +14070,7 @@ Change of this parameter will affect the layout of buttons in notification toast
 			<key>Type</key>
 			<string>String</string>
 			<key>Value</key>
-			<string>https://needfulsl.com/luminous/report.php</string>
+			<string>https://luminousviewer.com/report.php</string>
 		</map>
 	<key>RevokePermsOnStopAnimation</key>
     <map>
@@ -14851,6 +14851,39 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <real>30.0</real>
   </map>
+  <key>LuminousEnvMoonMode</key>
+    <map>
+      <key>Comment</key>
+      <string>The Lighting tab's direction and height sliders move the moon (true) or the sun (false). A sky chosen sets it to the one lighting it: the moon while its sun is under the horizon. Not kept across a restart.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousEnvMoonAzimuth</key>
+    <map>
+      <key>Comment</key>
+      <string>The moon's direction in the sky showing, in degrees as Personal Lighting has it (0 east, 90 south); it follows the sky's own moon until moved. Not kept across a restart.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>270.0</real>
+  </map>
+  <key>LuminousEnvMoonElevation</key>
+    <map>
+      <key>Comment</key>
+      <string>The moon's height in the sky showing, in degrees above the horizon; it follows the sky's own moon until moved. Not kept across a restart.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>30.0</real>
+  </map>
   <key>LuminousStyle</key>
     <map>
       <key>Comment</key>
@@ -14865,7 +14898,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousPortraitSubject</key>
     <map>
       <key>Comment</key>
-      <string>Whom the Portraits tab's styles and framings are of: an avatar's UUID, or empty for your own. Falls back to your own when that avatar is gone. Not kept across a restart.</string>
+      <string>Whom the Portraits tab's styles and framings are of: an avatar's UUID, an animesh's root object's UUID, or empty for your own. Falls back to your own when that subject is gone. Not kept across a restart.</string>
       <key>Persist</key>
       <integer>0</integer>
       <key>Type</key>
@@ -14876,7 +14909,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousPrintFrame</key>
     <map>
       <key>Comment</key>
-      <string>The frame Luminous's renders are laid in (the Portraits tab's Frame), after every effect: 0 none, 1 Insta print (the picture square, on an instant print's paper), 2 Slide (3:2 in a 35 mm slide's card mount), 3 Film strip (3:2 on a piece of 35 mm film), 4 Photo booth (four renders a moment apart, 4:3, in one strip; the scene goes on for 1.5 s between them, a paused one too), 6 Cabinet card (on dark card through a gilt-bevelled opening, the corners rounded), 9 Camcorder (a home camcorder's viewfinder display of the late 1980s and 1990s drawn on the picture, any shape, no border: REC with a red dot, the tape counter, the battery, corner marks and a cross, the date and time of day the render is made, from the Mac's clock); any other number none. A frame with a shape of its own gives the picture that shape, whatever the Render tab's (LuminousSnapshotAspect is left as it is); a slide, film strip or photo booth stands when the Render tab's shape stands. LuminousInstaPrintText is written on the frame. Worn photo's edges are off with any frame. 0 as Luminous ships; while it is 0, LuminousInstaPrint on means Insta print.</string>
+      <string>The frame Luminous's renders are laid in (Print frame, on the Render and Portraits tabs), after every effect: 0 none, 1 Insta print (the picture square, on an instant print's paper), 2 Slide (3:2 in a 35 mm slide's card mount), 3 Film strip (3:2 on a piece of 35 mm film), 4 Photo booth (four renders a moment apart, 4:3, in one strip; the scene goes on for 1.5 s between them, a paused one too), 6 Cabinet card (on dark card through a gilt-bevelled opening, the corners rounded), 9 Camcorder (a home camcorder's viewfinder display of the late 1980s and 1990s drawn on the picture, any shape, no border: REC with a red dot, the tape counter, the battery, corner marks and a cross, the date and time of day the render is made, from the Mac's clock); any other number none. A frame with a shape of its own gives the picture that shape, whatever the Render tab's (LuminousSnapshotAspect is left as it is); a slide, film strip or photo booth stands when the Render tab's shape stands. LuminousInstaPrintText is written on the frame. Worn photo's edges are off with any frame. 0 as Luminous ships; while it is 0, LuminousInstaPrint on means Insta print.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -14887,7 +14920,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousInstaPrint</key>
     <map>
       <key>Comment</key>
-      <string>0.9.4's Insta print switch, kept so its choice carries over: on means Insta print (LuminousPrintFrame 1) while LuminousPrintFrame is 0. Choosing a frame on the Portraits tab turns it off. Off as Luminous ships.</string>
+      <string>0.9.4's Insta print switch, kept so its choice carries over: on means Insta print (LuminousPrintFrame 1) while LuminousPrintFrame is 0. Choosing a print frame on the Render or Portraits tab turns it off. Off as Luminous ships.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -14937,7 +14970,7 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Type</key>
       <string>String</string>
       <key>Value</key>
-      <string>https://needfulsl.com/luminous/api/report.php</string>
+      <string>https://luminousviewer.com/api/report.php</string>
   </map>
   <key>LuminousCameraRoll</key>
     <map>
@@ -14980,6 +15013,707 @@ Change of this parameter will affect the layout of buttons in notification toast
       <integer>1</integer>
       <key>Type</key>
       <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTReflections</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders: smooth surfaces reflect what the render draws, traced with rays (Metal on Apple M3 or later, reflection probes on). Off: the reflection probes alone. Live view is never traced.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTStrength</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: how much of a smooth surface's reflection the traced image replaces, 0 to 1.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>1.0</real>
+  </map>
+  <key>LuminousRTWaterRipple</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: how much the water's ripples turn its traced reflection, per unit of the water setting's refraction scale above (scale_above), at most as much as they turn the probes' reflection; 0 a flat mirror.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>3.0</real>
+  </map>
+  <key>LuminousRTRoughLimit</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness above which a surface sends no rays and keeps the reflection probes.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.3</real>
+  </map>
+  <key>LuminousRTRoughFade</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness from which the traced share fades to none at LuminousRTRoughLimit.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.25</real>
+  </map>
+  <key>LuminousRTBounceRoughLimit</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness above which a surface a ray hits sends no ray on and keeps the reflection probes; never above LuminousRTRoughLimit.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.3</real>
+  </map>
+  <key>LuminousRTRiggedDial</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: worn rigged faces send rays only when metallic from 0.5 or roughness up to 0.2.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTReach</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: metres round the camera whose objects and avatars reflections can show, at most the draw distance.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>128.0</real>
+  </map>
+  <key>LuminousRTReachMin</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the least reach in metres; when memory allows less, the render is drawn without traced reflections.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>24.0</real>
+  </map>
+  <key>LuminousRTMemoryShare</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the share of the render's memory limit the traced scene may take, 0.25 by default. Taken within 0.0001 and 1 (a value outside is taken as the nearest and the log says so); under 0.01 only for tests: the scene then fits by fewer avatars or a shorter reach, or the render goes untraced and says why.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.25</real>
+  </map>
+  <key>LuminousRTBoost</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: metres round the camera within which textures load as if on screen while the render waits.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>20.0</real>
+  </map>
+  <key>LuminousRTBoostFar</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: metres round the camera within which faces count as in view while the render waits, so that mirrored things load their textures at the detail their distance needs; 0 the reach.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.0</real>
+  </map>
+  <key>LuminousRTBoostShare</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the share of the texture memory budget that faces past LuminousRTBoost may hold while the render waits; past it the far boost shrinks toward LuminousRTBoost.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.5</real>
+  </map>
+  <key>LuminousRTAvatarsMax</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the most avatars in the traced scene, nearest first; 0 lets memory decide.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTTimeCap</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections on Second Life grids: seconds the render may hold the viewer; over it the render is drawn without traced reflections. 0: no cap.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>120.0</real>
+  </map>
+  <key>LuminousRTBatchMs</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: GPU milliseconds one batch of rays aims at, 20 to 100.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>75.0</real>
+  </map>
+  <key>LuminousRTCandidateCap</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: see-through candidates a ray may test before it ends without an answer.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>64</integer>
+  </map>
+  <key>LuminousRTCheckNearer</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the share of solid mismatches nearer than drawn (pixels whose camera ray hits nearer than the drawn depth, as do the rays of their four neighbours) over which the render is drawn without traced reflections.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.0005</real>
+  </map>
+  <key>LuminousRTCheckFarther</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the share of pixels whose camera ray hits farther than the drawn depth, or nothing, over which the render is drawn without traced reflections.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.30</real>
+  </map>
+  <key>LuminousRTCheckTolerance</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the check agrees within this share of the distance plus LuminousRTCheckToleranceMetres.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.01</real>
+  </map>
+  <key>LuminousRTCheckToleranceMetres</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: metres the check allows beside LuminousRTCheckTolerance.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.02</real>
+  </map>
+  <key>LuminousRTDebugView</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: a traced render's debug view. 0 none, 1 depth agreement, 2 camera rays' base colour, 3 instance kind, 4 front and back, 5 see-through candidates, 6 face colour, 7 pixels with rays and their share, 8 why a reflection ray gave no answer, 9 rigged pixels, 10 rays a pixel, 11 the curvature guard's spread, 12 the ray's start normal, 13 bounces taken, 14 pixels with rays by kind, 15 the bounce filter's reach.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTBoardPair</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: Render image draws the same held camera twice, without and with traced reflections, saved side by side.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTFrameOffset</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: an offset to the frame index the traced rays' sequence starts from.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTTestFail</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: a forced failure of traced reflections. 0 none, 1 the scene's build, 2 a time-out reported at batch LuminousRTTestFailAt without GPU work, 3 a real time-out by spinning at batch LuminousRTTestFailAt of the first traced frame, at least batch 2 (local grid only), 4 the depth check, 5 an exception between batches, 6 Metal refuses an allocation in the scene's build, 7 the memory limit reached before traced frame LuminousRTTestFailAt, 8 the time cap's projection over at the first projection only (narrows once, then stays traced), 9 an exception in the wait's trial capture, 10 a std::bad_alloc thrown in the render's capture (drawn untraced: not enough memory), 11 batch LuminousRTTestFailAt reports 500 ms more GPU time (slow, kept), 12 the same for that batch and the next (two slow in a row: drawn untraced, when both fall in one list, e.g. 2 or 3, the depth check's), 13 batch LuminousRTTestFailAt reports 1100 ms more (over the hard limit: drawn untraced); for 11-13 LuminousRTTestFailAt under 2 is taken as 2.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTCacheListRadius</key>
+    <map>
+      <key>Comment</key>
+      <string>Diagnostic: during a traced render's wait, the log lists the object cache's entries within this many metres of the camera (debug lines of LuminousRT). 0 = no list.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0</real>
+  </map>
+  <key>LuminousRTTestWideCull</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: the wait's culls round the camera before a traced render. 0 with the main camera's occlusion state left alone, 1 with the occlusion state read and written as the main camera's, 2 no culls.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTTestFailAt</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: the batch LuminousRTTestFail acts at (for 7, the traced frame). For 3 the batches of the first traced frame of the render or the piece, batch 1 the clear, which never spins: under 2 is taken as 2.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LuminousRTTestCapAlways</key>
+    <map>
+      <key>Comment</key>
+      <string>Test switch: keeps the time cap of renders with traced reflections (LuminousRTTimeCap) on a grid on this Mac, where it is otherwise lifted.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTAllowBeforeApple9</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: traced reflections also on GPUs before Apple M3, for measuring.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTBounces</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: how often a reflected ray reflects again from a surface it hits that is no rougher than LuminousRTBounceRoughLimit.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>3</integer>
+  </map>
+  <key>LuminousRTBounceFilter</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the part of a mirror's or a smooth surface's reflection that a glossy surface seen in it reflects on (its own bounce ray, one sample a frame) is smoothed over the neighbouring pixels that see the same surface, within the blur its gloss gives there. The mirror's own image is not smoothed. Off: that grain is left as traced.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LuminousRTHitShadows</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: what a reflection shows is shadowed from the sun by a ray toward it.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LuminousRTClampMax</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the highest luminance one mirror ray may bring, the raster's own HDR ceiling.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>11.2</real>
+  </map>
+  <key>LuminousRTClampRough</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the highest luminance one ray may bring at LuminousRTRoughLimit; between, it follows the roughness.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>2.0</real>
+  </map>
+  <key>LuminousRTRays2From</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness from which a pixel sends 2 rays.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.15</real>
+  </map>
+  <key>LuminousRTRays4From</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness from which a pixel sends 4 rays.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.30</real>
+  </map>
+  <key>LuminousRTMirrorBelow</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness below which a ray takes the exact mirror direction.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.02</real>
+  </map>
+  <key>LuminousRTGuardScale</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: roughness added per radian of curvature over a pixel's neighbours, so small curved metal keeps the probes.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>1.0</real>
+  </map>
+  <key>LuminousRTGuardCap</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the most roughness the curvature guard adds.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.3</real>
+  </map>
+  <key>LuminousRTShadowStartRigged</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: metres a shadow ray from a reflected rigged surface starts further off it.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.025</real>
+  </map>
+  <key>LuminousRTHazeShare</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the share of haze at which a reflected point is too far to trace and keeps the probes (reflected points get the sky's haze).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.999</real>
+  </map>
+  <key>LuminousRTLegacyRough</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness at which legacy shiny faces and legacy materials with environment intensity send rays; inside a mirror probe's volume they send mirror rays.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.2</real>
+  </map>
+  <key>LuminousRTLeaveOut</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: renders with traced reflections leave out what these bits name: 1 terrain shading (terrain blocks and gives no answer), 2 Linden trees and grass, 4 classic avatar bodies (such avatars are left out whole), 8 particles, 16 the shadowed projectors' shadows at hits, 32 the glow of mirrored things, 64 rays from legacy shiny faces, 128 terrain with PBR materials, 256 rays from the water plane (Linden's water keeps its probes), 512 water seen in mirrors (the water plane answers nothing).</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTHazeLimitMax</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the longest distance in metres, camera to pixel plus ray, at which a reflected point is traced.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>2048</real>
+  </map>
+  <key>LuminousRTCheckNearerRaw</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the share of all checked pixels the camera rays may find nearer than drawn before traced reflections stop.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.005</real>
+  </map>
+  <key>LuminousRTCheckFartherRaw</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the share of all checked pixels the camera rays may find farther than drawn or miss before traced reflections stop.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.30</real>
+  </map>
+  <key>LuminousRTSettleSeconds</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the longest wait in seconds for the scene's counts and avatar bakes to stand still before the render.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>10</real>
+  </map>
+  <key>LuminousRTShadeTerm</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: the reflection shows one term of its shading. 0 all, 1 unlit base colour, 2 sun diffuse and highlight unshadowed, 3 the shadow factor alone, 4 lamps, 5 ambient, 6 the hit's own gloss, 7 emissive.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTTestMutation</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: a deliberate error in the traced scene the check must find. 0 none, 1 shift an instance, 2 scale an instance, 3 a phantom box in front of the camera, 4 the own avatar left out, 5 check rays shifted by one pixel, 7 a traced render's frames keep the occlusion state the live view left.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTTestMutationInstance</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: the instance LuminousRTTestMutation shifts or scales.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTTestMutationArg</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: metres of the shift or share of the scale of LuminousRTTestMutation.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0</real>
+  </map>
+  <key>LuminousRTTestBakeFetched</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: avatars' bakes are treated as fetched, so the parts they hide are read on the GPU.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTTestMirrorPoint</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: a point of the mirror plane for the mirrored-camera render, region coordinates of the agent's region; used while LuminousRTTestMirrorNormal is not zero.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Vector3</string>
+      <key>Value</key>
+      <array>
+        <real>0.0</real>
+        <real>0.0</real>
+        <real>0.0</real>
+      </array>
+  </map>
+  <key>LuminousRTTestMirrorNormal</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: the mirror plane's normal, toward the side kept (the mirror's front); all zero off.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Vector3</string>
+      <key>Value</key>
+      <array>
+        <real>0.0</real>
+        <real>0.0</real>
+        <real>0.0</real>
+      </array>
+  </map>
+  <key>LuminousRTPairRasterWait</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: the untraced half of an untraced and traced pair (LuminousRTBoardPair) also runs the traced render's wait.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTPauseScene</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: a render with traced reflections pauses the scene for its length, as before the scene's changes were followed frame by frame.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTPairPause</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections, the test pair (LuminousRTBoardPair): the scene is held still from the untraced half through the traced half.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LuminousRTNarrowRoughLimit</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the roughness limit a render narrows to, once, when it would pass the time cap; the fade narrows with it in proportion. Then, if still over, untraced.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.15</real>
+  </map>
+  <key>LuminousRTCheckEachFrame</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: every traced frame runs the depth check beside its reflection rays, not only the first.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousRTKeepAll</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: while the render waits, the object cache makes everything within the reach, at most LuminousRTKeepAllCap objects. Test: 0 leaves the cache as it is.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LuminousRTKeepAllCap</key>
+    <map>
+      <key>Comment</key>
+      <string>Renders with traced reflections: the most objects the object cache makes for one render's wait within the reach.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>3000</integer>
+  </map>
+  <key>LuminousRTTestFailPiece</key>
+    <map>
+      <key>Comment</key>
+      <string>Test: in a render in pieces, the piece (1-based) in which LuminousRTTestFail's failure is forced; 0 the first piece it can reach.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
       <key>Value</key>
       <integer>0</integer>
   </map>
@@ -15472,7 +16206,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalFXTemporal</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: a live view rendered smaller (Preview resolution) is scaled up with Apple's MetalFX temporal scaler, which builds detail from the frames before; the camera moves a fraction of a pixel each frame for it, and SMAA and FXAA are left out. Off (or where it cannot be used), the plain Catmull-Rom filter. Finished pictures are not affected. Off as Luminous ships. No effect on OpenGL.</string>
+      <string>Metal only: a live view rendered smaller (Preview resolution) is scaled up with Apple's MetalFX temporal scaler, which builds detail from the frames before; the camera moves a fraction of a pixel each frame for it, and SMAA and FXAA are left out. Off (or where it cannot be used), the plain Catmull-Rom filter. Made for a Retina screen with HiDPI on: switched on in the world on another screen, or with HiDPI off, Luminous asks first (LuminousMetalFXNoHiDPI), and the Optimise window does not switch it on there. Finished pictures are not affected. Off as Luminous ships. No effect on OpenGL.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16008,6 +16742,17 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <real>0.1</real>
     </map>
+  <key>LuminousRenderPiecesWholeReflections</key>
+    <map>
+      <key>Comment</key>
+      <string>A render in pieces: the screen-space reflections of every piece read the whole view's scene map, kept from the exposure's frame at about the window's size, so that what lies outside a piece is still mirrored and neighbouring pieces agree at their edge. Off: each piece reads its own, as before.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
   <key>LuminousSnapshotMargin</key>
     <map>
       <key>Comment</key>
@@ -16106,6 +16851,17 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>Boolean</string>
       <key>Value</key>
       <integer>0</integer>
+  </map>
+  <key>LuminousPhotoShowPictureFrame</key>
+    <map>
+      <key>Comment</key>
+      <string>Luminous's live view: with a picture shape other than the window's (the Render tab's Shape, or a print frame's own shape), dim what a render leaves out and draw a thin line along the picture's edge. Off: the view shows whole. Renders never have the frame either way.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
   </map>
   <key>LuminousHDRSnapshotSmooth</key>
     <map>
@@ -17242,7 +17998,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousPhotoDoFBlur</key>
     <map>
       <key>Comment</key>
-      <string>Photo mode's depth of field, one slider, 0 to 1: sets the f-number and the largest blur, deep focus to shallow.</string>
+      <string>Photo mode's depth of field, one slider, 0 to 1: sets the aperture from f/16 to f/1.4 on a real lens's scale (CameraFNumber through the Aperture control's scale) and Maximum blur from 5 to 40, deep focus to shallow.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -17671,7 +18427,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousUpdateCheck</key>
     <map>
       <key>Comment</key>
-      <string>Once a session, as the login screen shows, ask needfulsl.com (LuminousUpdateURL) for the newest Luminous and say when there is a newer one. Off: no request.</string>
+      <string>Once a session, as the login screen shows, ask luminousviewer.com (LuminousUpdateURL) for the newest Luminous and say when there is a newer one. Off: no request.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -17688,7 +18444,7 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Type</key>
       <string>String</string>
       <key>Value</key>
-      <string>https://needfulsl.com/luminous/version.json</string>
+      <string>https://luminousviewer.com/version.json</string>
   </map>
   <key>LuminousUpdateToldDay</key>
     <map>

@@ -82,6 +82,11 @@
 - (NSRect) llConvertRectToBacking:(NSRect)rect;
 - (NSPoint) llConvertPointToBacking:(NSPoint)point;
 
+// <Luminous> windowBackingScale
+// The backing scale the view would have with RenderHiDPI on: the test override's when set, else the window's. The
+// bridge's getWindowBackingScale calls it.
+- (CGFloat) windowBackingScale;
+
 // [Viewer Lab] setTestBackingScale:
 // The golden hook's backing scale for a view with a CAMetalLayer, in place of the window's (0 is off), for a Mac
 // with only a 1x display; then AppKit's calls on a screen change (viewDidChangeBackingProperties,

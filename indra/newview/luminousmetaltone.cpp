@@ -394,6 +394,7 @@ namespace LuminousMetal
         constexpr U32 TEMPORAL_JITTER_FRAMES = 8;      // Halton (2, 3) cycle: thin far edges shimmer less than at 32
         constexpr F32 TEMPORAL_JUMP_METRES = 4.f;       // a camera cut, not a move: the history goes
         constexpr F32 TEMPORAL_JUMP_DEGREES = 25.f;
+        constexpr F32 TEMPORAL_JUMP_LENS = 0.15f;      // tan(view / 2) changed by more in one frame, either way: a lens jump
 
         // The frame being drawn.
         struct TemporalFrame
@@ -425,6 +426,7 @@ namespace LuminousMetal
         glm::dmat4 sLastViewProjection(1.0); // the last temporal frame's view-projection, without the jitter
         LLVector3 sLastEye;
         LLVector3 sLastAt;
+        F32 sLastHalfView = 0.f; // tan(view / 2) at the last temporal frame
         U64 sLastRegion = 0;
         F32 sSceneMapJitterX = 0.f; // the jitter the scene map was drawn with, in clip units (screen-space reflections)
         F32 sSceneMapJitterY = 0.f;
@@ -774,9 +776,16 @@ namespace LuminousMetal
             {
                 reset = true;
             }
+            // a lens jump (a Lens notch, a zoom key): a drag changes the view a little each frame and keeps it
+            const F32 half_view = std::tan(camera->getView() * 0.5f);
+            if (sLastHalfView > 0.f && std::fabs(std::log(half_view / sLastHalfView)) > std::log(1.f + TEMPORAL_JUMP_LENS))
+            {
+                reset = true;
+            }
             sLastRegion = region;
             sLastEye = eye;
             sLastAt = at;
+            sLastHalfView = half_view;
             sResetAsked = false;
             return reset;
         }
@@ -1895,6 +1904,11 @@ namespace LuminousMetal
             const LLViewerCamera* camera = LLViewerCamera::getInstance();
             const F32 turn = std::acos(llclamp(camera->getAtAxis() * sLastAt, -1.f, 1.f)) * RAD_TO_DEG;
             if ((camera->getOrigin() - sLastEye).length() > TEMPORAL_JUMP_METRES || turn > TEMPORAL_JUMP_DEGREES)
+            {
+                reset = true;
+            }
+            const F32 half_view = std::tan(camera->getView() * 0.5f);
+            if (sLastHalfView > 0.f && std::fabs(std::log(half_view / sLastHalfView)) > std::log(1.f + TEMPORAL_JUMP_LENS))
             {
                 reset = true;
             }

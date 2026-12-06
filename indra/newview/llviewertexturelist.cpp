@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 
 #include "llviewertexturelist.h"
+#include "luminousrtlife.h"
 #include "luminoushdrsnapshot.h" // <Luminous/>
 
 #include "llagent.h"
@@ -975,6 +976,10 @@ void LLViewerTextureList::updateImageDecodePriority(LLViewerFetchedTexture* imag
                         // calcPixelArea's answer counts every face but media's as in view.
                         static LLCachedControl<bool> in_view(gSavedSettings, "LuminousTextureInView", true);
                         face->mInFrustum = face->mInFrustum && (face->mLuminousInView || !in_view());
+                        // While a traced render waits and draws, faces within the boost's radius of the camera count
+                        // as in view, so the textures reflections need are loaded and kept at the size their distance
+                        // needs (nothing with the option off)
+                        face->mInFrustum = face->mInFrustum || LuminousRT::Life::boosted(face);
                         // </Luminous>
                         face->mLastTextureUpdate = gFrameCount;
                     }
@@ -998,9 +1003,15 @@ void LLViewerTextureList::updateImageDecodePriority(LLViewerFetchedTexture* imag
                     min_scale = llclamp(min_scale * min_scale, texture_scale_min(), texture_scale_max());
                     vsize /= min_scale;
 
+                    // <Luminous> A face out of view within a traced render's boost weighs as one straight ahead at
+                    // its distance, so what a mirror shows loads as the raster loads it drawn there (with the
+                    // option off, and for every other face, its own importance)
+                    const F32 importance = llmax(face->mImportanceToCamera, LuminousRT::Life::boostedImportance(face));
+                    // </Luminous>
+
                     // apply bias to offscreen faces all the time, but only to onscreen faces when bias is large
                     // use mImportanceToCamera to make bias switch a bit more gradual
-                    if (!face->mInFrustum || LLViewerTexture::sDesiredDiscardBias > 1.9f + face->mImportanceToCamera / 2.f)
+                    if (!face->mInFrustum || LLViewerTexture::sDesiredDiscardBias > 1.9f + importance / 2.f) // <Luminous/>
                     {
                         vsize /= bias;
                     }
@@ -1009,7 +1020,7 @@ void LLViewerTextureList::updateImageDecodePriority(LLViewerFetchedTexture* imag
                     if (face->mInFrustum)
                     {
                         static LLCachedControl<F32> texture_camera_boost(gSavedSettings, "TextureCameraBoost", 8.f);
-                        vsize *= llmax(face->mImportanceToCamera*texture_camera_boost, 1.f);
+                        vsize *= llmax(importance*texture_camera_boost, 1.f); // <Luminous/>
                     }
 
                     max_vsize = llmax(max_vsize, vsize);

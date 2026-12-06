@@ -117,6 +117,7 @@ public:
     void interruptLanguageTextInput() override;
     void spawnWebBrowser(const std::string& escaped_url, bool async) override;
     F32 getSystemUISize() override;
+    F32 getScreenBackingScale() override; // <Luminous/>
     void openFile(const std::string& file_name) override;
     void setTitle(const std::string& title) override;
 

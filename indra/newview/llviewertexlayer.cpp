@@ -40,6 +40,7 @@
 #include "llviewerassetupload.h"
 #include "llsdutil.h"
 #include "llfilesystem.h" // <FS:Ansariel> [Legacy Bake]
+#include "luminousrtscene.h" // <Luminous/>
 
 static const S32 BAKE_UPLOAD_ATTEMPTS = 7;
 static const F32 BAKE_UPLOAD_RETRY_DELAY = 2.f; // actual delay grows by power of 2 each attempt
@@ -619,11 +620,20 @@ void LLViewerTexLayerSetBuffer::doUpload(LLRenderTarget* bound_target)
     // Get the COLOR information from our texture
     U8* baked_color_data = new U8[ mFullWidth * mFullHeight * 4 ];
     // [Viewer Lab] through the readback, which reads the bound target on every renderer
-    if (!LLGPUReadback::readPixels(mOrigin.mX, mOrigin.mY, mFullWidth, mFullHeight, GL_RGBA, GL_UNSIGNED_BYTE, baked_color_data,
-                                   (size_t)mFullWidth * mFullHeight * 4))
+    const bool color_read = LLGPUReadback::readPixels(mOrigin.mX, mOrigin.mY, mFullWidth, mFullHeight, GL_RGBA,
+                                                      GL_UNSIGNED_BYTE, baked_color_data, (size_t)mFullWidth * mFullHeight * 4);
+    if (!color_read)
     {
         LL_WARNS("Avatar") << "The baked colour of " << layer_set->getBodyRegionName() << " was not read back" << LL_ENDL;
     }
+    // <Luminous> the bake's highest alpha, for the ray-traced scene's choice of the classic parts it shows
+    const bool note_alpha = color_read && LuminousRT::bakeNotesWanted(); // nothing with the option off
+    U8 baked_max_alpha = 0;
+    for (size_t px = 0, count = (size_t)mFullWidth * mFullHeight; note_alpha && px < count && baked_max_alpha < 255; ++px)
+    {
+        baked_max_alpha = llmax(baked_max_alpha, baked_color_data[4 * px + 3]);
+    }
+    // </Luminous>
     stop_glerror();
 
     // Get the MASK information from our texture
@@ -693,6 +703,14 @@ void LLViewerTexLayerSetBuffer::doUpload(LLRenderTarget* bound_target)
                                                                              highest_lod);
                 // upload ID is used to avoid overlaps, e.g. when the user rapidly makes two changes outside of Face Edit.
                 mUploadID = asset_id;
+                if (note_alpha)
+                {
+                    LuminousRT::noteBakeAlpha(asset_id, baked_max_alpha); // <Luminous/>
+                }
+                else
+                {
+                    LuminousRT::noteBakeMissed(); // <Luminous/> a flag only: a rebake when the option is switched on
+                }
 
                 // Upload the image
                 const std::string url = gAgent.getRegionCapability("UploadBakedTexture");
@@ -807,6 +825,7 @@ void LLViewerTexLayerSetBuffer::onTextureUploadComplete(const LLUUID& uuid,
                 // Update baked texture info with the new UUID
                 U64 now = LLFrameTimer::getTotalTime();     // Record starting time
                 LL_INFOS() << "Baked" << resolution << "texture upload for " << name << " took " << (S32)((now - baked_upload_data->mStartTime) / 1000) << " ms" << LL_ENDL;
+                LuminousRT::noteBakeRenamed(baked_upload_data->mID, uuid); // <Luminous/>
                 gAgentAvatarp->setNewBakedTexture(baked_te, uuid);
             }
             else

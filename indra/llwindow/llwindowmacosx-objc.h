@@ -116,6 +116,7 @@ void glSwapBuffers(void* context);
 unsigned long getVramSize(GLViewRef view); // [Viewer Lab] uses no view: also the CGL query's
 void makeOpenGLViewLayer(GLViewRef view); // [Viewer Lab]
 float getDeviceUnitSize(GLViewRef view);
+float getWindowBackingScale(GLViewRef view); // <Luminous/> the screen's, with HiDPI or without
 CGRect getContentViewRect(NSWindowRef window);
 CGRect getBackingViewRect(NSWindowRef window, GLViewRef view);
 void setOpenGLViewTestBackingScale(GLViewRef view, float scale); // [Viewer Lab] the golden hook's

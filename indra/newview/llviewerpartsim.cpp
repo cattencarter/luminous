@@ -721,9 +721,28 @@ void LLViewerPartSim::updateSimulation()
 
     const F32 dt = llmin(update_timer.getElapsedTimeAndResetF32(), 0.1f);
 
-    // <Luminous> the scene paused: every particle where it is, none older
+    // <Luminous> the scene paused: every particle where it is, none older. When the camera moves the groups are
+    // built again, so their quads face it and a group first seen during the pause is drawn; while it holds still
+    // nothing is rebuilt.
     if (LuminousPhotoMode::scenePaused())
     {
+        static LLVector3 paused_origin;
+        static LLVector3 paused_at;
+        const LLViewerCamera* camera = LLViewerCamera::getInstance();
+        if (dist_vec_squared(camera->getOrigin(), paused_origin) > 1.e-6f ||
+            dist_vec_squared(camera->getAtAxis(), paused_at) > 1.e-8f)
+        {
+            paused_origin = camera->getOrigin();
+            paused_at = camera->getAtAxis();
+            for (LLViewerPartGroup* group : mViewerPartGroups)
+            {
+                LLViewerObject* vobj = group ? group->mVOPartGroupp : nullptr;
+                if (vobj && !vobj->isDead() && vobj->mDrawable && !vobj->mDrawable->isDead())
+                {
+                    gPipeline.markRebuild(vobj->mDrawable, LLDrawable::REBUILD_ALL);
+                }
+            }
+        }
         return;
     }
     // </Luminous>

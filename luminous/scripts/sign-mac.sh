@@ -64,6 +64,21 @@ if find "$APP/Contents/MacOS" "$APP/Contents/Frameworks" -type f -exec grep -l -
     find "$APP/Contents/MacOS" "$APP/Contents/Frameworks" -type f -exec grep -l -a -F "$HOME/" {} + >&2
     exit 1
 fi
+# And a build that can send bug reports: without the key, Help > Report a
+# Bug can only say it cannot, and the people using the build have no way to
+# tell us what went wrong. The key itself is never printed.
+KEY_HEADER="$FORK/build-darwin-universal/newview/luminousbugreportkey.h"
+REPORT_KEY=$(sed -n 's/^#define LUMINOUS_BUG_REPORT_KEY "\(.*\)"$/\1/p' "$KEY_HEADER" 2>/dev/null || true)
+if [ -z "$REPORT_KEY" ]; then
+    echo "This build has no bug report key, so Report a Bug cannot send." >&2
+    echo "Put the key in internal/bug-report-key (or LUMINOUS_BUG_REPORT_KEY), then configure and build again." >&2
+    exit 1
+fi
+if ! LC_ALL=C grep -q -a -F -e "$REPORT_KEY" "$APP/Contents/MacOS/Luminous"; then
+    echo "The app does not hold the bug report key its build was configured with -- build it again." >&2
+    exit 1
+fi
+unset REPORT_KEY
 [ -f "$ENTITLEMENTS" ] || { echo "Missing $ENTITLEMENTS" >&2; exit 1; }
 
 # The identity is found rather than hardcoded: a Developer ID is tied to a

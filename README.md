@@ -2,7 +2,7 @@
 
 **A Second Life viewer for taking better pictures**, for the Mac, by Needful.
 
-**[Website](https://needfulsl.com/luminous/) · [Download](https://needfulsl.com/luminous/download.php)**
+**[Website](https://luminousviewer.com/) · [Download](https://luminousviewer.com/download.php)**
 
 Luminous renders the picture its own way. You set the shot up in the live view,
 which stays quick, and Luminous draws the costly effects in full in the
@@ -28,7 +28,7 @@ rendered picture:
 Everything is set from a sidebar, and each effect can be off, live, or only in
 the render.
 
-Help and bug reports: [needfulsl.com/luminous](https://needfulsl.com/luminous/).
+Help and bug reports: [luminousviewer.com](https://luminousviewer.com/).
 In the viewer, Help > Report a Bug sends a report there.
 
 ## Requirements
@@ -65,5 +65,5 @@ parts from elsewhere that keep their own. The name Luminous and its icon are
 not licensed; see [luminous/NOTICE.md](luminous/NOTICE.md).
 
 Please report any problems with this viewer to
-[Needful](https://needfulsl.com/luminous/report.php). Second Life is a trademark
+[Needful](https://luminousviewer.com/report.php). Second Life is a trademark
 of Linden Research, Inc.

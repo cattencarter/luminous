@@ -72,6 +72,18 @@ public:
     // The joint matrices uploadJointMatrices gives the avatar programs, without the view: to the agent frame, in the
     // same layout (the rows of joint n at n, n + 15 and n + 30), zero past the mesh's joints
     void luminousJointMatrices(F32 matrices[LUMINOUS_JOINT_FLOATS]);
+    // The texture drawShape binds for this mesh: the layer set's composite (composite set) where the mesh has a layer
+    // set with one, else the mesh's own texture; null where it binds the default image or a preview
+    LLGLTexture* luminousDrawnTexture(bool& composite) const;
+    // The mesh drawShape draws, posed on the CPU in the agent frame: where it has weights by `matrices` (the avatar
+    // programs' palette in luminousJointMatrices' layout, blending joint floor(w) and the next by fract(w) as
+    // avatarSkinV), else by its joint's world matrix; normals by the same rotation, normalised. The vertices, weights,
+    // texture coordinates and triangles are the ones drawShape draws: its face's buffer's CPU copy where the buffer
+    // keeps one, else the poly mesh updateFaceData fills the buffer from. colour: the colour drawShape sets. False
+    // where drawShape draws nothing or the arrays are missing, point past the drawn range or do not fit 16-bit indices.
+    bool luminousPose(const F32 matrices[LUMINOUS_JOINT_FLOATS], std::vector<LLVector4a>& positions,
+                      std::vector<LLVector4a>& normals, std::vector<LLVector2>& tex_coords, std::vector<U16>& indices,
+                      LLColor4& colour);
     // </Luminous>
 
     // overloaded from base class

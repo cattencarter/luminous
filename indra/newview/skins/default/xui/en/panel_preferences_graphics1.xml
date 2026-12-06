@@ -1337,7 +1337,7 @@ If you do not understand the distinction then leave this control alone."
          layout="topleft"
          left="130"
          name="luminous_metalfx_temporal"
-         tool_tip="Builds the 3D view up to every pixel of the screen from a smaller picture and several frames, with Apple's MetalFX: sharper than Standard on a Retina screen, and faster where the view would otherwise draw every pixel. Anti-aliasing is left out while it runs. Finished pictures are not affected."
+         tool_tip="Builds the 3D view up to every pixel of the screen from a smaller picture and several frames, with Apple's MetalFX: sharper than Standard on a Retina screen, and faster where the view would otherwise draw every pixel. Made for a Retina screen with HiDPI on: on other screens what moves can look grainy, and Luminous asks before switching it on. Anti-aliasing is left out while it runs. Finished pictures are not affected."
          top_pad="8"
          visible="false"
          width="250" />

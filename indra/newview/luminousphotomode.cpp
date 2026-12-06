@@ -50,6 +50,7 @@
 #include "lluictrl.h"
 #include "llviewercamera.h"
 #include "llviewerjoystick.h"
+#include "llworld.h"
 #include "llviewertexture.h"
 #include "llvovolume.h"
 #include "llviewercontrol.h"
@@ -79,11 +80,23 @@
 #include "lltrans.h"
 #include "llpanel.h"
 #include "lltabcontainer.h"
+#include "llcontrolavatar.h"
+#include "llgltfmaterial.h"
+#include "llmodel.h"
+#include "llskinningutil.h"
+#include "lltextureentry.h"
+#include "llviewerregion.h"
+#include "llvolume.h"
+#include "luminousnameblock.h"
+#include "message.h"
 
 #include <climits>
 #include <set>
+#include <unordered_set>
 #include <cstdlib>
 #include <strings.h>
+#include <iomanip>
+#include <sstream>
 
 extern bool gSnapshotNoPost;
 extern bool gSnapshot;
@@ -190,6 +203,47 @@ namespace LuminousPhotoMode
             gPipeline.mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
         }
 
+        // The volumetric light drawn at half size, added onto the frame (bound, with additive blending) through bloom's
+        // tent kept to its side of an edge (luminousAirUpF.glsl): a half-size texel counts as far as the distance its
+        // march saw (the target's alpha) is near the pixel's, so the haze marched past a near avatar to the sky does not
+        // step over her outline. far: where every distance marches the same air. Where that program did not build,
+        // bloom's plain tent. The projector beams keep bloom's tent: their target sums several draws, so it holds no one
+        // distance, and a distance read back from the depth missed the march's own by a texel at an edge (blocky).
+        void addHalfAir(LLRenderTarget& half_target, F32 far)
+        {
+            static LLStaticHashedString s_half_size("luminous_half_size");
+            static LLStaticHashedString s_far("luminous_far");
+            static LLStaticHashedString s_texel("luminous_texel");
+            static LLStaticHashedString s_weight("luminous_weight");
+            const bool edges = gLuminousAirUpProgram.isComplete();
+            LLGLSLShader& up = edges ? gLuminousAirUpProgram : gLuminousBloomUpProgram;
+            up.bind();
+            S32 channel = up.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &half_target, false,
+                                         edges ? LLTexUnit::TFO_POINT : LLTexUnit::TFO_BILINEAR);
+            if (channel > -1)
+            {
+                gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
+            }
+            if (edges)
+            {
+                up.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
+                up.uniform2f(s_half_size, (F32)half_target.getWidth(), (F32)half_target.getHeight());
+                up.uniform1f(s_far, far);
+                // The world camera's, as the pass drawn into half_target had it, for the pixel's own distance. Set
+                // here, not left to LLRender::syncMatrices, which sets inv_proj only where its location tests true
+                // (not at location 0).
+                const glm::mat4 inv_proj = glm::inverse(gGL.getProjectionMatrix());
+                up.uniformMatrix4fv(LLShaderMgr::INVERSE_PROJECTION_MATRIX, 1, false, glm::value_ptr(inv_proj));
+            }
+            else
+            {
+                up.uniform2f(s_texel, 0.5f / (F32)half_target.getWidth(), 0.5f / (F32)half_target.getHeight());
+                up.uniform1f(s_weight, 1.f);
+            }
+            drawScreenTriangle();
+            up.unbind();
+        }
+
         // A copy of an HDR frame as it is. LLPipeline::copyRenderTarget goes
         // through postDeferredNoDoFF.glsl, whose clampHDRRange caps every
         // channel at 11.2: a bright light would lose its gradation and shift
@@ -252,8 +306,8 @@ namespace LuminousPhotoMode
             // the shadow map for every pixel, the costliest of photo mode's
             // passes (29 ms of 70 at 3332x2316), so with low quality live
             // for it, it is drawn at half size outside pictures -- haze is
-            // soft -- and added with bloom's tent filter: four times less
-            // work.
+            // soft -- and added with bloom's tent filter, kept to its side
+            // of an edge (addHalfAir): four times less work.
             // Half of the window, that is, and never more than a budget of
             // pixels (volumetricLiveSize): a live view already rendered at
             // half or less draws it at its own size unless that is larger.
@@ -263,9 +317,10 @@ namespace LuminousPhotoMode
                 && gLuminousBloomUpProgram.isComplete();
             if (half)
             {
+                // alpha: the distance each texel's march saw, for the edge (addHalfAir)
                 if (sVolumetric.getWidth() != w || sVolumetric.getHeight() != h)
                 {
-                    sVolumetric.allocate(w, h, GL_RGB16F);
+                    sVolumetric.allocate(w, h, GL_RGBA16F);
                 }
                 sVolumetric.bindTarget();
                 sVolumetric.clear();
@@ -274,9 +329,11 @@ namespace LuminousPhotoMode
             {
                 hdr_screen->bindTarget();
             }
+            // At half size the one draw fills its own target, alpha included (the distance); on the frame it is added
+            // and alpha left alone.
             LLGLEnable blend(GL_BLEND);
-            gGL.setColorMask(true, false);
-            gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
+            gGL.setColorMask(true, half);
+            gGL.blendFunc(LLRender::BF_ONE, half ? LLRender::BF_ZERO : LLRender::BF_ONE);
 
             gPipeline.bindDeferredShader(shader);
             bindFrame(shader);
@@ -296,20 +353,11 @@ namespace LuminousPhotoMode
             if (half)
             {
                 sVolumetric.flush();
-                static LLStaticHashedString s_texel("luminous_texel");
-                static LLStaticHashedString s_weight("luminous_weight");
-                LLGLSLShader& up = gLuminousBloomUpProgram;
                 hdr_screen->bindTarget();
-                up.bind();
-                S32 channel = up.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sVolumetric, false, LLTexUnit::TFO_BILINEAR);
-                if (channel > -1)
-                {
-                    gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-                }
-                up.uniform2f(s_texel, 0.5f / (F32)sVolumetric.getWidth(), 0.5f / (F32)sVolumetric.getHeight());
-                up.uniform1f(s_weight, 1.f);
-                drawScreenTriangle();
-                up.unbind();
+                gGL.setColorMask(true, false);
+                gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
+                // As far as the shader marches: its distance, never past the last cascade (it needs sun shadows).
+                addHalfAir(sVolumetric, llmax(llmin(distance(), gPipeline.mSunClipPlanes.mV[3]), 1.f));
             }
 
             gGL.setSceneBlendType(LLRender::BT_ALPHA);
@@ -2113,10 +2161,13 @@ namespace LuminousPhotoMode
     namespace
     {
         // The picture's frame is drawn into the live frame (renderPictureFrame): a shape chosen on the Render tab,
-        // its pass on and the UI shown.
+        // its pass on, the UI shown and the frame not turned off (Show shape frame, on the Render and Portraits
+        // tabs). Off, the live view shows whole; the shape still decides the render, which never has the frame.
+        // The OpenGL pass, the Metal pass and MetalFX temporal's overlay all ask here.
         bool pictureFrameDrawnLive()
         {
-            if (!isOn() || !LuminousMetal::on(LuminousMetal::Effect::PictureFrame))
+            static LLCachedControl<bool> show_frame(gSavedSettings, "LuminousPhotoShowPictureFrame", true);
+            if (!show_frame() || !isOn() || !LuminousMetal::on(LuminousMetal::Effect::PictureFrame))
             {
                 return false;
             }
@@ -2572,6 +2623,46 @@ namespace LuminousPhotoMode
             LL_INFOS("LuminousPhotoMode") << "MetalFX temporal tip: " << message << LL_ENDL;
             LLNotificationsUtil::add("SystemMessageTip", LLSD().with("MESSAGE", message));
         }
+
+        // MetalFX temporal just switched on: where the live view is at full size it has nothing to scale, so the
+        // Preview resolution goes down to Half (Three quarters away from Retina, where Half's pixels are large enough
+        // to see); a scale beyond its range (Quarter) goes up to it. A scale it can work with stays.
+        void fitPreviewToTemporal()
+        {
+            const Temporal now = temporal();
+            if (now != Temporal::RestsAtFull && now != Temporal::RestsBeyondRange)
+            {
+                return;
+            }
+            // On Retina with HiDPI on, Standard: one pixel per point draws Half's pixels there, and it follows the
+            // screen, so on a screen without Retina the live view is at full size again, not Half scaled up grainy.
+            const bool retina = temporalScreen() == TemporalScreen::Retina;
+            const F32 target = retina ? 0.f : 0.75f;
+            const std::string name = retina ? "Standard" : "Three quarters";
+            LL_INFOS("LuminousPhotoMode") << "MetalFX temporal switched on "
+                                          << (now == Temporal::RestsAtFull ? "at full size" : "beyond its range")
+                                          << ": Preview resolution set to " << name << LL_ENDL;
+            const std::string tip = now == Temporal::RestsAtFull
+                ? (retina ? std::string("Preview resolution is now Standard: on this Retina display that is half the "
+                                        "pixels each way, which MetalFX upscaling builds up to full size. Finished "
+                                        "pictures are not affected.")
+                          : "Preview resolution is now " + name + ", so MetalFX upscaling has a smaller picture to "
+                                "build up. Finished pictures are not affected.")
+                : "Preview resolution is now " + name + ": " + scaleName(settingLiveScale())
+                      + " is beyond what MetalFX upscaling can scale. Finished pictures are not affected.";
+            gSavedSettings.setF32("LuminousPhotoLiveScale", target);
+            temporalTip(tip);
+        }
+    }
+
+    TemporalScreen temporalScreen()
+    {
+        LLWindow* window = gViewerWindow ? gViewerWindow->getWindow() : nullptr;
+        if (!window || window->getSystemUISize() > 1.5f)
+        {
+            return TemporalScreen::Retina;
+        }
+        return window->getScreenBackingScale() > 1.5f ? TemporalScreen::HiDPIOff : TemporalScreen::NotRetina;
     }
 
     void initTemporalTips()
@@ -2586,23 +2677,52 @@ namespace LuminousPhotoMode
                 {
                     gResizeScreenTexture = true;
                 }
-                const Temporal now = temporal();
-                if (!value.asBoolean() || previous.asBoolean() || !usersOwnChange()
-                    || (now != Temporal::RestsAtFull && now != Temporal::RestsBeyondRange))
+                if (!value.asBoolean() || previous.asBoolean() || !usersOwnChange())
                 {
                     return;
                 }
+                const TemporalScreen screen = temporalScreen();
+                if (!LuminousMetal::temporalSupported() || screen == TemporalScreen::Retina)
+                {
+                    fitPreviewToTemporal();
+                    return;
+                }
+                // Away from Retina it asks first (found 2 Dec 2026 on a 2560 x 1440 screen: grainy round a moving
+                // avatar at Half and at Three quarters, for 2 frames a second more); "don't show again" answers
+                // Switch on.
                 LL_INFOS("LuminousPhotoMode") << "MetalFX temporal switched on "
-                                              << (now == Temporal::RestsAtFull ? "at full size" : "beyond its range")
-                                              << ": Preview resolution set to Half" << LL_ENDL;
-                // Full goes down to Half; a scale beyond MetalFX's range (Quarter) goes up to it.
-                const std::string tip = now == Temporal::RestsAtFull
-                    ? std::string("Preview resolution is now Half, so MetalFX upscaling has a smaller picture to build up. "
-                                  "Finished pictures are not affected.")
-                    : "Preview resolution is now Half: " + scaleName(settingLiveScale())
-                          + " is beyond what MetalFX upscaling can scale. Finished pictures are not affected.";
-                gSavedSettings.setF32("LuminousPhotoLiveScale", 0.5f);
-                temporalTip(tip);
+                                              << (screen == TemporalScreen::HiDPIOff ? "with HiDPI off" : "on a screen without Retina")
+                                              << ": asking first" << LL_ENDL;
+                const bool hidpi_off = screen == TemporalScreen::HiDPIOff;
+                const LLSD args = LLSD()
+                    .with("REASON", hidpi_off ? "HiDPI is off" : "this screen is not a Retina screen")
+                    .with("HINT", hidpi_off ? " You can turn HiDPI on in Preferences > Graphics > Hardware Settings; it "
+                                              "takes effect after a restart."
+                                            : "");
+                // The box's id in the log, for LEAP's LLNotifications respond (test tooling answers it by that).
+                const LLNotificationPtr box = LLNotificationsUtil::add("LuminousMetalFXNoHiDPI", args, LLSD(),
+                    [](const LLSD& notification, const LLSD& response)
+                    {
+                        const bool on = LLNotificationsUtil::getSelectedOption(notification, response) == 0;
+                        LL_INFOS("LuminousPhotoMode") << "MetalFX temporal without Retina: "
+                                                      << (on ? "switched on" : "cancelled, switched off") << LL_ENDL;
+                        if (!gSavedSettings.getBOOL("LuminousMetalFXTemporal"))
+                        {
+                            return; // switched off while the box was open
+                        }
+                        if (on)
+                        {
+                            fitPreviewToTemporal();
+                        }
+                        else
+                        {
+                            gSavedSettings.setBOOL("LuminousMetalFXTemporal", false);
+                        }
+                    });
+                if (box && !box->isRespondedTo())
+                {
+                    LL_INFOS("LuminousPhotoMode") << "MetalFX temporal: box " << box->getID() << " open" << LL_ENDL;
+                }
             });
         gSavedSettings.getControl("LuminousPhotoLiveScale")->getSignal()->connect(
             [](LLControlVariable*, const LLSD&, const LLSD&)
@@ -2879,8 +2999,12 @@ namespace LuminousPhotoMode
         {
             return 0.f; // outside the live view: its shafts and flare fade there as well
         }
-        // In the picture's half sizes: a render's picture is the view's height, its width its own shape's
-        return llmin(llmax(x / picture_aspect, y) + SUN_ROOM, SUN_MOST_SCALE);
+        // The picture's half sizes, in half heights of the view: narrower than the window, the view's height and its
+        // own shape's width; wider, the whole window's width with its top and bottom cut
+        const F32 window_aspect = (F32)llmax(gViewerWindow->getWindowWidthRaw(), 1) / (F32)llmax(gViewerWindow->getWindowHeightRaw(), 1);
+        const F32 half_w = llmin(picture_aspect, window_aspect);
+        const F32 half_h = half_w / picture_aspect;
+        return llmin(llmax(x / half_w, y / half_h) + SUN_ROOM, SUN_MOST_SCALE);
     }
 
     void setSunWidening(F32 widening)
@@ -3020,6 +3144,19 @@ namespace LuminousPhotoMode
         up.normVec();
         caster_dir = dir + (side * u + up * v) * radius;
         caster_dir.normVec();
+    }
+
+    F32 shadowFillRadius()
+    {
+        if (!isOn() || !softShadowsNow())
+        {
+            return 0.f;
+        }
+        // as fillShadowParams gives the shadow pass its softness
+        static LLCachedControl<F32> softness(gSavedSettings, "LuminousPhotoShadowSoftness", 2.5f);
+        static const F32 SUN_TAN_RADIUS = tanf(0.2665f * DEG_TO_RAD);
+        const F32 fill = shadowsSampled() ? fillScale() : 1.f;
+        return SUN_TAN_RADIUS * llclamp(softness(), 0.f, 20.f) * fill;
     }
 
     bool meterAfresh()
@@ -4029,6 +4166,18 @@ namespace LuminousPhotoMode
 
     namespace
     {
+        // Depth of field focuses where the camera now looks, not on a point
+        // locked before it moved. By Firestorm's setting, not only the
+        // pipeline's copy of it: the menu's Depth of Field Focus lock shows
+        // the setting, and the next change of a depth of field setting (a
+        // style's f-number, say) reads the setting back into the pipeline,
+        // which would lock the focus again on the point from before.
+        void unlockFocus()
+        {
+            gSavedSettings.setBOOL("FSFocusPointLocked", false);
+            LLPipeline::FSFocusPointLocked = false;
+        }
+
         // The lens with the camera: depth of field on or off, the aperture
         // (f-number and blades), focal length and Most blur, and Lens blur's
         // switches, so that a saved camera position keeps its field of view,
@@ -4150,7 +4299,7 @@ namespace LuminousPhotoMode
         gAgentCamera.setFocusOnAvatar(false, false);
         gAgentCamera.setCameraPosAndFocusGlobal(camera, focus, LLUUID::null);
         // Focus where the shot was focused, not on a point locked since.
-        LLPipeline::FSFocusPointLocked = false;
+        unlockFocus();
         return true;
     }
 
@@ -4170,9 +4319,12 @@ namespace LuminousPhotoMode
         // What a preset holds: the settings the Lighting, Tone, Colour and
         // Effects tabs' Reset buttons put back (floater_luminous.xml), in that
         // order, Firestorm's depth of field switch, which the Effects tab's
-        // button sets, the legacy-sky switch, focus following the mouse and its cross --
-        // and, apart from these, the Lighting tab's sky and sun (savePreset).
-        // A setting added to one of those tabs belongs here too.
+        // button sets, the legacy-sky switch -- and, apart from these, the
+        // Lighting tab's sky and sun (savePreset). A setting added to one of
+        // those tabs belongs here too, unless it is how the user works rather
+        // than how the picture looks: focus following the mouse and its cross
+        // are on the Effects tab's Reset but in no look, so a style, a preset
+        // or Reset portraits never takes away the way the user focuses.
         const char* const PRESET_SETTINGS[] = {
             // Lighting
             "LuminousPhotoVolumetricLight", "LuminousPhotoVolumetricDensity", "LuminousPhotoVolumetricAnisotropy",
@@ -4208,7 +4360,7 @@ namespace LuminousPhotoMode
             "LuminousPhotoHSLPurplesLum", "LuminousPhotoHSLMagentasHue", "LuminousPhotoHSLMagentasSat",
             "LuminousPhotoHSLMagentasLum", "LuminousPhotoColourAmount", "LuminousPhotoSplitTone",
             // Lens
-            "RenderDepthOfField", "LuminousPhotoDepthOfFieldRenderOnly", "FSFocusPointFollowsPointer", "FSFocusPointRender",
+            "RenderDepthOfField", "LuminousPhotoDepthOfFieldRenderOnly",
             "LuminousPhotoDoF", "LuminousPhotoDoFFront", "CameraFNumber", "CameraMaxCoF", "LuminousPhotoDoFBlades",
             "LuminousPhotoVignette", "LuminousPhotoVignetteAmount", "LuminousPhotoVignetteSize",
             "LuminousPhotoVignetteSoftness", "LuminousPhotoVignetteRoundness", "LuminousPhotoBloom",
@@ -4363,10 +4515,33 @@ namespace LuminousPhotoMode
 
         bool sOwnWater = false; // the personal water showing came with one of these
 
-        // The moon a style placed for its camera, kept with its environment
+        // The moon a style placed for its camera, or the user with the Lighting tab's sliders, kept with its
+        // environment
         bool sMoonPlaced = false;
         F32 sMoonAzimuth = 0.f;
         F32 sMoonElevation = 0.f;
+
+        // A sky chosen: the Lighting tab's sun / moon buttons on the one lighting it -- the moon while its sun is
+        // under the horizon, where the sun's sliders would move nothing to be seen -- and the moon's sliders on
+        // its moon. Moving a slider afterwards leaves the buttons as they are.
+        void pickSunOrMoon()
+        {
+            LLEnvironment& environment = LLEnvironment::instance();
+            if (environment.getCurrentEnvironmentInstance())
+            {
+                if (LLSettingsSky::ptr_t sky = environment.getCurrentSky())
+                {
+                    const bool moon = !sky->getIsSunUp();
+                    if (gSavedSettings.getBOOL("LuminousEnvMoonMode") != moon)
+                    {
+                        gSavedSettings.setBOOL("LuminousEnvMoonMode", moon);
+                        LL_INFOS("LuminousPhotoMode") << "Lighting sliders: the " << (moon ? "moon" : "sun")
+                                                      << ", which lights the sky chosen" << LL_ENDL;
+                    }
+                }
+            }
+            followShownMoon(true);
+        }
 
         void showSky(const LLSettingsSky::ptr_t& sky, F32 azimuth, F32 elevation,
                      const LLSettingsWater::ptr_t& water = LLSettingsWater::ptr_t())
@@ -4815,15 +4990,17 @@ namespace LuminousPhotoMode
     {
         // One of the user's skies, shown as Luminous's own are: the sun keeps
         // its direction, its height is the sky's own; the sun sliders move it.
-        // A preset gives the sun's place instead (sun_set).
-        bool applyInventorySky(const std::string& value, bool sun_set = false, F32 sun_azimuth = 0.f, F32 sun_elevation = 0.f)
+        // A preset gives the sun's place instead (sun_set), and the moon's if
+        // it placed one (moon_set).
+        bool applyInventorySky(const std::string& value, bool sun_set = false, F32 sun_azimuth = 0.f, F32 sun_elevation = 0.f,
+                               bool moon_set = false, F32 moon_azimuth = 0.f, F32 moon_elevation = 0.f)
         {
             LLViewerInventoryItem* item = gInventory.getItem(LLUUID(value.substr(INVENTORY_SKY.size())));
             if (!item)
             {
                 return false;
             }
-            LLSettingsVOBase::getSettingsAsset(item->getAssetUUID(), [value, name = item->getName(), sun_set, sun_azimuth, sun_elevation](LLUUID, LLSettingsBase::ptr_t settings, S32, LLExtStat)
+            LLSettingsVOBase::getSettingsAsset(item->getAssetUUID(), [value, name = item->getName(), sun_set, sun_azimuth, sun_elevation, moon_set, moon_azimuth, moon_elevation](LLUUID, LLSettingsBase::ptr_t settings, S32, LLExtStat)
             {
                 LLSettingsSky::ptr_t sky = std::dynamic_pointer_cast<LLSettingsSky>(settings);
                 if (!sky)
@@ -4859,11 +5036,18 @@ namespace LuminousPhotoMode
                 }
                 sEnvironmentSky = sky;
                 sEnvironmentKeys.clear();
-                sMoonPlaced = false;
+                // the moon where the preset had it, else the sky's own
+                sMoonPlaced = moon_set;
+                if (moon_set)
+                {
+                    sMoonAzimuth = fmodf(moon_azimuth + 360.f, 360.f);
+                    sMoonElevation = moon_elevation;
+                }
                 showSky(environmentSkyAt(elevation), azimuth, elevation, water);
                 gSavedSettings.setF32("LuminousEnvSunAzimuth", fmodf(azimuth + 360.f, 360.f));
                 gSavedSettings.setF32("LuminousEnvSunElevation", elevation);
                 gSavedSettings.setString("LuminousEnvTemplate", value);
+                pickSunOrMoon();
                 LL_INFOS("LuminousPhotoMode") << "Environment from inventory: " << name << ", sun at " << azimuth << " / " << elevation << LL_ENDL;
             });
             return true;
@@ -4896,6 +5080,7 @@ namespace LuminousPhotoMode
             environment.updateEnvironment(LLEnvironment::TRANSITION_INSTANT);
             gSavedSettings.setString("LuminousEnvTemplate", "");
             followShownSun();
+            pickSunOrMoon();
             return true;
         }
         LLSD doc;
@@ -4972,6 +5157,7 @@ namespace LuminousPhotoMode
         gSavedSettings.setF32("LuminousEnvSunAzimuth", fmodf(azimuth + 360.f, 360.f));
         gSavedSettings.setF32("LuminousEnvSunElevation", elevation);
         gSavedSettings.setString("LuminousEnvTemplate", name);
+        pickSunOrMoon();
         LL_INFOS("LuminousPhotoMode") << "Environment: " << name << ", sun at " << azimuth << " / " << elevation << LL_ENDL;
         return true;
     }
@@ -5042,18 +5228,19 @@ namespace LuminousPhotoMode
                 sOwnSky = false;
                 gSavedSettings.setString("LuminousEnvTemplate", std::string());
                 followShownSun();
+                pickSunOrMoon();
                 return true;
             }
         }
+        const F32 moon_azimuth = (F32)preset["moon_azimuth"].asReal();
+        const F32 moon_elevation = (F32)preset["moon_elevation"].asReal();
+        const bool moon = preset.has("moon_azimuth");
         if (sky.rfind(INVENTORY_SKY, 0) == 0)
         {
-            return applyInventorySky(sky, true, azimuth, elevation);
+            return applyInventorySky(sky, true, azimuth, elevation, moon, moon_azimuth, moon_elevation);
         }
         if (!sky.empty())
         {
-            const F32 moon_azimuth = (F32)preset["moon_azimuth"].asReal();
-            const F32 moon_elevation = (F32)preset["moon_elevation"].asReal();
-            const bool moon = preset.has("moon_azimuth");
             return applyEnvironmentWithSun(sky, &azimuth, &elevation, moon ? &moon_azimuth : nullptr,
                                            moon ? &moon_elevation : nullptr);
         }
@@ -5063,6 +5250,7 @@ namespace LuminousPhotoMode
             gSavedSettings.setF32("LuminousEnvSunAzimuth", azimuth);
             gSavedSettings.setF32("LuminousEnvSunElevation", elevation);
             moveEnvironmentSun();
+            pickSunOrMoon(); // the sun may have gone under the horizon
         }
         return whole_shown; // the region's own sky; false when it stands in for a whole sky that could not be built
     }
@@ -5097,6 +5285,80 @@ namespace LuminousPhotoMode
         }
     }
 
+    void moveEnvironmentMoon()
+    {
+        LLSettingsSky::ptr_t shown = shownSky();
+        if (!shown)
+        {
+            return;
+        }
+        sMoonPlaced = true;
+        sMoonAzimuth = fmodf(gSavedSettings.getF32("LuminousEnvMoonAzimuth") + 360.f, 360.f);
+        // within the slider's reach: a sky's own moon may be far under the horizon, where it lights nothing and
+        // turning it round shows nothing
+        sMoonElevation = llclamp(gSavedSettings.getF32("LuminousEnvMoonElevation"), -10.f, 90.f);
+        if (sMoonElevation != gSavedSettings.getF32("LuminousEnvMoonElevation"))
+        {
+            gSavedSettings.setF32("LuminousEnvMoonElevation", sMoonElevation);
+        }
+        if (sEnvironmentSky)
+        {
+            // a Luminous or inventory sky: shown again at the sun's height, its sun and this moon placed
+            moveEnvironmentSun();
+            return;
+        }
+        // The region's own sky (or one Second Life kept from the last session) as it shows, its sun where it is:
+        // frozen with the moon moved, as moving its sun freezes it. The probes are kept, as for the sun.
+        F32 azimuth = 0.f;
+        F32 elevation = 0.f;
+        LLVirtualTrackball::getAzimuthAndElevationDeg(shown->getSunRotation(), azimuth, elevation);
+        azimuth = fmodf(azimuth + 360.f, 360.f);
+        sKeepProbes = true;
+        showSky(shown->buildClone(), azimuth, elevation);
+        sKeepProbes = false;
+        gSavedSettings.setF32("LuminousEnvSunAzimuth", azimuth);
+        gSavedSettings.setF32("LuminousEnvSunElevation", elevation);
+    }
+
+    namespace
+    {
+        // The moon followShownMoon last set the sliders to: they follow it again only when it moves (the region's
+        // day, a framing turning a placed moon), so a value set before its slider commits -- LEAP sets the
+        // direction and the height one after the other, then commits -- is not put back meanwhile.
+        F32 sFollowedMoonAzimuth = -1000.f;
+        F32 sFollowedMoonElevation = -1000.f;
+    }
+
+    void followShownMoon(bool now)
+    {
+        F32 azimuth = sMoonAzimuth;
+        F32 elevation = sMoonElevation;
+        if (!sMoonPlaced)
+        {
+            LLSettingsSky::ptr_t sky = shownSky();
+            if (!sky)
+            {
+                return;
+            }
+            LLVirtualTrackball::getAzimuthAndElevationDeg(sky->getMoonRotation(), azimuth, elevation);
+            azimuth = fmodf(azimuth + 360.f, 360.f);
+        }
+        if (!now && fabsf(azimuth - sFollowedMoonAzimuth) <= 0.5f && fabsf(elevation - sFollowedMoonElevation) <= 0.5f)
+        {
+            return;
+        }
+        sFollowedMoonAzimuth = azimuth;
+        sFollowedMoonElevation = elevation;
+        if (fabsf(gSavedSettings.getF32("LuminousEnvMoonAzimuth") - azimuth) > 0.5f)
+        {
+            gSavedSettings.setF32("LuminousEnvMoonAzimuth", azimuth);
+        }
+        if (fabsf(gSavedSettings.getF32("LuminousEnvMoonElevation") - elevation) > 0.5f)
+        {
+            gSavedSettings.setF32("LuminousEnvMoonElevation", elevation);
+        }
+    }
+
     namespace
     {
         std::string stylesFolder()
@@ -5111,8 +5373,8 @@ namespace LuminousPhotoMode
         // `ahead`: she looks the way she faces, not toward the camera --
         // from behind her the camera is where she would have to turn to.
         struct Framing { const char* name; const char* span; F32 around; F32 pitch; bool ahead; };
-        constexpr F32 DEFAULT_PORTRAIT_VIEW_ANGLE = 1.048f;
-        constexpr F32 FRAMING_VIEW_ANGLE = 0.95f;
+        constexpr F32 DEFAULT_PORTRAIT_VIEW_ANGLE = 1.048f; // about 21 mm (lensMillimetres)
+        constexpr F32 FRAMING_VIEW_ANGLE = 0.95f;           // a framing's lens without a style's own: about 23 mm
         F32 sViewBeforePause = 0.f;
         F32 sCameraAngleBeforePause = 0.f;
         bool sPauseViewSaved = false;
@@ -5349,11 +5611,154 @@ namespace LuminousPhotoMode
             return checkSubject(avatar, range) == SubjectCheck::USABLE;
         }
 
-        LLVOAvatar* avatarById(const LLUUID& id)
+        // At most this many animesh are offered, the nearest
+        constexpr size_t ANIMESH_MOST = 8;
+
+        LLControlAvatar* asAnimesh(LLVOAvatar* avatar)
+        {
+            return avatar && avatar->isControlAvatar() ? static_cast<LLControlAvatar*>(avatar) : nullptr;
+        }
+
+        // How far from mine an animesh is, by its root object: as drawn or by
+        // the server's position, whichever is nearer (as subjectDistance)
+        F32 animeshDistance(LLControlAvatar* animesh)
+        {
+            LLVOVolume* root = animesh->mRootVolp;
+            const LLVector3 mine = isAgentAvatarValid() && gAgentAvatarp->mDrawable.notNull()
+                ? gAgentAvatarp->getRenderPosition() : gAgent.getPositionAgent();
+            return llmin(dist_vec(root->getRenderPosition(), mine), (F32)(root->getPositionGlobal() - gAgent.getPositionGlobal()).magVec());
+        }
+
+        // Why an animesh is or is not offered as a subject
+        enum class AnimeshCheck { USABLE, GONE, NOT_DRAWN, WEARER_NOT_OFFERED, TOO_FAR, COUNT };
+
+        // An animesh (a control avatar) whose root object is drawn in the
+        // world in full (not on a HUD, not a jelly doll or hidden), within
+        // range of mine; free-standing, worn by me, or worn by someone the
+        // menu could offer (checkSubject: their friends-only, RLV and range
+        // rules then hold for what they wear).
+        AnimeshCheck checkAnimesh(LLVOAvatar* avatar, F32 range)
+        {
+            LLControlAvatar* animesh = asAnimesh(avatar);
+            if (!animesh || animesh->isDead() || animesh->mMarkedForDeath)
+            {
+                return AnimeshCheck::GONE;
+            }
+            LLVOVolume* root = animesh->mRootVolp;
+            if (!root || root->isDead())
+            {
+                return AnimeshCheck::GONE;
+            }
+            if (animesh->mDrawable.isNull() || root->mDrawable.isNull() || root->isHUDAttachment()
+                || animesh->getOverallAppearance() != LLVOAvatar::AOA_NORMAL || !animesh->mHeadp || !animesh->mPelvisp)
+            {
+                return AnimeshCheck::NOT_DRAWN;
+            }
+            if (root->isAttachment())
+            {
+                // Worn by a jelly doll or someone not rendered, it is not
+                // drawn either (as the avatar draw pool leaves it out)
+                LLVOAvatar* wearer = animesh->getAttachedAvatar();
+                if (!wearer || wearer->isDead() || wearer->getOverallAppearance() != LLVOAvatar::AOA_NORMAL)
+                {
+                    return AnimeshCheck::NOT_DRAWN;
+                }
+                if (!wearer->isSelf() && checkSubject(wearer, range) != SubjectCheck::USABLE)
+                {
+                    return AnimeshCheck::WEARER_NOT_OFFERED;
+                }
+            }
+            return animeshDistance(animesh) <= range ? AnimeshCheck::USABLE : AnimeshCheck::TOO_FAR;
+        }
+
+        // The avatar or animesh an id names: an avatar by its own id; an
+        // animesh by its root object's id (as stored), by any other prim of
+        // it, or by its control avatar's id.
+        LLVOAvatar* subjectById(const LLUUID& id)
         {
             LLViewerObject* object = id.notNull() ? gObjectList.findObject(id) : nullptr;
-            return object ? object->asAvatar() : nullptr;
+            if (!object)
+            {
+                return nullptr;
+            }
+            if (LLVOAvatar* avatar = object->asAvatar())
+            {
+                return avatar;
+            }
+            LLViewerObject* root = object->getRootEdit();
+            return root ? root->getControlAvatar() : nullptr;
         }
+
+        // A person while checkSubject takes them, an animesh while checkAnimesh does
+        bool usableAnySubject(LLVOAvatar* avatar, F32 range)
+        {
+            return avatar && avatar->isControlAvatar() ? checkAnimesh(avatar, range) == AnimeshCheck::USABLE
+                                                       : usableSubject(avatar, range);
+        }
+    }
+
+    LLUUID subjectID(const LLVOAvatar* subject)
+    {
+        if (subject && subject->isControlAvatar())
+        {
+            const LLVOVolume* root = static_cast<const LLControlAvatar*>(subject)->mRootVolp;
+            return root ? root->getID() : LLUUID::null;
+        }
+        return subject ? subject->getID() : LLUUID::null;
+    }
+
+    LLVOAvatar* animeshWearer(LLVOAvatar* animesh)
+    {
+        LLControlAvatar* control = asAnimesh(animesh);
+        return control ? control->getAttachedAvatar() : nullptr;
+    }
+
+    bool animeshName(LLVOAvatar* animesh, std::string& name)
+    {
+        LLControlAvatar* control = asAnimesh(animesh);
+        LLVOVolume* root = control ? control->mRootVolp : nullptr;
+        if (!root || root->isDead())
+        {
+            return false;
+        }
+        // One I wear: the name it has in my inventory
+        LLVOAvatar* wearer = control->getAttachedAvatar();
+        if (wearer && wearer->isSelf())
+        {
+            if (const LLViewerInventoryItem* item = gInventory.getItem(root->getAttachmentItemID()))
+            {
+                name = item->getName();
+                if (!name.empty())
+                {
+                    return true;
+                }
+            }
+        }
+        // Any other: the name from the region's ObjectPropertiesFamily
+        // reply, which LuminousNameBlock keeps (it hears every reply)
+        const LLUUID& id = root->getID();
+        if (LuminousNameBlock::instanceExists() && LuminousNameBlock::instance().knownName(id, name) && !name.empty())
+        {
+            return true;
+        }
+        // Asked once a session, as a hover tip asks; no reply keeps the
+        // menu's own label
+        static std::unordered_set<LLUUID> asked;
+        LLViewerRegion* region = root->getRegion();
+        if (region && asked.insert(id).second)
+        {
+            LLMessageSystem* msg = gMessageSystem;
+            msg->newMessageFast(_PREHASH_RequestObjectPropertiesFamily);
+            msg->nextBlockFast(_PREHASH_AgentData);
+            msg->addUUIDFast(_PREHASH_AgentID, gAgent.getID());
+            msg->addUUIDFast(_PREHASH_SessionID, gAgent.getSessionID());
+            msg->nextBlockFast(_PREHASH_ObjectData);
+            msg->addU32Fast(_PREHASH_RequestFlags, 0);
+            msg->addUUIDFast(_PREHASH_ObjectID, id);
+            msg->sendReliable(region->getHost());
+            LL_INFOS("LuminousPhotoMode") << "Portrait subjects: asking the region for animesh " << id << "'s name" << LL_ENDL;
+        }
+        return false;
     }
 
     LLVOAvatar* portraitSubject()
@@ -5371,8 +5776,8 @@ namespace LuminousPhotoMode
         }
         if (id.notNull() && id != gAgentID)
         {
-            LLVOAvatar* avatar = avatarById(id);
-            if (usableSubject(avatar, SUBJECT_KEEP_RANGE))
+            LLVOAvatar* avatar = subjectById(id);
+            if (usableAnySubject(avatar, SUBJECT_KEEP_RANGE))
             {
                 return avatar;
             }
@@ -5385,20 +5790,34 @@ namespace LuminousPhotoMode
         return mine;
     }
 
-    void portraitSubjects(std::vector<LLVOAvatar*>& avatars)
+    void portraitSubjects(std::vector<LLVOAvatar*>& avatars, std::vector<LLVOAvatar*>& animesh)
     {
         avatars.clear();
+        animesh.clear();
         const LLVOAvatar* chosen = portraitSubject();
         std::vector<std::pair<F32, LLVOAvatar*>> found;
+        std::vector<std::pair<F32, LLVOAvatar*>> found_animesh;
         // Why the others are not offered, in the log when that changes (no
         // names): a menu with only Me can then be told from an empty place.
         S32 counts[(S32)SubjectCheck::COUNT] = {};
+        S32 animesh_counts[(S32)AnimeshCheck::COUNT] = {};
         S32 tags_hidden = 0; // RLV @shownametags, no longer a reason (the radar shows names under it), counted to tell
         LLVOAvatar* nearest_far = nullptr;
         for (LLCharacter* character : LLCharacter::sInstances)
         {
             LLVOAvatar* avatar = dynamic_cast<LLVOAvatar*>(character);
-            const SubjectCheck check = checkSubject(avatar, avatar == chosen ? SUBJECT_KEEP_RANGE : SUBJECT_LIST_RANGE);
+            const F32 range = avatar == chosen ? SUBJECT_KEEP_RANGE : SUBJECT_LIST_RANGE;
+            if (avatar && avatar->isControlAvatar())
+            {
+                const AnimeshCheck check = checkAnimesh(avatar, range);
+                ++animesh_counts[(S32)check];
+                if (check == AnimeshCheck::USABLE)
+                {
+                    found_animesh.emplace_back(animeshDistance(asAnimesh(avatar)), avatar);
+                }
+                continue;
+            }
+            const SubjectCheck check = checkSubject(avatar, range);
             ++counts[(S32)check];
             if (avatar && !avatar->isDead() && !avatar->isSelf() && RlvActions::isRlvEnabled() && !RlvActions::canShowNameTag(avatar))
             {
@@ -5413,6 +5832,39 @@ namespace LuminousPhotoMode
                 nearest_far = avatar;
             }
         }
+        const auto nearer = [](const std::pair<F32, LLVOAvatar*>& a, const std::pair<F32, LLVOAvatar*>& b) { return a.first < b.first; };
+        std::sort(found.begin(), found.end(), nearer);
+        for (const auto& near_one : found)
+        {
+            avatars.push_back(near_one.second);
+        }
+        // The nearest animesh, the chosen one always among them, in order
+        std::sort(found_animesh.begin(), found_animesh.end(), nearer);
+        size_t room = ANIMESH_MOST;
+        for (const auto& near_one : found_animesh)
+        {
+            if (near_one.second == chosen)
+            {
+                --room;
+            }
+        }
+        S32 past_most = 0;
+        for (const auto& near_one : found_animesh)
+        {
+            if (near_one.second == chosen)
+            {
+                animesh.push_back(near_one.second);
+            }
+            else if (room > 0)
+            {
+                animesh.push_back(near_one.second);
+                --room;
+            }
+            else
+            {
+                ++past_most;
+            }
+        }
         // At most every 10 s (a busy place changes the counts all the
         // time); a change waits for the next call after that.
         static std::string sLastCounts;
@@ -5422,14 +5874,19 @@ namespace LuminousPhotoMode
         {
             tally += llformat("%d,", count);
         }
-        tally += llformat("%d", tags_hidden);
+        tally += llformat("%d;", tags_hidden);
+        for (S32 count : animesh_counts)
+        {
+            tally += llformat("%d,", count);
+        }
+        tally += llformat("%d", past_most);
         const F64 now = LLFrameTimer::getElapsedSeconds();
         if (tally != sLastCounts && now - sLastLogged >= 10.0)
         {
             sLastCounts = tally;
             sLastLogged = now;
-            LL_INFOS("LuminousPhotoMode") << "Portrait subjects: " << counts[(S32)SubjectCheck::USABLE] << " offered; not: "
-                << counts[(S32)SubjectCheck::NOT_A_PERSON] << " me, gone, animesh or preview, "
+            LL_INFOS("LuminousPhotoMode") << "Portrait subjects: " << counts[(S32)SubjectCheck::USABLE] << " avatars offered; not: "
+                << counts[(S32)SubjectCheck::NOT_A_PERSON] << " me, gone or preview, "
                 << counts[(S32)SubjectCheck::NOT_DRAWN] << " not drawn, "
                 << counts[(S32)SubjectCheck::SEATED_ON_UNLOADED] << " seated on something not loaded, "
                 << counts[(S32)SubjectCheck::FRIENDS_ONLY] << " friends only, "
@@ -5440,13 +5897,293 @@ namespace LuminousPhotoMode
                 << (nearest_far ? llformat(" (the nearest drawn %.1f m away, %.1f m by the server's position)", drawnDistance(nearest_far),
                                            serverDistance(nearest_far))
                                 : std::string())
+                << ". " << animesh.size() << " animesh offered; not: "
+                << animesh_counts[(S32)AnimeshCheck::GONE] << " gone, "
+                << animesh_counts[(S32)AnimeshCheck::NOT_DRAWN] << " not drawn in full, "
+                << animesh_counts[(S32)AnimeshCheck::WEARER_NOT_OFFERED] << " worn by someone not offered, "
+                << animesh_counts[(S32)AnimeshCheck::TOO_FAR] << " too far, "
+                << past_most << " past the nearest " << ANIMESH_MOST
                 << LL_ENDL;
         }
-        std::sort(found.begin(), found.end(),
-                  [](const std::pair<F32, LLVOAvatar*>& a, const std::pair<F32, LLVOAvatar*>& b) { return a.first < b.first; });
-        for (const auto& near_one : found)
+    }
+
+    namespace
+    {
+        // An animesh's mesh as posed when it was framed, measured vertex by
+        // vertex: boxes in the frames of its head and pelvis joints, which
+        // carry them along when it moves on after the pause, and one along
+        // the way it faced, for the framing's fit.
+        struct AnimeshShape
         {
-            avatars.push_back(near_one.second);
+            LLUUID root;              // the animesh's root object
+            bool measured = false;    // its posed mesh was there to measure
+            bool head = false;        // some of it hangs on the head joint or the joints below it
+            S32 eye_nums[2] = { -1, -1 }; // both eye joints that carry it (Bento's other eyes when only they do)
+            LLVector3 head_min, head_max; // that part, in the head joint's frame
+            LLVector3 body_min, body_max; // all of it, in the pelvis joint's frame
+            LLVector3 level_min, level_max; // all of it, along forward, left and up from the pelvis
+            LLVector3 level_origin, level_forward;
+            S32 vertices = 0;
+            S32 hidden_faces = 0;
+        };
+        AnimeshShape sFramedShape; // the animesh framed last (sFramedSubject)
+
+        // A face drawn fully transparent, such as a hit box: no part of the
+        // subject. Transparent by its colour or by the viewer's own
+        // transparent texture.
+        bool invisibleFace(const LLTextureEntry* te)
+        {
+            if (!te)
+            {
+                return false;
+            }
+            if (const LLGLTFMaterial* material = te->getGLTFRenderMaterial())
+            {
+                return material->mAlphaMode == LLGLTFMaterial::ALPHA_MODE_BLEND && material->mBaseColor.mV[VALPHA] <= 0.f;
+            }
+            return te->getColor().mV[VALPHA] <= 0.f || te->getID() == IMG_TRANSPARENT;
+        }
+
+        void emptyBox(LLVector3& lo, LLVector3& hi)
+        {
+            lo.set(F32_MAX, F32_MAX, F32_MAX);
+            hi.set(-F32_MAX, -F32_MAX, -F32_MAX);
+        }
+
+        // The eight corners of a box in a frame (its origin and axes) in agent coordinates
+        void boxCorners(const LLVector3& lo, const LLVector3& hi, const LLVector3& origin, const LLVector3& x, const LLVector3& y,
+                        const LLVector3& z, LLVector3 corners[8])
+        {
+            for (S32 i = 0; i < 8; ++i)
+            {
+                corners[i] = origin + x * ((i & 1) ? hi.mV[VX] : lo.mV[VX]) + y * ((i & 2) ? hi.mV[VY] : lo.mV[VY])
+                             + z * ((i & 4) ? hi.mV[VZ] : lo.mV[VZ]);
+            }
+        }
+
+        void jointBoxCorners(LLJoint* joint, const LLVector3& lo, const LLVector3& hi, LLVector3 corners[8])
+        {
+            const LLQuaternion rot = joint->getWorldRotation();
+            boxCorners(lo, hi, joint->getWorldPosition(), LLVector3::x_axis * rot, LLVector3::y_axis * rot, LLVector3::z_axis * rot,
+                       corners);
+        }
+
+        // The posed mesh of an animesh: every vertex of its rigged prims
+        // skinned as the GPU draws it (LLRiggedVolume::update's sums),
+        // except on faces drawn fully transparent. A vertex is the head's
+        // when the joint that carries most of it is the head joint or one
+        // below it. Without a mesh to measure yet (still loading), the
+        // control avatar's own box round its joints and rigged parts.
+        void measureAnimesh(LLControlAvatar* animesh, const LLVector3& forward, AnimeshShape& shape)
+        {
+            shape = AnimeshShape();
+            shape.root = animesh->mRootVolp ? animesh->mRootVolp->getID() : LLUUID::null;
+            emptyBox(shape.head_min, shape.head_max);
+            emptyBox(shape.body_min, shape.body_max);
+            emptyBox(shape.level_min, shape.level_max);
+            const LLVector3 pelvis_at = animesh->mPelvisp->getWorldPosition();
+            const LLQuaternion pelvis_back = ~animesh->mPelvisp->getWorldRotation();
+            const LLVector3 head_at = animesh->mHeadp->getWorldPosition();
+            const LLQuaternion head_back = ~animesh->mHeadp->getWorldRotation();
+            const LLVector3 left = LLVector3::z_axis % forward;
+            shape.level_origin = pelvis_at;
+            shape.level_forward = forward;
+            auto add_to_body = [&](const LLVector3& at)
+            {
+                const LLVector3 from_pelvis = at - pelvis_at;
+                update_min_max(shape.body_min, shape.body_max, from_pelvis * pelvis_back);
+                update_min_max(shape.level_min, shape.level_max,
+                               LLVector3(from_pelvis * forward, from_pelvis * left, from_pelvis.mV[VZ]));
+            };
+
+            // The head's joints: the head and every joint below it
+            std::vector<bool> in_head(LL_CHARACTER_MAX_ANIMATED_JOINTS, false);
+            std::vector<LLJoint*> below{ animesh->mHeadp };
+            while (!below.empty())
+            {
+                LLJoint* joint = below.back();
+                below.pop_back();
+                const S32 num = joint->getJointNum();
+                if (num >= 0 && num < (S32)in_head.size())
+                {
+                    in_head[num] = true;
+                }
+                for (LLJoint* child : joint->mChildren)
+                {
+                    if (child)
+                    {
+                        below.push_back(child);
+                    }
+                }
+            }
+            // The eyes, and Bento's other eyes
+            LLJoint* alt_left = animesh->getJoint("mFaceEyeAltLeft");
+            LLJoint* alt_right = animesh->getJoint("mFaceEyeAltRight");
+            const S32 eye_nums[4] = { animesh->mEyeLeftp ? animesh->mEyeLeftp->getJointNum() : -1,
+                                      animesh->mEyeRightp ? animesh->mEyeRightp->getJointNum() : -1,
+                                      alt_left ? alt_left->getJointNum() : -1, alt_right ? alt_right->getJointNum() : -1 };
+            bool eye_carries[4] = { false, false, false, false };
+
+            std::vector<LLVOVolume*> volumes;
+            animesh->getAnimatedVolumes(volumes);
+            for (LLVOVolume* prim : volumes)
+            {
+                if (!prim || prim->isDead() || !prim->isRiggedMesh())
+                {
+                    continue;
+                }
+                const LLMeshSkinInfo* skin = prim->getSkinInfo();
+                LLVolume* volume = prim->getVolume();
+                const U32 joints = skin ? LLSkinningUtil::getMeshJointCount(skin) : 0;
+                if (!volume || joints == 0 || skin->mInvBindMatrix.size() < joints)
+                {
+                    continue;
+                }
+                LLMatrix4a palette[LL_MAX_JOINTS_PER_MESH_OBJECT];
+                LLSkinningUtil::initSkinningMatrixPalette(palette, joints, skin, animesh);
+                for (S32 f = 0; f < volume->getNumVolumeFaces(); ++f)
+                {
+                    if (invisibleFace(prim->getTE((U8)f)))
+                    {
+                        ++shape.hidden_faces;
+                        continue;
+                    }
+                    const LLVolumeFace& face = volume->getVolumeFace(f);
+                    if (!face.mWeights || !face.mPositions)
+                    {
+                        continue;
+                    }
+                    for (S32 v = 0; v < face.mNumVertices; ++v)
+                    {
+                        F32* weights = face.mWeights[v].getF32ptr();
+                        LLMatrix4a skinning;
+                        LLSkinningUtil::getPerVertexSkinMatrix(weights, palette, true, skinning, joints);
+                        LLVector4a bound;
+                        LLVector4a posed;
+                        skin->mBindShapeMatrix.affineTransform(face.mPositions[v], bound);
+                        skinning.affineTransform(bound, posed);
+                        const LLVector3 at(posed.getF32ptr());
+                        add_to_body(at);
+                        ++shape.vertices;
+                        // Which joint carries it most, and whether an eye carries it
+                        S32 most = -1;
+                        F32 most_weight = 0.f;
+                        for (S32 k = 0; k < 4; ++k)
+                        {
+                            const F32 whole = floorf(weights[k]);
+                            const S32 index = llclamp((S32)whole, 0, (S32)joints - 1);
+                            const F32 weight = weights[k] - whole;
+                            if (index >= (S32)skin->mJointNums.size())
+                            {
+                                continue;
+                            }
+                            const S32 num = skin->mJointNums[index];
+                            if (weight > most_weight)
+                            {
+                                most_weight = weight;
+                                most = num;
+                            }
+                            if (weight > 0.2f && num >= 0)
+                            {
+                                for (S32 e = 0; e < 4; ++e)
+                                {
+                                    eye_carries[e] = eye_carries[e] || num == eye_nums[e];
+                                }
+                            }
+                        }
+                        if (most >= 0 && most < (S32)in_head.size() && in_head[most])
+                        {
+                            update_min_max(shape.head_min, shape.head_max, (at - head_at) * head_back);
+                            shape.head = true;
+                        }
+                    }
+                }
+            }
+            shape.measured = shape.vertices > 0;
+            if (!shape.measured)
+            {
+                shape.head = false;
+                const LLVector3* extents = animesh->getLastAnimExtents();
+                for (S32 i = 0; i < 8; ++i)
+                {
+                    add_to_body(LLVector3((i & 1) ? extents[1].mV[VX] : extents[0].mV[VX], (i & 2) ? extents[1].mV[VY] : extents[0].mV[VY],
+                                          (i & 4) ? extents[1].mV[VZ] : extents[0].mV[VZ]));
+                }
+                return;
+            }
+            if (eye_carries[0] && eye_carries[1])
+            {
+                shape.eye_nums[0] = eye_nums[0];
+                shape.eye_nums[1] = eye_nums[1];
+            }
+            else if (eye_carries[2] && eye_carries[3])
+            {
+                shape.eye_nums[0] = eye_nums[2];
+                shape.eye_nums[1] = eye_nums[3];
+            }
+        }
+
+        // Where a line from a box's middle toward the camera leaves it: the side the camera sees
+        LLVector3 nearSide(LLJoint* joint, const LLVector3& lo, const LLVector3& hi, const LLVector3& camera)
+        {
+            const LLVector3 at = joint->getWorldPosition();
+            const LLQuaternion rot = joint->getWorldRotation();
+            const LLVector3 middle = (lo + hi) * 0.5f;
+            LLVector3 toward = (camera - at) * ~rot - middle;
+            if (toward.normVec() < 0.001f)
+            {
+                return at + middle * rot;
+            }
+            F32 reach = F32_MAX;
+            for (S32 i = 0; i < 3; ++i)
+            {
+                const F32 along = fabsf(toward.mV[i]);
+                if (along > 0.0001f)
+                {
+                    reach = llmin(reach, (hi.mV[i] - lo.mV[i]) * 0.5f / along);
+                }
+            }
+            return at + (middle + toward * reach) * rot;
+        }
+
+        // What depth of field follows on a framed animesh, seen from the
+        // camera: its eyes where both eye joints carry the mesh, an iris's
+        // depth nearer the camera (and, turned away, the side of its head the
+        // camera sees, as for a person); else the side of its head that faces
+        // the camera; and when the mesh has no head, its middle, so that a
+        // small one framed close is sharp through its body.
+        LLVector3 animeshFocus(LLControlAvatar* animesh, const AnimeshShape& shape, const LLVector3& camera)
+        {
+            LLJoint* joint = shape.head ? animesh->mHeadp : animesh->mPelvisp;
+            const LLVector3& lo = shape.head ? shape.head_min : shape.body_min;
+            const LLVector3& hi = shape.head ? shape.head_max : shape.body_max;
+            if (!shape.head)
+            {
+                return joint->getWorldPosition() + ((lo + hi) * 0.5f) * joint->getWorldRotation();
+            }
+            const LLVector3 near_side = nearSide(joint, lo, hi, camera);
+            LLJoint* eye_left = shape.eye_nums[0] >= 0 ? animesh->getJoint(shape.eye_nums[0]) : nullptr;
+            LLJoint* eye_right = shape.eye_nums[1] >= 0 ? animesh->getJoint(shape.eye_nums[1]) : nullptr;
+            if (!eye_left || !eye_right)
+            {
+                return near_side;
+            }
+            static LLCachedControl<F32> surface(gSavedSettings, "LuminousEyeFocusDepth", 0.012f);
+            const LLVector3 eyes = (eye_left->getWorldPosition() + eye_right->getWorldPosition()) * 0.5f;
+            LLVector3 toward = camera - eyes;
+            toward.normVec();
+            LLVector3 focus = eyes + toward * surface();
+            // Turned away, its eyes lie beyond its head's middle as the camera sees it
+            LLVector3 face = eyes - (joint->getWorldPosition() + ((lo + hi) * 0.5f) * joint->getWorldRotation());
+            if (face.normVec() > 0.01f)
+            {
+                const F32 away = llclamp((0.3f - face * toward) / 0.5f, 0.f, 1.f);
+                if (away > 0.f)
+                {
+                    focus = lerp(focus, near_side, away);
+                }
+            }
+            return focus;
         }
     }
 
@@ -5457,7 +6194,7 @@ namespace LuminousPhotoMode
             return false;
         }
         // The avatar framed, wherever the menu points now: the camera looks at them.
-        LLVOAvatar* avatar = avatarById(sFramedSubject);
+        LLVOAvatar* avatar = subjectById(sFramedSubject);
         if (gAgentCamera.getFocusOnAvatar() || (gAgentCamera.getFocusTargetGlobal() - sFramedFocus).magVec() > 0.01
             || !avatar || avatar->isDead() || !avatar->mEyeLeftp || !avatar->mEyeRightp || !avatar->mHeadp)
         {
@@ -5465,8 +6202,27 @@ namespace LuminousPhotoMode
             // field focuses where the camera looks, where their eyes were.
             sFramed = false;
             LL_INFOS("LuminousPhotoMode") << "Depth of field stops following the framed eyes: "
-                                          << (!avatar || avatar->isDead() ? "the avatar has gone" : "the camera has moved") << LL_ENDL;
+                                          << (!avatar || avatar->isDead() ? "the subject has gone" : "the camera has moved") << LL_ENDL;
             return false;
+        }
+        if (LLControlAvatar* animesh = asAnimesh(avatar))
+        {
+            // An animesh: its eyes, the near side of its head or its middle,
+            // from the shape measured when it was framed
+            if (sFramedShape.root != sFramedSubject || !animesh->mPelvisp)
+            {
+                sFramed = false;
+                return false;
+            }
+            focus_agent = animeshFocus(animesh, sFramedShape, LLViewerCamera::getInstance()->getOrigin());
+            if (!sFocusLogged)
+            {
+                sFocusLogged = true;
+                LL_INFOS("LuminousPhotoMode") << "Depth of field follows the framed animesh's "
+                                              << (sFramedShape.eye_nums[0] >= 0 ? "eyes" : sFramedShape.head ? "head" : "middle")
+                                              << LL_ENDL;
+            }
+            return true;
         }
         // The eye joints are the eyeballs' centres; the iris and the lashes,
         // what has to be sharp, are about a centimetre nearer the camera --
@@ -5499,9 +6255,167 @@ namespace LuminousPhotoMode
         return true;
     }
 
+    namespace
+    {
+        // frameAvatar for an animesh, its numbers already worked out: the
+        // part framed -- its head for a face where the mesh hangs on the head,
+        // else all of it -- fitted into the picture's height and width as
+        // seen from the framing's direction, round the way its pelvis faces
+        // when that lies level, else its root object's (an animesh's
+        // forward). The camera looks at the depth where depth of field
+        // focuses (animeshFocus); my own gaze stays as it was.
+        bool frameAnimesh(LLControlAvatar* animesh, const Framing& framing, const std::string& name, F32 around, F32 pitch, F32 scale,
+                          F32 raise, F32 fov, LLVector3* view_direction)
+        {
+            LLVOVolume* root = animesh->mRootVolp;
+            if (!root)
+            {
+                return false;
+            }
+            LLVector3 forward = LLVector3::x_axis * animesh->mPelvisp->getWorldRotation();
+            forward.mV[VZ] = 0.f;
+            const char* facing = "its pelvis";
+            if (forward.normVec() < 0.3f)
+            {
+                forward = LLVector3::x_axis * root->getRenderRotation();
+                forward.mV[VZ] = 0.f;
+                facing = "its root object";
+                if (forward.normVec() < 0.01f)
+                {
+                    forward = LLVector3::x_axis;
+                    facing = "the region's x axis";
+                }
+            }
+            measureAnimesh(animesh, forward, sFramedShape);
+            const AnimeshShape& shape = sFramedShape;
+            const bool face = std::string(framing.span) == "face" && shape.head;
+            LLVector3 corners[8];
+            if (face)
+            {
+                jointBoxCorners(animesh->mHeadp, shape.head_min, shape.head_max, corners);
+            }
+            else
+            {
+                boxCorners(shape.level_min, shape.level_max, shape.level_origin, forward, LLVector3::z_axis % forward, LLVector3::z_axis,
+                           corners);
+            }
+            LLVector3 middle;
+            for (const LLVector3& corner : corners)
+            {
+                middle += corner;
+            }
+            middle *= 0.125f;
+
+            // The camera's way out from it, and the picture's axes
+            LLQuaternion turn;
+            turn.setAngleAxis(around * DEG_TO_RAD, LLVector3::z_axis);
+            LLVector3 out = forward * turn;
+            out = out * cosf(pitch * DEG_TO_RAD) + LLVector3::z_axis * sinf(pitch * DEG_TO_RAD);
+            out.normVec();
+            const LLVector3 at = -out;
+            LLVector3 right = at % LLVector3::z_axis;
+            if (right.normVec() < 0.01f)
+            {
+                right = forward % LLVector3::z_axis;
+                right.normVec();
+            }
+            LLVector3 up = right % at;
+            up.normVec();
+            // The picture: the Render tab's shape (a print frame's own) as
+            // the live view shows it, a centred crop of the window's view
+            const F32 frame_aspect = gViewerWindow ? llmax(gViewerWindow->getWorldViewAspectRatio(), 0.1f) : 1.f;
+            F32 picture_aspect = LuminousHDRSnapshot::chosenAspect();
+            if (picture_aspect <= 0.f)
+            {
+                picture_aspect = frame_aspect;
+            }
+            const F32 half_view = tanf(fov * DEG_TO_RAD * 0.5f);
+            const F32 tan_up = half_view * llmin(1.f, frame_aspect / picture_aspect);
+            const F32 tan_across = half_view * llmin(picture_aspect, frame_aspect);
+            // Far enough that every corner is in the picture, with room round
+            // it: a head fills two thirds of the picture's height or width, all
+            // of it nearly nine tenths
+            const F32 room = face ? 1.5f : 1.15f;
+            F32 distance = 0.f;
+            F32 half_up = 0.f;
+            for (const LLVector3& corner : corners)
+            {
+                const LLVector3 from_middle = corner - middle;
+                const F32 nearer = from_middle * out;
+                distance = llmax(distance, nearer + fabsf(from_middle * right) * room / tan_across,
+                                 nearer + fabsf(from_middle * up) * room / tan_up);
+                half_up = llmax(half_up, fabsf(from_middle * up));
+            }
+            distance *= scale;
+            // A style's raise is in metres for a person (a head about 0.65 m
+            // from above the crown to below the chin, an upper body about
+            // 0.9 m): scaled to this subject's height in the picture, and never
+            // more than a third of the picture's half-height, so a small pet
+            // stays in it
+            const F32 person_half = face ? 0.325f : 0.45f;
+            const F32 raise_limit = distance * tan_up / 3.f;
+            const F32 raised = llclamp(raise * half_up / person_half, -raise_limit, raise_limit);
+            LLVector3 centre = middle;
+            centre.mV[VZ] += raised;
+            LLVector3 eye = centre + out * distance;
+            LLVector3 axis = centre - eye;
+            axis.normVec();
+            // Never so close that the near clip cuts it
+            const F32 clear = LLViewerCamera::getInstance()->getNear() + 0.05f;
+            F32 short_by = 0.f;
+            for (const LLVector3& corner : corners)
+            {
+                short_by = llmax(short_by, clear - (corner - eye) * axis);
+            }
+            if (short_by > 0.f)
+            {
+                eye -= axis * short_by;
+                distance += short_by;
+            }
+            const LLVector3 target = animeshFocus(animesh, shape, eye);
+            const LLVector3 focus = eye + axis * llmax((target - eye) * axis, 0.1f);
+
+            // As frameAvatar does for someone else's avatar
+            const KeptGaze gaze;
+            gAgentCamera.unlockView();
+            gAgentCamera.setFocusOnAvatar(false, false);
+            gAgentCamera.setCameraPosAndFocusGlobal(gAgent.getPosGlobalFromAgent(eye), gAgent.getPosGlobalFromAgent(focus), LLUUID::null);
+            gaze.restore();
+            unlockFocus(); // depth of field focuses on the subject
+            sFramedSubject = shape.root;
+            sFocusLogged = false;
+            sFramedFocus = gAgentCamera.getFocusTargetGlobal();
+            sFramed = true;
+            sWatching = true;
+            sFramedEye = gAgent.getPosGlobalFromAgent(eye);
+            sArrived = false;
+            sFramedAt = (F32)gFrameTimeSeconds;
+            if (view_direction)
+            {
+                *view_direction = centre - eye;
+            }
+            const LLVector3 size = shape.level_max - shape.level_min;
+            const LLVector3 head_size = shape.head_max - shape.head_min;
+            LL_INFOS("LuminousPhotoMode") << "Framed: " << name << ", " << distance << " m, around " << around << ", pitch " << pitch
+                                          << ", at the view angle " << fov
+                                          << (scale != 1.f || raise != 0.f ? llformat(", distance x%.3f, raised %.3f m (the style's %.3f m)", scale, raised, raise) : std::string())
+                                          << ", of animesh " << shape.root
+                                          << (face ? "'s head" : " whole")
+                                          << llformat(" (%.2f m long, %.2f wide, %.2f high", size.mV[VX], size.mV[VY], size.mV[VZ])
+                                          << (shape.head ? llformat("; head %.2f x %.2f x %.2f m", head_size.mV[VX], head_size.mV[VY], head_size.mV[VZ])
+                                                         : std::string("; no head"))
+                                          << "; facing as " << facing << "; "
+                                          << (shape.measured ? llformat("%d vertices, %d transparent faces left out", shape.vertices, shape.hidden_faces)
+                                                             : std::string("no mesh yet: the control avatar's box"))
+                                          << llformat("; picture %.2f, window %.2f)", picture_aspect, frame_aspect)
+                                          << LL_ENDL;
+            return true;
+        }
+    }
+
     bool frameAvatar(const LLSD& camera, LLVector3* view_direction)
     {
-        // Mine, or the avatar chosen as the subject while it is still here
+        // Mine, or the avatar or animesh chosen as the subject while it is still here
         LLVOAvatar* avatar = isAgentAvatarValid() ? portraitSubject() : nullptr;
         if (!avatar || !avatar->mHeadp || !avatar->mPelvisp)
         {
@@ -5533,6 +6447,10 @@ namespace LuminousPhotoMode
         gSavedSettings.setF32("CameraAngle", viewer_camera->getDefaultFOV());
         // Fit the span to the actual view angle, including camera limits.
         const F32 fov = llclamp(viewer_camera->getDefaultFOV() * RAD_TO_DEG, 10.f, 100.f);
+        if (LLControlAvatar* animesh = asAnimesh(avatar))
+        {
+            return frameAnimesh(animesh, framing, name, around, pitch, scale, raise, fov, view_direction);
+        }
 
         // Where she is, from her skeleton: the frame's top and bottom for the
         // span, measured from her eyes, and the way she faces as her pose
@@ -5624,7 +6542,7 @@ namespace LuminousPhotoMode
             // their own viewer's.
             gaze.restore();
         }
-        LLPipeline::FSFocusPointLocked = false; // depth of field focuses on the subject
+        unlockFocus(); // depth of field focuses on the subject
         sFramedSubject = avatar->getID();
         sFocusLogged = false;
         sFramedFocus = gAgentCamera.getFocusTargetGlobal();
@@ -5862,6 +6780,217 @@ namespace LuminousPhotoMode
     {
         LLControlVariable* angle = gSavedSettings.getControl("CameraAngle");
         restoreViewAngle(angle ? (F32)angle->getDefault().asReal() : DEFAULT_PORTRAIT_VIEW_ANGLE);
+    }
+
+    namespace
+    {
+        F32 sLensViewKept = 0.f; // beginLensView's view, 0 outside a render or snapshot
+        // The camera move's guard (setLens): a plane in focus taller than twice this (metres) is a building or a
+        // landscape rather than a portrait, and the camera comes no nearer the focus than LENS_NEAREST.
+        constexpr F32 LENS_DOLLY_MOST_HALF_HEIGHT = 4.f;
+        constexpr F32 LENS_NEAREST = 0.1f;
+        // The safety cap on the blur, of the picture's height or the lens's frame's, whichever is smaller: inside a
+        // render's margin and its pieces' overlap (10 % of the picture's height each), with room for the gather's
+        // reach.
+        constexpr F32 BLUR_SAFETY_CAP = 0.08f;
+        // The f-numbers marked on a lens, a third of a stop apart, from f/0.4 to f/32.
+        constexpr F32 THIRD_STOPS[] = { 0.4f, 0.45f, 0.5f, 0.56f, 0.63f, 0.7f, 0.8f, 0.9f, 1.f, 1.1f, 1.2f, 1.4f, 1.6f,
+                                        1.8f, 2.f, 2.2f, 2.5f, 2.8f, 3.2f, 3.5f, 4.f, 4.5f, 5.f, 5.6f, 6.3f, 7.1f, 8.f,
+                                        9.f, 10.f, 11.f, 13.f, 14.f, 16.f, 18.f, 20.f, 22.f, 25.f, 29.f, 32.f };
+        static_assert(sizeof(THIRD_STOPS) / sizeof(THIRD_STOPS[0]) == APERTURE_SLOWEST_THIRD - APERTURE_FASTEST_THIRD + 1);
+    }
+
+    F32 lensMillimetres(F32 view)
+    {
+        return 12.f / tanf(llclamp(view, 0.001f, 3.1f) * 0.5f);
+    }
+
+    F32 lensViewAngle(F32 millimetres)
+    {
+        return 2.f * atanf(12.f / llmax(millimetres, 0.1f));
+    }
+
+    F32 lensView()
+    {
+        return sLensViewKept > 0.f ? sLensViewKept : LLViewerCamera::getInstance()->getView();
+    }
+
+    bool beginLensView(F32 view)
+    {
+        if (sLensViewKept > 0.f || view <= 0.f)
+        {
+            return false;
+        }
+        sLensViewKept = view;
+        return true;
+    }
+
+    void endLensView()
+    {
+        sLensViewKept = 0.f;
+    }
+
+    F32 defaultLensView()
+    {
+        return DEFAULT_PORTRAIT_VIEW_ANGLE;
+    }
+
+    void setLens(F32 view)
+    {
+        // Mouselook and the joystick's flycam keep their own view (the flycam sets it every frame): the Lens shows it
+        if (gAgentCamera.cameraMouselook() || LLViewerJoystick::getInstance()->getOverrideCamera() || !(view > 0.f)
+            || !std::isfinite(view))
+        {
+            return;
+        }
+        LLViewerCamera* camera = LLViewerCamera::getInstance();
+        bool move = scenePaused() && isAgentAvatarValid();
+        if (move)
+        {
+            // The view the camera will take (as setDefaultFOV limits it), and where the move would put the camera
+            F32 next = view;
+            F32 fov_min = 0.f;
+            F32 fov_max = 0.f;
+            if (RlvActions::isRlvEnabled() && RlvActions::getCameraFOVLimits(fov_min, fov_max))
+            {
+                next = llclamp(next, fov_min, fov_max);
+            }
+            next = llclamp(next, camera->getMinView(), camera->getMaxView());
+            const F32 old_view = camera->getDefaultFOV();
+            const LLVector3d camera_at = gAgentCamera.calcCameraPositionTargetGlobal();
+            const LLVector3d focus_at = gAgentCamera.calcFocusPositionTargetGlobal();
+            const F32 distance = (F32)(camera_at - focus_at).magVec();
+            const F32 half_height = distance * tanf(old_view * 0.5f);
+            const F32 new_distance = half_height / tanf(next * 0.5f);
+            const char* why = nullptr;
+            // as far as the camera zooms out from a focus (LLAgentCamera's limit: within the draw distance and a
+            // region's width)
+            static LLCachedControl<F32> draw_distance(gSavedSettings, "RenderFarClip", 128.f);
+            const F32 farthest = llmin(496.f, (F32)draw_distance() - 1.f, LLWorld::getInstance()->getRegionWidthInMeters() - 16.f);
+            if (half_height > LENS_DOLLY_MOST_HALF_HEIGHT)
+            {
+                why = "the focus is far";
+            }
+            else if (new_distance > farthest || new_distance < LENS_NEAREST)
+            {
+                why = "the camera would pass its distance limits";
+            }
+            else if (RlvActions::isRlvEnabled() && RlvActions::isCameraDistanceClamped())
+            {
+                // RLVa holds the camera within distances of the avatar's head or of the camera's usual place
+                // (LLAgentCamera::calcCameraPositionTargetGlobal); clamped there, the subject would grow instead of the
+                // lens changing. The head's is checked where the move would put the camera; the usual place's is not
+                // foreseen, so with it set the lens zooms in place.
+                F32 dist_min = 0.f;
+                F32 dist_max = 0.f;
+                if (RlvActions::getCameraOriginDistanceLimits(dist_min, dist_max))
+                {
+                    why = "RLVa limits the camera's distance";
+                }
+                else if (RlvActions::getCameraAvatarDistanceLimits(dist_min, dist_max))
+                {
+                    const LLVector3d moved = focus_at + (camera_at - focus_at) * (F64)(new_distance / distance);
+                    const LLVector3d head = gAgent.getPosGlobalFromAgent(gAgentAvatarp->mHeadp->getWorldPosition());
+                    const F32 from_head = (F32)(moved - head).magVec();
+                    if (from_head < dist_min || from_head > dist_max)
+                    {
+                        why = "RLVa limits the camera's distance";
+                    }
+                }
+            }
+            if (why && fabsf(next - old_view) > 0.00001f)
+            {
+                move = false;
+                LL_INFOS("LuminousPhotoMode") << "Lens: " << ll_round(lensMillimetres(old_view)) << " -> "
+                                              << ll_round(lensMillimetres(next)) << " mm zoomed in place, not moving the camera: "
+                                              << why << " (" << distance << " m to the focus, " << new_distance << " m after)" << LL_ENDL;
+            }
+        }
+        if (move)
+        {
+            setPortraitViewAngle(view);
+            return;
+        }
+        // As View > Zoom: the camera stays, and RLVa's limits hold
+        camera->setDefaultFOV(view);
+        gSavedSettings.setF32("CameraAngle", camera->getView());
+    }
+
+    F32 apertureScale()
+    {
+        // cofF.glsl's radius is 1.414 f / N, f the view counted as CameraFocalLength at CameraFieldOfView
+        // (f = CameraFocalLength * tan(CameraFieldOfView / 2) / tan(view / 2)); a full-frame lens's is f / 2N, with
+        // f = 12 / tan(view / 2) mm. The same blur, at every view angle and focus distance, at f-numbers in this ratio.
+        static LLCachedControl<F32> focal_length(gSavedSettings, "CameraFocalLength", 50.f);
+        static LLCachedControl<F32> field_of_view(gSavedSettings, "CameraFieldOfView", 60.f);
+        const F32 half = (F32)focal_length() * tanf(llclamp((F32)field_of_view(), 1.f, 179.f) * DEG_TO_RAD * 0.5f);
+        return half > 0.f ? 12.f / (1.414f * 2.f * half) : 0.147f;
+    }
+
+    F32 realFNumber()
+    {
+        static LLCachedControl<F32> fnumber(gSavedSettings, "CameraFNumber", 9.f);
+        return apertureScale() * fnumber();
+    }
+
+    void setRealFNumber(F32 fnumber)
+    {
+        gSavedSettings.setF32("CameraFNumber", llmax(fnumber, 0.01f) / apertureScale());
+    }
+
+    F32 apertureThirdStop(S32 third)
+    {
+        return THIRD_STOPS[llclamp(third, APERTURE_FASTEST_THIRD, APERTURE_SLOWEST_THIRD) - APERTURE_FASTEST_THIRD];
+    }
+
+    std::string fNumberText(F32 fnumber)
+    {
+        char text[16];
+        snprintf(text, sizeof(text), fnumber < 0.995f ? "%.2g" : (fnumber < 9.95f ? "%.1f" : "%.0f"), fnumber);
+        return text;
+    }
+
+    bool maxBlurOff()
+    {
+        static LLCachedControl<F32> most(gSavedSettings, "CameraMaxCoF", 10.f);
+        return most() >= MAX_BLUR_OFF;
+    }
+
+    F32 blurSafetyCap(F32 frame_view)
+    {
+        // In window pixels, the frame being drawn counted as the window's height: the lens's frame is larger or
+        // smaller by the margin and the picture's shape, the picture smaller by the margin (the frame is the picture
+        // and its margin each way, frameMarginScale). A picture wider than the window is a crop of the lens's frame,
+        // so the smaller of the two keeps the blur within the margin and the pieces' overlap.
+        const F32 window = gViewerWindow ? (F32)gViewerWindow->getWindowHeightRaw() : 1080.f;
+        const F32 half = tanf(frame_view * 0.5f);
+        const F32 lens_frame = half > 0.f ? window * tanf(lensView() * 0.5f) / half : window;
+        const F32 picture = window / llmax(frameMarginScale(), 1.f);
+        return BLUR_SAFETY_CAP * llmin(lens_frame, picture);
+    }
+
+    std::string lensSummary()
+    {
+        std::ostringstream summary;
+        summary << ll_round(lensMillimetres(lensView())) << " mm";
+        static LLCachedControl<bool> dof(gSavedSettings, "RenderDepthOfField", false);
+        if (!dof)
+        {
+            summary << ", depth of field off";
+            return summary.str();
+        }
+        static LLCachedControl<F32> most(gSavedSettings, "CameraMaxCoF", 10.f);
+        summary << " f/" << fNumberText(realFNumber()) << ", focus " << std::fixed << std::setprecision(1) << sNotedFocus
+                << " m, blur limit ";
+        if (maxBlurOff())
+        {
+            summary << "off";
+        }
+        else
+        {
+            summary << ll_round((F32)most());
+        }
+        return summary.str();
     }
 
     bool applyStyle(const std::string& name)
@@ -6806,26 +7935,36 @@ namespace LuminousPhotoMode
     void initCommands()
     {
         gIdleCallbacks.addFunction(watchFraming, nullptr);
+        // The lens (setLens): a vertical view angle in radians, or in millimetres
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.PortraitViewAngle",
             [](LLUICtrl* ctrl, const LLSD& param)
             {
                 if (param.isReal() || param.isInteger())
                 {
-                    setPortraitViewAngle((F32)param.asReal());
+                    setLens((F32)param.asReal());
                 }
                 else if (ctrl)
                 {
-                    setPortraitViewAngle((F32)ctrl->getValue().asReal());
+                    setLens((F32)ctrl->getValue().asReal());
                 }
-                if (ctrl)
+            });
+        LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.Lens",
+            [](LLUICtrl*, const LLSD& param)
+            {
+                // millimetres; 0, a negative number or one that is not finite changes nothing
+                const F64 mm = param.isString() ? atof(param.asString().c_str())
+                                                : (param.isReal() || param.isInteger() ? param.asReal() : 0.0);
+                if (mm > 0.0 && std::isfinite(mm))
                 {
-                    ctrl->setValue(LLViewerCamera::getInstance()->getDefaultFOV());
+                    setLens(lensViewAngle((F32)mm));
                 }
             });
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.PortraitViewAngleDefault",
-            [](LLUICtrl*, const LLSD&) { setPortraitViewAngle(DEFAULT_PORTRAIT_VIEW_ANGLE); });
+            [](LLUICtrl*, const LLSD&) { setLens(DEFAULT_PORTRAIT_VIEW_ANGLE); });
         // Whom styles and framings are of: the Portraits tab's Subject menu
-        // ("me", or an avatar's UUID), or a UUID from LEAP or a gesture.
+        // ("me", an avatar's UUID or an animesh's root object's), or a UUID
+        // from LEAP or a gesture. An animesh named by another of its prims or
+        // by its control avatar is kept by its root object's UUID.
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.PortraitSubject",
             [](LLUICtrl* ctrl, const LLSD& param)
             {
@@ -6838,7 +7977,19 @@ namespace LuminousPhotoMode
                 }
                 else if (LLUUID::validate(chosen))
                 {
-                    chosen = LLUUID(chosen).asString(); // as the menu's items have it
+                    const LLUUID given(chosen);
+                    LLUUID id = given;
+                    LLVOAvatar* subject = subjectById(given);
+                    if (LLControlAvatar* animesh = asAnimesh(subject))
+                    {
+                        id = subjectID(animesh);
+                        LL_INFOS("LuminousPhotoMode") << "Portrait subject: animesh " << id
+                                                      << (id != given ? " (named by " + given.asString() + ")" : std::string())
+                                                      << (!animesh->getAttachedAvatar() ? ", free-standing"
+                                                          : animesh->getAttachedAvatar()->isSelf() ? ", worn by me" : ", worn by another")
+                                                      << LL_ENDL;
+                    }
+                    chosen = id.asString(); // as the menu's items have it
                 }
                 gSavedSettings.setString("LuminousPortraitSubject", chosen);
                 portraitSubject(); // one that is not here goes back to me at once
@@ -6856,6 +8007,9 @@ namespace LuminousPhotoMode
             [](LLUICtrl*, const LLSD&) { applyEnvironment(std::string()); });
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.EnvSun",
             [](LLUICtrl*, const LLSD&) { moveEnvironmentSun(); });
+        // the moon's sliders, shown in place of the sun's by the moon button
+        LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.EnvMoon",
+            [](LLUICtrl*, const LLSD&) { moveEnvironmentMoon(); });
         // Styles: the Portraits tab's menu, or a name from LEAP
         // or a gesture; and the camera's framings on their own.
         LLUICtrl::CommitCallbackRegistry::defaultRegistrar().add("Luminous.ApplyStyle",

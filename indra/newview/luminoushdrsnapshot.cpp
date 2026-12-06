@@ -57,6 +57,8 @@
 #include "luminousphotomode.h"
 #include "luminousmetal.h"
 #include "luminousmetalrender.h"
+#include "luminousmetalrt.h"
+#include "luminousrtlife.h"
 #include "luminousfloater.h"
 #include "llmotioncontroller.h"
 #include "llcharacter.h"
@@ -93,6 +95,51 @@
 extern bool gHiDPISupport;
 
 extern bool gSnapshot; // llviewerdisplay.cpp: a snapshot's frame
+
+namespace
+{
+    /// A piece of a traced render for LuminousRT::Life: its frame's origin in the whole frame (its core at x0, y0 less
+    /// the overlap ov; render pixels counted from the bottom left, as the frame's own) and the whole render's ray core
+    /// cut to the piece's core and overlap, in the piece's frame pixels (empty when they do not meet).
+    LuminousRT::Life::Piece rayPiece(U32 index, U32 count, U32 x0, U32 y0, U32 cw, U32 ch, U32 ov, U32 whole_w, U32 whole_h,
+                                     const LuminousRT::Life::Core& whole_core)
+    {
+        LuminousRT::Life::Piece piece;
+        piece.index = index;
+        piece.count = count;
+        piece.originX = (S32)x0 - (S32)ov;
+        piece.originY = (S32)y0 - (S32)ov;
+        piece.wholeW = whole_w;
+        piece.wholeH = whole_h;
+        const S64 left = llmax((S64)whole_core.x0, (S64)piece.originX);
+        const S64 right = llmin((S64)whole_core.x0 + whole_core.w, (S64)x0 + cw + ov);
+        const S64 bottom = llmax((S64)whole_core.y0, (S64)piece.originY);
+        const S64 top = llmin((S64)whole_core.y0 + whole_core.h, (S64)y0 + ch + ov);
+        if (right > left && top > bottom)
+        {
+            piece.core = { (U32)(left - piece.originX), (U32)(bottom - piece.originY), (U32)(right - left),
+                           (U32)(top - bottom) };
+        }
+        return piece;
+    }
+
+    /// Traced reflections switched on (LuminousRTReflections): only then do a render's note and log carry their parts.
+    bool rtOption()
+    {
+        static LLCachedControl<bool> option(gSavedSettings, "LuminousRTReflections", false);
+        return option;
+    }
+
+    /// With traced reflections on, the render's note gains the sizing's paragraphs after what it shows already (the
+    /// traced reflections' own, said while the scene was prepared), unless it shows them already; with them off the
+    /// sizing's note replaces it.
+    void addNote(const std::string& text)
+    {
+        const std::string shown = rtOption() ? LuminousPictureView::note() : std::string();
+        const bool held = !shown.empty() && shown.find(text) != std::string::npos;
+        LuminousPictureView::setNote(shown.empty() ? text : (held ? shown : shown + "\n" + text));
+    }
+}
 
 namespace LuminousHDRSnapshot
 {
@@ -557,6 +604,10 @@ namespace LuminousHDRSnapshot
         // for the finish.
         LLPipeline::RenderTargetPack sWhole;
         bool sFinishing = false;
+        // The exposure frame's scene map, which the pieces' screen-space reflections read (wholeSceneMap).
+        LLRenderTarget sWholeSceneMap;
+        bool sKeepWholeSceneMap = false; // while the exposure's frame is drawn
+        bool sWholeSceneMapHeld = false; // a copy of it was drawn into sWholeSceneMap
         // The network's share of a render whose frames hold the main thread (keepCircuits). Every second, or at
         // once, the packets that have come in are read: pings answered, ping answers and acks taken, reliable
         // packets acknowledged, the rest held back until the main loop reads again. Every five seconds, or at once,
@@ -704,6 +755,8 @@ namespace LuminousHDRSnapshot
             sSwapStoppedLarge = false;
             // a photo booth's picture is kept (its count goes up) or is the last, made into the strip (it does not)
             const U32 booth_shot = sBooth.shot;
+            // a Render image with traced reflections asked for (never with the option off)
+            const bool rt_wanted = LuminousRT::Life::wanted();
             bool saved = takeAndSave(format, path, error);
             if (!saved && sSwapStoppedLarge)
             {
@@ -713,6 +766,11 @@ namespace LuminousHDRSnapshot
                 sSwapStoppedLarge = false;
                 sWindowSizeOnly = true;
                 error.clear();
+                // drawn untraced, and said so as for any render without them
+                if (rt_wanted)
+                {
+                    LuminousRT::Life::retryUntraced("it is rendered again at the window's size");
+                }
                 saved = takeAndSave(format, path, error);
                 sWindowSizeOnly = false;
             }
@@ -814,7 +872,8 @@ namespace LuminousHDRSnapshot
         // A render in pieces (below): whether it can be, and the most it takes.
         bool piecesPossible(EFormat format, S32 frames);
         U64 piecesNeedBytes(U32 render_w, U32 render_h, U32 picture_h, U32 out_w, U32 out_h, U32 tiles, F64 bytes_a_pixel,
-                            S64 shadow_bytes, EFormat format);
+                            S64 shadow_bytes, EFormat format, U64 rt_pixel_bytes = 0, U64 rt_fixed_bytes = 0,
+                            U64* rt_bytes = nullptr);
         // What Insta print adds to a picture of that size (below).
         U64 printBytes(U32 out_w, U32 out_h, EFormat format);
         bool lacksRoom(U64 footprint);
@@ -925,6 +984,12 @@ namespace LuminousHDRSnapshot
                 return;
             }
             sWaiting = true;
+            // Traced reflections' wait: a wide cull round the camera, textures near it loaded as if on screen (a
+            // Render image only; nothing with the option off)
+            if (overlay && !sPreview)
+            {
+                LuminousRT::Life::beginWait();
+            }
             // A photo booth's strip takes four renders, a moment apart (below)
             sBooth = Booth();
             sBooth.on = printFrame() == LuminousPrintFrames::PHOTO_BOOTH && !sPreview;
@@ -1003,6 +1068,7 @@ namespace LuminousHDRSnapshot
             // then all is held again and the next is rendered.
             bool breathing = false;
             LLTimer breath;
+            bool rt_note = false; // the overlay said the traced scene is loading
             doOnIdleRepeating([=]() mutable
             {
                 // Not begun at all after a quit or a teleport during the wait:
@@ -1037,6 +1103,8 @@ namespace LuminousHDRSnapshot
                     sWaiting = false;
                     sMakingRoom = false;
                     LLEyeMotion::sHoldGaze = false;
+                    LuminousRT::Life::cancelPair();
+                    LuminousRT::Life::endRender();
                     LuminousPictureView::endRender();
                     if (on_stop)
                     {
@@ -1044,6 +1112,7 @@ namespace LuminousHDRSnapshot
                     }
                     return true;
                 }
+                LuminousRT::Life::tickWait();
                 if (breathing)
                 {
                     if (breath.getElapsedTimeF32() < BOOTH_BREATH)
@@ -1056,6 +1125,13 @@ namespace LuminousHDRSnapshot
                     if (overlay)
                     {
                         setAnimationTime(0.f); // as saveWhenSharp holds the overlay's renders
+                    }
+                    // Each picture of the strip is a render of its own: traced reflections' wait begins again, so
+                    // each picture is traced, or drawn without them with its own line and note (nothing with the
+                    // option off)
+                    if (overlay && !sPreview)
+                    {
+                        LuminousRT::Life::beginWait();
                     }
                     return false; // call again
                 }
@@ -1153,6 +1229,17 @@ namespace LuminousHDRSnapshot
                     LL_INFOS("LuminousHDRSnapshot") << "Full detail after " << elapsed << " s, the viewer at "
                                                     << start_mb << " MB when asked, " << footprintMB() << " MB now" << LL_ENDL;
                 }
+                // Traced reflections: the render waits on while the traced scene still settles (capped; never
+                // with the option off, nor for a pair's untraced half)
+                if (LuminousRT::Life::waitHolds())
+                {
+                    if (overlay && !rt_note)
+                    {
+                        rt_note = true;
+                        LuminousPictureView::setProgress(-1.f, "Loading the scene round the camera for its reflections...", false);
+                    }
+                    return false; // call again
+                }
                 if (overlay)
                 {
                     showProgress(0.f, sPreview ? "Rendering a preview..." : "Rendering...", true);
@@ -1175,6 +1262,31 @@ namespace LuminousHDRSnapshot
                     }
                     report("Could not save the snapshot: not enough memory.");
                 }
+                catch (...)
+                {
+                    // A std::bad_alloc or std::bad_array_new_length (the types the typed catch above takes) that the
+                    // typed catch missed (read by name: a second copy of a standard type's identity in the binary)
+                    // ends the render as the one above; any other error, a std::length_error too, is thrown on,
+                    // the traced render's changes put back first
+                    const std::string type = LL::RHI::RayTrace::currentError().type;
+                    if (type != "std::bad_alloc" && type != "std::bad_array_new_length")
+                    {
+                        LuminousRT::Life::endRender();
+                        throw;
+                    }
+                    LuminousPhotoMode::setAccumulationFrame(-1);
+                    LuminousPhotoMode::setSnapshotShadows(false);
+                    sArmed = false;
+                    sShow = nullptr;
+                    sProgress = false;
+                    sBooth = Booth();
+                    if (overlay)
+                    {
+                        LuminousPictureView::endRender();
+                    }
+                    report("Could not save the snapshot: not enough memory.");
+                }
+                LuminousRT::Life::endRender(); // however the render ended
                 if (boothWaiting())
                 {
                     // a photo booth's picture kept: the scene goes on for a moment before the next
@@ -1798,12 +1910,17 @@ namespace LuminousHDRSnapshot
         // picture is presented to, the lens's chains with every effect on. An eight-bit picture adds the frame read
         // back (3) and its read (4); a TIFF the 32-bit float frame it is tonemapped into (16).
         constexpr F64 FINISH_BYTES_A_PIXEL = 32.0;
+        // Bytes a pixel of the whole view's scene map the pieces' reflections read: RGBA16F with its levels, and the
+        // 32-bit depth.
+        constexpr F64 WHOLE_SCENE_MAP_BYTES_A_PIXEL = 15.0;
 
         // The most a render in tiles x tiles pieces takes above the scene: the larger of the pieces' part (a piece's
         // targets at the scene's bytes a pixel, the shadow maps, the whole frame) and the finish's (the whole frame,
         // the finish's own targets, the main targets at the window's size, the reads).
+        // With traced reflections their pass's bytes a pixel over one piece's frame and its fixed buffers are a term of
+        // the pieces' need of their own (rt_bytes: that term).
         U64 piecesNeedBytes(U32 render_w, U32 render_h, U32 picture_h, U32 out_w, U32 out_h, U32 tiles, F64 bytes_a_pixel,
-                            S64 shadow_bytes, EFormat format)
+                            S64 shadow_bytes, EFormat format, U64 rt_pixel_bytes, U64 rt_fixed_bytes, U64* rt_bytes)
         {
             static LLCachedControl<F32> overlap_setting(gSavedSettings, "LuminousRenderPiecesOverlap", 0.1f);
             const U64 ov = (U64)ll_round(llclamp((F32)overlap_setting(), 0.f, 0.5f) * (F32)picture_h);
@@ -1812,7 +1929,19 @@ namespace LuminousHDRSnapshot
             const F64 frame = (F64)render_w * (F64)render_h;
             const F64 window = (F64)gViewerWindow->getWindowWidthRaw() * (F64)gViewerWindow->getWindowHeightRaw();
             const F64 whole = frame * WHOLE_BYTES_A_PIXEL;
-            const F64 pieces = (F64)piece * bytes_a_pixel + (F64)(256LL << 20) + (F64)llmax(shadow_bytes, 0LL) + whole;
+            const U64 traced = rt_pixel_bytes * piece + rt_fixed_bytes;
+            if (rt_bytes)
+            {
+                *rt_bytes = traced;
+            }
+            // the whole view's scene map the pieces' reflections read (wholeSceneMap): the exposure's frame at about
+            // the window's size, light, depth and the light's levels
+            static LLCachedControl<bool> whole_reflections(gSavedSettings, "LuminousRenderPiecesWholeReflections", true);
+            const F64 fit = llmin(1.0, llmin((F64)gViewerWindow->getWindowWidthRaw() / (F64)llmax(render_w, 1U),
+                                             (F64)gViewerWindow->getWindowHeightRaw() / (F64)llmax(render_h, 1U)));
+            const F64 whole_map = whole_reflections() && n > 1 ? frame * fit * fit * WHOLE_SCENE_MAP_BYTES_A_PIXEL : 0.0;
+            const F64 pieces = (F64)piece * bytes_a_pixel + (F64)(256LL << 20) + (F64)llmax(shadow_bytes, 0LL) + whole
+                             + (F64)traced + whole_map;
             const F64 extra = eightBit(format) ? 7.0 : (format == TIFF16 ? 16.0 : 0.0);
             const F64 finish = whole + frame * (FINISH_BYTES_A_PIXEL + extra) + window * bytes_a_pixel + (F64)(256LL << 20)
                              + (F64)LuminousMetalRender::readBytes(out_w, out_h, eightBit(format), format == EXR)
@@ -1968,9 +2097,9 @@ namespace LuminousHDRSnapshot
 
     namespace
     {
-        // A frame round the picture (the Portraits tab's Frame; LuminousPrintFrames), laid on the CPU after every
-        // effect, before the picture is kept, shown or written, the same in every format. The frame's painter for a
-        // picture of w x h, with the user's line of text; null without a frame.
+        // A frame round the picture (Print frame on Render and Portraits; LuminousPrintFrames), laid on the CPU after
+        // every effect, before the picture is kept, shown or written, the same in every format. The frame's painter for
+        // a picture of w x h, with the user's line of text; null without a frame.
         std::unique_ptr<LuminousPrintFrames::Painter> framePainter(U32 frame, U32 w, U32 h)
         {
             static LLCachedControl<std::string> text(gSavedSettings, "LuminousInstaPrintText", "");
@@ -2210,7 +2339,7 @@ namespace LuminousHDRSnapshot
         static LLCachedControl<U32> scale_setting(gSavedSettings, "LuminousSnapshotScale", 1);
         const bool custom = !sPreview && !sWindowSizeOnly && scale_setting() == 0;
         const F32 asked_scale = sPreview || sWindowSizeOnly ? 1.f : chosenScale(); // what fits may be less (below)
-        // A frame (the Portraits tab's): the picture in its shape (chosenSize), laid in it once every effect is on it
+        // A frame (Print frame): the picture in its shape (chosenSize), laid in it once every effect is on it
         const U32 frame = printFrame();
         // Another frame chosen while a photo booth's strip was being taken: this render in it, alone; a picture to
         // be kept (takePicture) never goes into a strip
@@ -2316,9 +2445,24 @@ namespace LuminousHDRSnapshot
         // and the shadow maps whatever the size.
         // The limit: what the viewer has now and macOS could still give it,
         // less a margin, at most a share of the Mac (memoryLimitFor).
-        const U64 footprint_now = footprintBytes();
-        const U64 available_now = availableBytes();
-        const U64 memory_limit = memoryLimitFor(footprint_now, available_now);
+        // Traced reflections (LuminousRTReflections): the scene paused, captured and built before the footprint
+        // is read, so the choice of size and pieces sees its structures; untraced when it cannot be.
+        // footprint_untraced: the footprint before the scene was built, the base a render drawn again untraced learns
+        // from
+        U64 footprint_untraced = 0;
+        if (LuminousRT::Life::wanted())
+        {
+            footprint_untraced = footprintBytes();
+            const Sizes asked = sizes_for(asked_scale, 1);
+            std::string rt_why;
+            LuminousRT::Life::prepare(asked.render_w, asked.render_h, rt_why);
+        }
+        // The traced pass's targets a pixel and its fixed buffers, in the estimate while the render is traced
+        U64 rt_pixel_bytes = LuminousRT::Life::tracing() ? LuminousRT::bytesPerPixel() : 0;
+        U64 rt_fixed_bytes = LuminousRT::Life::tracing() ? LuminousRT::fixedBytes() : 0;
+        U64 footprint_now = footprintBytes();
+        U64 available_now = availableBytes();
+        U64 memory_limit = memoryLimitFor(footprint_now, available_now);
         static LLCachedControl<U32> shadow_setting(gSavedSettings, "LuminousPhotoShadowMapSize", 8192);
         static LLCachedControl<S32> shadow_detail(gSavedSettings, "RenderShadowDetail", 2);
         static LLCachedControl<F32> bytes_setting(gSavedSettings, "LuminousRenderBytesPerPixel", 140.f);
@@ -2356,15 +2500,17 @@ namespace LuminousHDRSnapshot
         auto need_bytes = [&](const Sizes& z, U32 shadow) -> U64
         {
             const S64 need = (S64)((F64)z.render_w * z.render_h * bytes_a_pixel) + (256LL << 20) + shadow_bytes(z, shadow)
+                           + (S64)(rt_pixel_bytes * z.render_w * z.render_h + rt_fixed_bytes)
                            + (S64)LuminousMetalRender::readBytes(z.out_w, z.out_h, eightBit(format), format == EXR)
                            + (S64)printBytes(z.out_w, z.out_h, format);
             return (U64)llmax(need, (S64)(256LL << 20));
         };
-        // In pieces: the larger of the pieces' need and the finish's (piecesNeedBytes).
-        auto pieces_need_bytes = [&](const Sizes& z, U32 shadow, U32 n) -> U64
+        // In pieces: the larger of the pieces' need and the finish's (piecesNeedBytes), the traced pass's term in the
+        // pieces' (rt_bytes: that term).
+        auto pieces_need_bytes = [&](const Sizes& z, U32 shadow, U32 n, U64* rt_bytes = nullptr) -> U64
         {
             return piecesNeedBytes(z.render_w, z.render_h, z.picture_h, z.out_w, z.out_h, n, bytes_a_pixel, shadow_bytes(z, shadow),
-                                   format);
+                                   format, rt_pixel_bytes, rt_fixed_bytes, rt_bytes);
         };
         struct Option
         {
@@ -2415,6 +2561,43 @@ namespace LuminousHDRSnapshot
         {
             options.push_back({ 1.f, small_shadow, 0 });
         }
+        // Traced reflections may raise the number of pieces but give way before anything else: the size asked with them
+        // in one piece; else, when pieces to fit are allowed (LuminousRenderPieces 0), in the fewest pieces, 2 to 4 a
+        // side; else the render is untraced (the scene released, the memory read again) before shadow maps, the margin
+        // or the size give way. Pieces asked for are traced in them.
+        bool rt_in_pieces = false;
+        if (rt_pixel_bytes > 0 && footprint_now > 0 && !pieces_way)
+        {
+            const Option& first = options.front();
+            const Sizes z = sizes_for(first.scale, first.margin);
+            bool rt_fits = footprint_now + need_bytes(z, first.shadow) <= memory_limit;
+            for (U32 n = 2; !rt_fits && pieces_asked == 0 && pieces_possible && n <= 4; ++n)
+            {
+                U64 traced = 0;
+                const U64 need = pieces_need_bytes(z, first.shadow, n, &traced);
+                if (footprint_now + need <= memory_limit)
+                {
+                    rt_fits = true;
+                    rt_in_pieces = true;
+                    pieces_way = true;
+                    tiles = n;
+                    LL_INFOS("LuminousHDRSnapshot") << "Not in one piece: in " << n << " x " << n << " pieces at "
+                        << first.scale << " times the window's size with " << first.shadow << " shadow maps"
+                        << (first.margin ? "" : ", without the margin") << ", about " << need / (1024 * 1024)
+                        << " MB more, the traced pass " << traced / (1024 * 1024) << " MB" << LL_ENDL;
+                }
+            }
+            if (!rt_fits)
+            {
+                LuminousRT::Life::fail(LuminousRT::Life::Failure::Memory,
+                                       "it does not fit in memory at the size asked, in one piece or in pieces");
+                rt_pixel_bytes = 0;
+                rt_fixed_bytes = 0;
+                footprint_now = footprintBytes();
+                available_now = availableBytes();
+                memory_limit = memoryLimitFor(footprint_now, available_now);
+            }
+        }
         Option chosen = options.front(); // unread memory: as asked, the limit between frames still holds
         bool fits = true;
         static LLCachedControl<bool> when_short(gSavedSettings, "LuminousRenderWhenShort", true);
@@ -2425,8 +2608,18 @@ namespace LuminousHDRSnapshot
             // Each way in turn, in one piece and then (LuminousRenderPieces 0) in the fewest pieces, 2 to 4 a side,
             // that fit: pieces before smaller shadow maps, no margin or a smaller size.
             const bool auto_pieces = !pieces_way && pieces_asked == 0 && pieces_possible;
+            if (rt_in_pieces)
+            {
+                // traced in pieces: the size, margin and shadow maps as asked, the pieces chosen above
+                chosen = options.front();
+                fits = true;
+            }
             for (const Option& option : options)
             {
+                if (rt_in_pieces)
+                {
+                    break;
+                }
                 const Sizes z = sizes_for(option.scale, option.margin);
                 if (footprint_now + need_bytes(z, option.shadow) <= memory_limit)
                 {
@@ -2490,7 +2683,9 @@ namespace LuminousHDRSnapshot
         // reflections reach only as far as a piece and its overlap: in smaller pieces, what a mirror or water would
         // show from further off may be missing. What the size asked needs is then the most pieces' need.
         const bool pieces_to_fit = pieces_way && pieces_asked == 0 && !pieces_always;
-        const std::string pieces_said = pieces_to_fit && tiles > 2 && LuminousPhotoMode::reflections()
+        // (with LuminousRenderPiecesWholeReflections every piece reads the whole view's reflections: nothing missing)
+        static LLCachedControl<bool> whole_reflections(gSavedSettings, "LuminousRenderPiecesWholeReflections", true);
+        const std::string pieces_said = pieces_to_fit && tiles > 2 && LuminousPhotoMode::reflections() && !whole_reflections()
             ? llformat("It is drawn in %u x %u pieces to fit, so reflections in mirrors and water of things further off may be missing.", tiles, tiles)
             : std::string();
         auto asked_need = [&](const Sizes& z, U32 shadow) -> U64
@@ -2510,7 +2705,7 @@ namespace LuminousHDRSnapshot
             LL_INFOS("LuminousHDRSnapshot") << "Rendering without the margin: with it needs about " << need_gb << " GB, " << free_gb << " GB free" << LL_ENDL;
             if (sProgress)
             {
-                LuminousPictureView::setNote(what
+                addNote(what
                     + "\nFor the margin, quit apps you are not using -- right-click each in the Dock and choose Quit (Preview with large pictures open can hold a lot) -- and render again."
                     + (sFullTextures ? " Turning off Full detail on the Render tab helps too." : ""));
             }
@@ -2541,7 +2736,7 @@ namespace LuminousHDRSnapshot
                                taken.out_w, taken.out_h, asked.out_w, asked.out_h, need_gb, free_gb)
                     : llformat("This render is %s (%u x %u), not twice it (%u x %u): twice it needs about %.1f GB, and this Mac has %.1f GB free for it with this region loaded.",
                                how.c_str(), taken.out_w, taken.out_h, asked.out_w, asked.out_h, need_gb, free_gb);
-                LuminousPictureView::setNote(said + and_pieces
+                addNote(said + and_pieces
                     + "\nFor the full size, quit apps you are not using -- right-click each in the Dock and choose Quit (Preview with large pictures open can hold a lot) -- and render again."
                     + (sFullTextures ? " Turning off Full detail on the Render tab helps too." : ""));
             }
@@ -2560,7 +2755,7 @@ namespace LuminousHDRSnapshot
             const std::string what = llformat("This render is drawn in %u x %u pieces to fit in memory. Reflections in mirrors and water of things further off may be missing.", tiles, tiles);
             if (sProgress)
             {
-                LuminousPictureView::setNote(what + "\nFor fewer pieces, quit apps you are not using -- right-click each in the Dock and choose Quit -- and render again.");
+                addNote(what + "\nFor fewer pieces, quit apps you are not using -- right-click each in the Dock and choose Quit -- and render again.");
             }
             else
             {
@@ -2588,7 +2783,7 @@ namespace LuminousHDRSnapshot
             const std::string what = "Memory is short here: this render is drawn at " + how + " with the help of the Mac's swap, so it takes longer than usual.";
             if (sProgress)
             {
-                LuminousPictureView::setNote(what + "\nQuitting apps you are not using -- right-click each in the Dock and choose Quit -- makes room for larger renders.");
+                addNote(what + "\nQuitting apps you are not using -- right-click each in the Dock and choose Quit -- makes room for larger renders.");
             }
             else
             {
@@ -2604,6 +2799,40 @@ namespace LuminousHDRSnapshot
         const U32 margin_y = sizes.margin_y;
         const U32 render_w = sizes.render_w;
         const U32 render_h = sizes.render_h;
+        // The traced rays' core: the picture grown by the band depth of field and glow can blur into it (the largest
+        // blur radius in use, render pixels), at most the margin; none with both off. Glow's reach is its blur's
+        // (LLPipeline::renderGlow: RenderGlowIterations passes each way of taps 3.5 steps out, and a texel of its
+        // target); depth of field's largest circle of confusion is known only in its pass, so it takes the margin.
+        U32 band_x = 0;
+        U32 band_y = 0;
+        if (LuminousRT::Life::tracing())
+        {
+            if (LLPipeline::sRenderGlow && LLPipeline::RenderGlowIterations > 0)
+            {
+                const S32 glow_pow = llclamp(LLPipeline::RenderGlowResolutionPow, 0, 10);
+                const F32 glow_res = (F32)(1 << glow_pow);
+                const F32 glow_rows = (F32)llmin(512, 1 << glow_pow);
+                const F32 step = fabsf(LLPipeline::RenderGlowWidth) / glow_res * (glow_pow < 9 ? 0.5f : 1.f);
+                const F32 passes = (F32)LLPipeline::RenderGlowIterations;
+                band_x = (U32)ceilf(passes * (3.5f * step + 1.f / 512.f) * (F32)render_w);
+                band_y = (U32)ceilf(passes * (3.5f * step + 1.f / glow_rows) * (F32)render_h);
+            }
+            if (LLPipeline::RenderDepthOfField || LuminousPhotoMode::depthOfField())
+            {
+                band_x = sizes.margin_x;
+                band_y = sizes.margin_y;
+            }
+            band_x = llmin(band_x, sizes.margin_x);
+            band_y = llmin(band_y, sizes.margin_y);
+            if (band_x > 0 || band_y > 0)
+            {
+                LL_INFOS("LuminousRT") << "Traced rays also in the margin's band that depth of field and glow blur into the "
+                                       << "picture: " << band_x << " x " << band_y << " render pixels" << LL_ENDL;
+            }
+        }
+        const LuminousRT::Life::Core ray_core = { sizes.margin_x - band_x, sizes.margin_y - band_y, picture_w + 2 * band_x,
+                                                  picture_h + 2 * band_y };
+        LuminousRT::Life::setFrame(ray_core, (U32)frames, pieces_way ? tiles * tiles : 0);
         const F32 frame_scale = (F32)render_h / (F32)picture_h;
         // Widened for the sun: how much beyond the usual margin (the shafts keep their size in the picture)
         F32 sun_widening = 1.f;
@@ -2679,6 +2908,9 @@ namespace LuminousHDRSnapshot
         // The margin: the view widened by the frame's extra height; put back after.
         LLViewerCamera* camera = LLViewerCamera::getInstance();
         const F32 view = camera->getView();
+        // The lens is the live view's, whatever the margin and the picture's shape do to the camera's view
+        const bool lens_view_set = LuminousPhotoMode::beginLensView(view);
+        LL_INFOS("LuminousHDRSnapshot") << "Lens: " << LuminousPhotoMode::lensSummary() << LL_ENDL;
         if (margin_y > 0)
         {
             camera->setViewNoBroadcast(2.f * atanf(tanf(view * 0.5f) * frame_scale));
@@ -2704,6 +2936,7 @@ namespace LuminousHDRSnapshot
             LLViewerCamera* camera;
             F32 view;
             bool big_shadows;
+            bool lens_view_set;
             bool done = false;
             void now()
             {
@@ -2712,6 +2945,10 @@ namespace LuminousHDRSnapshot
                     return;
                 }
                 done = true;
+                if (lens_view_set)
+                {
+                    LuminousPhotoMode::endLensView();
+                }
                 LuminousPhotoMode::setAccumulationFrame(-1);
                 LuminousPhotoMode::setAccumulationFrames(0);
                 LuminousPhotoMode::setFrameMargin(1.f);
@@ -2746,12 +2983,13 @@ namespace LuminousHDRSnapshot
                     gGL.getTexUnit(unit)->unbind(LLTexUnit::TT_TEXTURE);
                 }
                 gGL.getTexUnit(0)->activate();
+                LuminousRT::Life::endRender(); // the scene released, the pause and the boost put back
             }
             ~PutBack()
             {
                 now();
             }
-        } put_back{ camera, view, big_shadows };
+        } put_back{ camera, view, big_shadows, lens_view_set };
         // A shape other than the window's is drawn into targets of the
         // picture's size, so that the frame is the picture and its effects
         // lie on it (rawSnapshot).
@@ -2772,6 +3010,27 @@ namespace LuminousHDRSnapshot
             sShapedRender = true; // each piece's targets are its own size
         }
         U64 peak_footprint = 0; // before each frame and after the last, for the log
+        // The peak the cost a pixel is learnt from: in one piece the same readings, but after traced reflections were
+        // given up and the render drawn again untraced only the redraw's own, from the reading before its second
+        // frame on (the given-up pass's targets and scene, let go at the restart, are freed once its first frame has
+        // finished on the GPU)
+        U64 learn_peak = 0;
+        bool learn_skip = false;
+        bool redrawn_untraced = false;
+        // A traced render given up at the memory limit is drawn again untraced: the device lets the traced pass's
+        // targets go only once the GPU has finished the frames that used them, so the footprint read before the
+        // redraw's first frame still holds them. The limit is tested again from the redraw's second frame on
+        // (macOS's critical memory pressure from its first).
+        bool limit_after_redraw = false;
+        const auto restart_learning = [&]()
+        {
+            if (!LuminousRT::Life::tracing())
+            {
+                learn_peak = 0;
+                learn_skip = true;
+                redrawn_untraced = true;
+            }
+        };
 
         // ---- In pieces.
         // The exposure is metered first on the whole view at about the window's size. Then the frame is cut into
@@ -2798,12 +3057,20 @@ namespace LuminousHDRSnapshot
             {
                 ~LetGo()
                 {
+                    if (LuminousRT::Life::tracing())
+                    {
+                        LuminousRT::Life::setPiece(LuminousRT::Life::Piece());
+                    }
                     sPiece = Piece();
                     sFinishing = false;
                     sPiecesDrawing = false;
                     sWhole.screen.release();
                     sWhole.deferredScreen.release();
                     sWhole.deferredLight.release();
+                    sKeepWholeSceneMap = false;
+                    sWholeSceneMapHeld = false;
+                    LuminousMetal::wholeSceneMapDrawn(nullptr, false);
+                    sWholeSceneMap.release();
                 }
             } let_go;
             // The whole frame: the light, and the depth it shares with deferredScreen (whose colour is unused).
@@ -2820,8 +3087,10 @@ namespace LuminousHDRSnapshot
                 << render_h << ", the picture " << picture_w << "x" << picture_h << LL_ENDL;
 
             sPiecesDrawing = true;
-            // The exposure, metered on the whole view at about the window's size, in the frame's shape.
+            // The exposure, metered on the whole view at about the window's size, in the frame's shape. Its scene
+            // map is kept for the pieces' screen-space reflections (wholeSceneMap).
             {
+                static LLCachedControl<bool> whole_reflections(gSavedSettings, "LuminousRenderPiecesWholeReflections", true);
                 const F32 fit = llmin(1.f, llmin((F32)gViewerWindow->getWindowWidthRaw() / (F32)render_w,
                                                  (F32)gViewerWindow->getWindowHeightRaw() / (F32)render_h));
                 const U32 meter_w = llmax((U32)ll_round(render_w * fit), 16U);
@@ -2832,10 +3101,20 @@ namespace LuminousHDRSnapshot
                 sAverage = false;
                 LuminousPhotoMode::setAccumulationFrame(0);
                 LuminousPhotoMode::askWarmUp();
+                sWholeSceneMapHeld = false;
+                sKeepWholeSceneMap = whole_reflections() && tiles > 1; // one piece already holds the whole frame
                 const bool metered = gViewerWindow->rawSnapshot(raw, meter_w, meter_h, false, false, false, false, false, false,
                                                                 false, LLSnapshotModel::SNAPSHOT_TYPE_COLOR, S32_MAX);
+                sKeepWholeSceneMap = false;
                 sArmed = armed;
                 sAverage = average;
+                if (metered)
+                {
+                    LL_INFOS("LuminousHDRSnapshot") << "Pieces: screen-space reflections read "
+                        << (sWholeSceneMapHeld ? llformat("the whole view's scene map of %ux%u", sWholeSceneMap.getWidth(),
+                                                          sWholeSceneMap.getHeight())
+                                               : std::string("each piece's own scene map")) << LL_ENDL;
+                }
                 if (!metered)
                 {
                     error = "the exposure could not be metered";
@@ -2846,78 +3125,135 @@ namespace LuminousHDRSnapshot
             LLTimer all_timer;
             S32 index = 0;
             const S32 count = (S32)(tiles * tiles);
-            sPiecesStored = 0;
-            sWholeViewNoted = false;
-            for (U32 j = 0; j < tiles; ++j) // rows, bottom first
+            // Traced reflections: each piece's part of the ray core, in its own frame's pixels, and its origin in the
+            // whole frame, which keys its rays as in one piece. A traced render given up or narrowed in any piece is
+            // drawn again from the first piece, so no picture mixes pieces of two ways.
+            bool again = true;
+            while (again)
             {
-                for (U32 i = 0; i < tiles; ++i)
+                again = false;
+                index = 0;
+                sPiecesStored = 0;
+                sWholeViewNoted = false;
+                for (U32 j = 0; j < tiles && !again; ++j) // rows, bottom first
                 {
-                    const U32 x0 = i * core_w;
-                    const U32 y0 = j * core_h;
-                    if (x0 >= render_w || y0 >= render_h)
+                    for (U32 i = 0; i < tiles && !again; ++i)
                     {
-                        continue;
-                    }
-                    const U32 cw = llmin(core_w, render_w - x0);
-                    const U32 ch = llmin(core_h, render_h - y0);
-                    sPiece = Piece();
-                    sPiece.active = true;
-                    sPiece.frameWidth = render_w;
-                    sPiece.frameHeight = render_h;
-                    sPiece.frameAspect = (F32)render_w / (F32)render_h;
-                    sPiece.scaleX = (F32)render_w / (F32)piece_w;
-                    sPiece.scaleY = (F32)render_h / (F32)piece_h;
-                    sPiece.centreX = (2.f * ((F32)x0 - (F32)ov) + (F32)piece_w) / (F32)render_w - 1.f;
-                    sPiece.centreY = (2.f * ((F32)y0 - (F32)ov) + (F32)piece_h) / (F32)render_h - 1.f;
-                    sPieceStore = { piece_w, piece_h, ov, ov, x0, y0, cw, ch };
-                    LuminousPhotoMode::askWarmUp();
-                    LLTimer timer;
-                    const S32 stored = sPiecesStored;
-                    for (S32 f = 0; f < frames && rendered; ++f)
-                    {
-                        if (sProgress && LuminousPictureView::pollStop())
+                        const U32 x0 = i * core_w;
+                        const U32 y0 = j * core_h;
+                        if (x0 >= render_w || y0 >= render_h)
                         {
-                            LL_INFOS("LuminousHDRSnapshot") << "Render stopped in piece " << index + 1 << " of " << count << LL_ENDL;
-                            stopped = true;
+                            continue;
+                        }
+                        const U32 cw = llmin(core_w, render_w - x0);
+                        const U32 ch = llmin(core_h, render_h - y0);
+                        sPiece = Piece();
+                        sPiece.active = true;
+                        sPiece.frameWidth = render_w;
+                        sPiece.frameHeight = render_h;
+                        sPiece.frameAspect = (F32)render_w / (F32)render_h;
+                        sPiece.scaleX = (F32)render_w / (F32)piece_w;
+                        sPiece.scaleY = (F32)render_h / (F32)piece_h;
+                        sPiece.centreX = (2.f * ((F32)x0 - (F32)ov) + (F32)piece_w) / (F32)render_w - 1.f;
+                        sPiece.centreY = (2.f * ((F32)y0 - (F32)ov) + (F32)piece_h) / (F32)render_h - 1.f;
+                        sPieceStore = { piece_w, piece_h, ov, ov, x0, y0, cw, ch };
+                        if (LuminousRT::Life::tracing())
+                        {
+                            LuminousRT::Life::setPiece(rayPiece((U32)index, (U32)count, x0, y0, cw, ch, ov, render_w, render_h,
+                                                                ray_core));
+                        }
+                        LuminousPhotoMode::askWarmUp();
+                        LLTimer timer;
+                        const S32 stored = sPiecesStored;
+                        for (S32 f = 0; f < frames && rendered; ++f)
+                        {
+                            if (sProgress && (LuminousPictureView::pollStop() || LuminousRT::Life::stopAsked()))
+                            {
+                                LL_INFOS("LuminousHDRSnapshot") << "Render stopped in piece " << index + 1 << " of " << count << LL_ENDL;
+                                stopped = true;
+                                return false;
+                            }
+                            const U64 footprint = footprintBytes();
+                            peak_footprint = llmax(peak_footprint, footprint);
+                            const S32 pressure = memoryPressure();
+                            const bool test_full = LuminousRT::Life::tracing() && LuminousRT::Life::testFootprintReached();
+                            // the redraw's first frame after the limit: what the traced render held still counts (above)
+                            const bool over_limit = footprint > frame_limit && !limit_after_redraw;
+                            if (footprint > frame_limit && limit_after_redraw && pressure < 4)
+                            {
+                                LL_INFOS("LuminousHDRSnapshot") << "Piece " << index + 1 << " of " << count << ", frame " << f
+                                    << " drawn again untraced at " << footprint / (1024 * 1024) << " MB of " << frame_limit / (1024 * 1024)
+                                    << " MB allowed: the traced render's memory goes as this frame ends, the limit is tested from the next"
+                                    << LL_ENDL;
+                            }
+                            if (over_limit || pressure >= 4 || test_full)
+                            {
+                                LL_WARNS("LuminousHDRSnapshot") << "Render stopped in piece " << index + 1 << " of " << count << ", frame "
+                                    << f << ": the viewer uses " << footprint / (1024 * 1024) << " MB of " << frame_limit / (1024 * 1024)
+                                    << " MB allowed, macOS's memory pressure " << pressure << (test_full ? " (a test)" : "") << LL_ENDL;
+                                if (LuminousRT::Life::tracing())
+                                {
+                                    LuminousRT::Life::fail(LuminousRT::Life::Failure::Memory,
+                                        llformat("the viewer reached its memory limit during the traced render (%llu MB of %llu MB)",
+                                                 (unsigned long long)(footprint >> 20), (unsigned long long)(frame_limit >> 20)));
+                                    if (LuminousRT::Life::restartFromStart())
+                                    {
+                                        limit_after_redraw = !LuminousRT::Life::tracing();
+                                        again = true;
+                                        break;
+                                    }
+                                }
+                                too_big = true;
+                                return false;
+                            }
+                            LuminousPhotoMode::setAccumulationFrame(frames > 1 ? f : -1);
+                            sAverageFrame = f;
+                            rendered = gViewerWindow->rawSnapshot(raw, piece_w, piece_h, false, false, false, false, false, false, false,
+                                                                  LLSnapshotModel::SNAPSHOT_TYPE_COLOR, S32_MAX);
+                            limit_after_redraw = false;
+                            if (rendered && LuminousRT::Life::stopAsked())
+                            {
+                                LL_INFOS("LuminousHDRSnapshot") << "Render stopped in piece " << index + 1 << " of " << count << LL_ENDL;
+                                stopped = true;
+                                return false;
+                            }
+                            if (rendered && LuminousRT::Life::restartFromStart())
+                            {
+                                again = true;
+                                break;
+                            }
+                            if (sProgress && rendered)
+                            {
+                                showProgress((F32)(index * frames + f + 1) / (F32)(count * frames + 1),
+                                                                 llformat("Piece %d of %d, frame %d of %d", index + 1, count, f + 1, frames), true);
+                            }
+                            for (U32 unit = 0; unit < LL_NUM_TEXTURE_LAYERS; ++unit)
+                            {
+                                gGL.getTexUnit(unit)->unbind(LLTexUnit::TT_TEXTURE);
+                            }
+                            gGL.getTexUnit(0)->activate();
+                            LLAppViewer::instance()->pingMainloopTimeout("LuminousHDRSnapshot");
+                            keepCircuits(false);
+                        }
+                        if (again)
+                        {
+                            LL_INFOS("LuminousHDRSnapshot") << "The render is drawn again from its first piece" << LL_ENDL;
+                            break;
+                        }
+                        if (!rendered || !sCaptureError.empty() || sPiecesStored != stored + 1)
+                        {
+                            error = !sCaptureError.empty() ? sCaptureError : std::string("a piece was not drawn");
                             return false;
                         }
-                        const U64 footprint = footprintBytes();
-                        peak_footprint = llmax(peak_footprint, footprint);
-                        const S32 pressure = memoryPressure();
-                        if (footprint > frame_limit || pressure >= 4)
-                        {
-                            LL_WARNS("LuminousHDRSnapshot") << "Render stopped in piece " << index + 1 << " of " << count << ", frame "
-                                << f << ": the viewer uses " << footprint / (1024 * 1024) << " MB of " << frame_limit / (1024 * 1024)
-                                << " MB allowed, macOS's memory pressure " << pressure << LL_ENDL;
-                            too_big = true;
-                            return false;
-                        }
-                        LuminousPhotoMode::setAccumulationFrame(frames > 1 ? f : -1);
-                        sAverageFrame = f;
-                        rendered = gViewerWindow->rawSnapshot(raw, piece_w, piece_h, false, false, false, false, false, false, false,
-                                                              LLSnapshotModel::SNAPSHOT_TYPE_COLOR, S32_MAX);
-                        if (sProgress && rendered)
-                        {
-                            showProgress((F32)(index * frames + f + 1) / (F32)(count * frames + 1),
-                                                             llformat("Piece %d of %d, frame %d of %d", index + 1, count, f + 1, frames), true);
-                        }
-                        for (U32 unit = 0; unit < LL_NUM_TEXTURE_LAYERS; ++unit)
-                        {
-                            gGL.getTexUnit(unit)->unbind(LLTexUnit::TT_TEXTURE);
-                        }
-                        gGL.getTexUnit(0)->activate();
-                        LLAppViewer::instance()->pingMainloopTimeout("LuminousHDRSnapshot");
-                        keepCircuits(false);
+                        ++index;
+                        LL_INFOS("LuminousHDRSnapshot") << "Piece " << index << " of " << count << " in "
+                                                        << timer.getElapsedTimeF64().value() << " s" << LL_ENDL;
                     }
-                    if (!rendered || !sCaptureError.empty() || sPiecesStored != stored + 1)
-                    {
-                        error = !sCaptureError.empty() ? sCaptureError : std::string("a piece was not drawn");
-                        return false;
-                    }
-                    ++index;
-                    LL_INFOS("LuminousHDRSnapshot") << "Piece " << index << " of " << count << " in "
-                                                    << timer.getElapsedTimeF64().value() << " s" << LL_ENDL;
                 }
+            }
+            if (LuminousRT::Life::tracing())
+            {
+                LuminousRT::Life::setPiece(LuminousRT::Life::Piece());
             }
             sPiece = Piece();
             peak_footprint = llmax(peak_footprint, footprintBytes());
@@ -2948,7 +3284,7 @@ namespace LuminousHDRSnapshot
         {
             // Stop, or Esc, on the overlay: taken from the queue here, as the
             // main loop that would handle them waits for the render
-            if (sProgress && LuminousPictureView::pollStop())
+            if (sProgress && (LuminousPictureView::pollStop() || LuminousRT::Life::stopAsked()))
             {
                 LL_INFOS("LuminousHDRSnapshot") << "Render stopped after " << f << " of " << frames << " frames" << LL_ENDL;
                 stopped = true;
@@ -2959,16 +3295,46 @@ namespace LuminousHDRSnapshot
             // limit, and the log says so.
             const U64 footprint = footprintBytes();
             peak_footprint = llmax(peak_footprint, footprint);
+            if (!learn_skip)
+            {
+                learn_peak = llmax(learn_peak, footprint);
+            }
+            learn_skip = false;
             if (footprint == 0 && f == 0)
             {
                 LL_WARNS("LuminousHDRSnapshot") << "The viewer's memory footprint could not be read: no memory limit for this render" << LL_ENDL;
             }
             const S32 pressure = memoryPressure();
-            if (footprint > frame_limit || pressure >= 4)
+            const bool test_full = LuminousRT::Life::tracing() && LuminousRT::Life::testFootprintReached();
+            // the redraw's first frame after the limit: what the traced render held still counts (above)
+            const bool over_limit = footprint > frame_limit && !limit_after_redraw;
+            if (footprint > frame_limit && limit_after_redraw && pressure < 4)
+            {
+                LL_INFOS("LuminousHDRSnapshot") << "Frame " << f << " drawn again untraced at " << footprint / (1024 * 1024)
+                    << " MB of " << frame_limit / (1024 * 1024) << " MB allowed: the traced render's memory goes as this "
+                    << "frame ends, the limit is tested from the next" << LL_ENDL;
+            }
+            if (over_limit || pressure >= 4 || test_full)
             {
                 LL_WARNS("LuminousHDRSnapshot") << "Render stopped after " << f << " of " << frames << " frames: the viewer uses "
                     << footprint / (1024 * 1024) << " MB of " << frame_limit / (1024 * 1024) << " MB allowed, macOS's memory pressure "
-                    << pressure << LL_ENDL;
+                    << pressure << (test_full ? " (a test)" : "") << LL_ENDL;
+                // Traced: given up, and the whole render drawn again untraced (the scene released)
+                if (LuminousRT::Life::tracing())
+                {
+                    LuminousRT::Life::fail(LuminousRT::Life::Failure::Memory,
+                        llformat("the viewer reached its memory limit during the traced render (%llu MB of %llu MB)",
+                                 (unsigned long long)(footprint >> 20), (unsigned long long)(frame_limit >> 20)));
+                    if (LuminousRT::Life::restartFromStart())
+                    {
+                        limit_after_redraw = !LuminousRT::Life::tracing();
+                        restart_learning();
+                        png_sum.clear();
+                        png_frames = 0;
+                        f = -1;
+                        continue;
+                    }
+                }
                 too_big = true;
                 break;
             }
@@ -2979,6 +3345,24 @@ namespace LuminousHDRSnapshot
                                                   false /*show_ui*/, false /*show_hud*/,
                                                   false /*do_rebuild*/, false /*no_post*/, false /*show_balance*/,
                                                   LLSnapshotModel::SNAPSHOT_TYPE_COLOR, S32_MAX);
+            limit_after_redraw = false;
+            // A teleport, quit or logout during a traced frame ends the render as stopped
+            if (rendered && LuminousRT::Life::stopAsked())
+            {
+                LL_INFOS("LuminousHDRSnapshot") << "Render stopped after " << f + 1 << " of " << frames << " frames" << LL_ENDL;
+                stopped = true;
+                break;
+            }
+            // Traced reflections given up (untraced) or narrowed (traced) during a frame: the whole render again from
+            // its first frame, so a picture never mixes frames of two ways
+            if (rendered && LuminousRT::Life::restartFromStart())
+            {
+                restart_learning();
+                png_sum.clear();
+                png_frames = 0;
+                f = -1;
+                continue;
+            }
             if (sProgress && rendered)
             {
                 // how far, shown at once: the main loop waits for the render
@@ -3026,7 +3410,11 @@ namespace LuminousHDRSnapshot
             LLAppViewer::instance()->pingMainloopTimeout("LuminousHDRSnapshot");
             keepCircuits(false);
         }
-        peak_footprint = llmax(peak_footprint, footprintBytes());
+        {
+            const U64 footprint_end = footprintBytes();
+            peak_footprint = llmax(peak_footprint, footprint_end);
+            learn_peak = llmax(learn_peak, footprint_end);
+        }
 #if LL_RHI_METAL
         // Metal: what the device holds after the frames, its largest groups first, on one line
         if (LL::RHI::Device* device = LL::RHI::viewerDevice())
@@ -3053,17 +3441,39 @@ namespace LuminousHDRSnapshot
         // renders at twice the window cost 95-135.
         {
             const U64 pixels = (U64)render_w * render_h;
-            if (!stopped && !too_big && rendered && footprint_now > 0 && peak_footprint > footprint_now && pixels >= 2000000
+            // a render given up mid-way and drawn again untraced learns as an untraced one: from the redraw's own
+            // peak, above the footprint before the scene was built (the scene let go at the restart), with no traced
+            // term taken out
+            const U64 learn_base = redrawn_untraced && footprint_untraced > 0 ? footprint_untraced : footprint_now;
+            if (!stopped && !too_big && rendered && learn_base > 0 && learn_peak > learn_base && pixels >= 2000000
                 && chosen.scale > 1.01f && !pieces_way)
             {
-                const F64 cost = ((F64)(peak_footprint - footprint_now) - (F64)render_shadow_bytes) / (F64)pixels
+                // a traced render's pass is a term of its own in the estimate: not learnt as the render's
+                const bool traced_to_end = LuminousRT::Life::tracing();
+                const U64 learnt_rt_fixed = traced_to_end ? rt_fixed_bytes : 0;
+                const U64 learnt_rt_pixel = traced_to_end ? rt_pixel_bytes : 0;
+                const F64 cost = ((F64)(learn_peak - learn_base) - (F64)render_shadow_bytes - (F64)learnt_rt_fixed) / (F64)pixels
+                                 - (F64)learnt_rt_pixel
                                  - (LuminousMetal::metal()
                                         ? (F64)LuminousMetalRender::readBytes(out_w, out_h, eightBit(format), format == EXR) / (F64)pixels
                                         : (eightBit(format) ? 0.0 : 20.0));
-                const F32 learnt = (F32)llclamp(cost * 1.15, 70.0, 220.0);
+                F32 learnt = (F32)llclamp(cost * 1.15, 70.0, 220.0);
+                // a redraw's readings follow the pass given up: its figure may raise the estimate, not lower it
+                const bool kept = redrawn_untraced && learnt < bytes_setting();
+                if (kept)
+                {
+                    learnt = bytes_setting();
+                }
                 gSavedSettings.setF32("LuminousRenderBytesPerPixel", learnt);
                 LL_INFOS("LuminousHDRSnapshot") << "This render cost about " << (S32)ll_round(cost) << " bytes a pixel above the scene; "
-                                                << "the next estimate takes " << (S32)ll_round(learnt) << LL_ENDL;
+                                                << "the next estimate takes " << (S32)ll_round(learnt)
+                                                << (kept ? " (kept: a render drawn again untraced does not lower it)" : "")
+                                                << (rtOption() || redrawn_untraced
+                                                        ? llformat("; learnt from a peak of %llu MB above %llu MB",
+                                                                   (unsigned long long)(learn_peak >> 20),
+                                                                   (unsigned long long)(learn_base >> 20))
+                                                        : std::string())
+                                                << LL_ENDL;
             }
         }
         put_back.now();
@@ -3468,6 +3878,21 @@ namespace LuminousHDRSnapshot
     const Piece& piece()
     {
         return sPiece;
+    }
+
+    LLRenderTarget* wholeSceneMapToKeep()
+    {
+        return sKeepWholeSceneMap ? &sWholeSceneMap : nullptr;
+    }
+
+    void wholeSceneMapKept()
+    {
+        sWholeSceneMapHeld = sKeepWholeSceneMap;
+    }
+
+    LLRenderTarget* wholeSceneMap()
+    {
+        return sPiece.active && sWholeSceneMapHeld && sWholeSceneMap.getWidth() > 1 ? &sWholeSceneMap : nullptr;
     }
 
     void notePieceView(const LLVector3* frust, const F32* projection, const F32* modelview)
@@ -3957,6 +4382,23 @@ namespace LuminousHDRSnapshot
         return nextNumbered(dir, name, extension);
     }
 
+    bool serviceDuringRender()
+    {
+        LLAppViewer::instance()->pingMainloopTimeout("LuminousHDRSnapshot");
+        keepCircuits(false);
+        return sProgress && LuminousPictureView::pollStop();
+    }
+
+    U64 renderMemoryLimit()
+    {
+        return memoryLimitFor(footprintBytes(), availableBytes());
+    }
+
+    U64 renderFootprint()
+    {
+        return footprintBytes();
+    }
+
     void renderImage()
     {
         if (!LuminousPhotoMode::rendersAvailableOrSay())
@@ -3968,6 +4410,20 @@ namespace LuminousHDRSnapshot
         // The setting's values, which are not in the menu's order.
         const EFormat formats[] = { PNG8, TIFF16, EXR, JPEG8, BMP8 };
         const EFormat chosen = formats[llmin((U32)format(), 4U)];
+        // LuminousRTBoardPair: the same held moment twice, untraced then traced, saved side by side
+        if (LuminousRT::Life::pairWanted())
+        {
+            const std::string base_dir = gSavedPerAccountSettings.getString("SnapshotBaseDir");
+            const std::string dir = !base_dir.empty() && LLFile::isdir(base_dir) ? base_dir : gDirUtilp->getExpandedFilename(LL_PATH_LOGS, "");
+            const std::string stem = gDirUtilp->getBaseFileName(defaultName(chosen), true);
+            const std::string extension = extensionOf(chosen);
+            const std::string raster = gDirUtilp->add(dir, stem + "-raster." + extension);
+            const std::string traced = gDirUtilp->add(dir, stem + "-traced." + extension);
+            LL_INFOS("LuminousRT") << "Untraced and traced pair: " << raster << " and " << traced << LL_ENDL;
+            LuminousRT::Life::beginPair([chosen, traced]() { saveWhenSharp(chosen, traced, TO_DISK); });
+            saveWhenSharp(chosen, raster, TO_DISK);
+            return;
+        }
         if (to_disk)
         {
             save(chosen, LLSD(), TO_DISK); // into the folder, asked for the first time

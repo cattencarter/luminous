@@ -195,5 +195,7 @@ void main()
     float phase = luminousPhase(dot(view_dir, light_dir), luminous_vol_anisotropy);
     vec3 light = sunlit * (luminous_vol_density * phase * lit);
 
-    frag_color = vec4(max(light, vec3(0.0)), 0.0);
+    // alpha: the distance marched to, kept by the half-size target for its edge
+    // (luminousAirUpF.glsl); on the frame alpha is left alone.
+    frag_color = vec4(max(light, vec3(0.0)), dist);
 }

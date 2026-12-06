@@ -152,3 +152,44 @@ bool luminousCopyPictureFileToClipboard(const std::string& path)
     }
 }
 // </Luminous>
+
+// <Luminous>
+namespace
+{
+    // The activity macOS was told of, until its end.
+    id<NSObject> sLongWork = nil;
+}
+
+void luminous_begin_long_work(const char* reason)
+{
+    if (sLongWork)
+    {
+        return;
+    }
+    @autoreleasepool
+    {
+        NSString* why = reason ? [NSString stringWithUTF8String:reason] : nil;
+        id<NSObject> activity = [[NSProcessInfo processInfo]
+            beginActivityWithOptions:(NSActivityUserInitiated | NSActivityIdleSystemSleepDisabled)
+                              reason:(why ? why : @"Long work")];
+#if __has_feature(objc_arc)
+        sLongWork = activity;
+#else
+        sLongWork = [activity retain];
+#endif
+    }
+}
+
+void luminous_end_long_work()
+{
+    if (!sLongWork)
+    {
+        return;
+    }
+    [[NSProcessInfo processInfo] endActivity:sLongWork];
+#if !__has_feature(objc_arc)
+    [sLongWork release];
+#endif
+    sLongWork = nil;
+}
+// </Luminous>

@@ -36,7 +36,7 @@
 #include <vector>
 
 /**
- * A render with Insta print on (LuminousInstaPrint, the Portraits tab) is
+ * A render with Insta print on (Print frame, the Render and Portraits tabs) is
  * square, and saved as an instant print: the picture on off-white paper,
  * narrow on three sides and wide below, with the user's line of text
  * (LuminousInstaPrintText) written on the wide strip. LuminousHDRSnapshot

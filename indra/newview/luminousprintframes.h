@@ -1,7 +1,7 @@
 /**
  * @file luminousprintframes.h
- * @brief The print frames a render can be laid in (the Portraits tab's
- * Frame): Insta print, Slide, Film strip, Photo booth, Cabinet card and
+ * @brief The print frames a render can be laid in (Print frame, on the
+ * Render and Portraits tabs): Insta print, Slide, Film strip, Photo booth, Cabinet card and
  * Camcorder, each its own measure, shape and painter, and the one composite
  * that lays any of them round the finished picture.
  *
@@ -75,7 +75,7 @@ namespace LuminousPrintFrames
         FRAME_COUNT = 10
     };
 
-    /// The frame's name, as the Portraits tab lists it; "None" for a number
+    /// The frame's name, as the Print frame menu lists it; "None" for a number
     /// no frame has.
     const char* name(uint32_t frame);
     /// Whether the number is a frame's; one that is not (none, 5, 7, 8, 10

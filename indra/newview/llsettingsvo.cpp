@@ -1097,8 +1097,27 @@ void LLSettingsVOWater::applySpecial(void *ptarget, bool force)
 
         LLVector4 waterPlane(enorm.x, enorm.y, enorm.z, -glm::dot(ep, enorm));
 
-        norm = glm::vec3(gPipeline.mHeroProbeManager.mMirrorNormal);
-        p    = glm::vec3(gPipeline.mHeroProbeManager.mMirrorPosition);
+        // <Luminous> The mirrored-camera test: while LuminousRTTestMirrorNormal is not zero, its plane through
+        // LuminousRTTestMirrorPoint (region coordinates of the agent's region) clips in place of the hero probe's
+        // mirror, in every pass, keeping the side the normal points to.
+        static LLCachedControl<LLVector3> test_mirror_point(gSavedSettings, "LuminousRTTestMirrorPoint", LLVector3::zero);
+        static LLCachedControl<LLVector3> test_mirror_normal(gSavedSettings, "LuminousRTTestMirrorNormal", LLVector3::zero);
+        const LLVector3 test_normal = test_mirror_normal;
+        const bool test_mirror = !test_normal.isExactlyZero();
+        if (test_mirror)
+        {
+            const LLViewerRegion* agent_region = gAgent.getRegion();
+            const LLVector3 test_point = agent_region ? agent_region->getPosAgentFromRegion(test_mirror_point)
+                                                      : LLVector3(test_mirror_point);
+            norm = glm::vec3(test_normal.mV[VX], test_normal.mV[VY], test_normal.mV[VZ]);
+            p    = glm::vec3(test_point.mV[VX], test_point.mV[VY], test_point.mV[VZ]);
+        }
+        else
+        {
+            norm = glm::vec3(gPipeline.mHeroProbeManager.mMirrorNormal);
+            p    = glm::vec3(gPipeline.mHeroProbeManager.mMirrorPosition);
+        }
+        // </Luminous>
         enorm = mul_mat4_vec3(invtrans, norm);
         enorm = glm::normalize(enorm);
         ep = mul_mat4_vec3(mat, p);
@@ -1111,7 +1130,7 @@ void LLSettingsVOWater::applySpecial(void *ptarget, bool force)
         shader->uniform4fv(LLShaderMgr::CLIP_PLANE, glm::value_ptr(mirrorPlane));
         LLVector4 light_direction = env.getClampedLightNorm();
 
-        if (gPipeline.mHeroProbeManager.isMirrorPass())
+        if (test_mirror || gPipeline.mHeroProbeManager.isMirrorPass()) // <Luminous/> the mirrored-camera test
         {
             shader->uniform1f(LLShaderMgr::MIRROR_FLAG, 1);
         }

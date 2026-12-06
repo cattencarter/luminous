@@ -96,6 +96,11 @@ uniform vec3 specular;
 uniform float blurMultiplier;
 uniform float refScale;
 uniform vec2 luminous_piece_scale; // <Luminous/> a render's piece: its screen coordinates per the whole frame's
+#if defined(LUMINOUS_RT) // <Luminous>
+uniform sampler2D luminous_rt_water; // rgb the traced light times the share; a how far along its ray it met that
+uniform vec4 luminous_rt;             // x 1 when this frame's reflections were traced; y the water rays' share
+uniform mat4 projection_matrix;
+#endif // </Luminous>
 uniform float kd;
 uniform vec3 normScale;
 uniform float fresnelScale;
@@ -280,6 +285,14 @@ void main()
     {
         distort2 = distort;
     }
+    // <Luminous> The waves move what the water shows by as much as it lies below the surface, as refraction does: nothing
+    // at the surface, their whole offset a metre down (as Linden's shoreline fade, which nothing here defines). With the
+    // same offset at every depth the toes just under the surface were drawn in pale, jagged strips far beside the feet;
+    // and what stands above the water, at the water's own depth beside it so that the test above lets it through, was
+    // drawn as a pale copy of the toes beside an avatar standing on the water: that is not moved in at all. vN is the
+    // water's normal in eye space. Linden's 26.2 has the same copies.
+    distort2 = mix(distort, distort2, clamp(dot(pos - refPos, vN), 0.0, 1.0));
+    // </Luminous>
 
     vec4 fb = texture(screenTex, distort2);
 
@@ -304,6 +317,56 @@ void main()
 #elif WATER_MINIMAL_PLUS
     sampleReflectionProbes(irradiance, radiance, distort2, pos.xyz, wave_ibl.xyz, gloss, false, amblit);
 #endif
+
+#if defined(LUMINOUS_RT) // <Luminous>
+    // the traced reflection of the flat water plane. Where a water ray met something its texture holds the light times
+    // the traced share (luminous_rt.y) and, in a, how far along the ray it met it (metres); a is 0 where the ray met
+    // nothing (the probes stay) and below 0 where no ray left the pixel. The ripples turn the reflection as they turn
+    // the probes' lookup above (wave_ibl): the point h metres along the rippled ray is read where its mirror image
+    // below the plane lands on the screen, so what stands at the water barely moves and what stands far off moves as
+    // the sky does. h is that of the fragment's own ray where it met something, else that found where the rippled
+    // direction's far end lands. Where the rippled ray reads a ray that met nothing the probes stay; where it reads
+    // no ray at all (outside the rays' part of a render's piece) the fragment's own answer stays. Moved by the
+    // ripples' screen offset (distort2: refScale, Linden's ripple scale, which their PBR water uses for refraction
+    // only) water settings with a large ripple scale read an avatar's mirrored legs half a picture away, as dark
+    // lines over the water, and past the edge of a render's piece. How far the ripples turn the ray still follows
+    // refScale, as the screen offset made it: refScale times luminous_rt.z (LuminousRTWaterRipple) of the probes'
+    // turn, at most all of it, so calm water settings keep the calm mirror they had and rough ones ripple as the
+    // probes do. Its share replaces the probes', screen-space reflections' and mirror probe's radiance
+    if (luminous_rt.x > 0.5)
+    {
+        vec3 plane_n = normalize(up);
+        vec3 rippled = reflect(viewVec, wave_ibl);
+        rippled -= 2.0 * min(dot(rippled, plane_n), 0.0) * plane_n; // folded above the plane, as a traced ray is
+        vec3 calm = reflect(viewVec, plane_n); // the flat plane's ray
+        rippled = normalize(mix(calm, rippled, clamp(refScale * luminous_rt.z, 0.0, 1.0)));
+        vec3 mirrored = rippled - 2.0 * dot(rippled, plane_n) * plane_n; // its mirror image below the plane
+        vec4 own = texture(luminous_rt_water, distort);
+        float h = own.a;
+        if (!(h > 0.0))
+        {
+            vec4 far_end = projection_matrix * vec4(mirrored, 0.0);
+            vec2 tc = far_end.xy / max(far_end.w, 1e-6) * 0.5 + 0.5;
+            h = far_end.w > 0.0 && all(greaterThanEqual(tc, vec2(0.0))) && all(lessThanEqual(tc, vec2(1.0)))
+                    ? texture(luminous_rt_water, tc).a : 0.0;
+        }
+        if (h > 0.0)
+        {
+            vec4 seen = projection_matrix * vec4(pos.xyz + mirrored * h, 1.0);
+            vec2 tc = seen.xy / max(seen.w, 1e-6) * 0.5 + 0.5;
+            vec4 traced = seen.w > 0.0 && all(greaterThanEqual(tc, vec2(0.0))) && all(lessThanEqual(tc, vec2(1.0)))
+                              ? texture(luminous_rt_water, tc) : vec4(0.0, 0.0, 0.0, -1.0);
+            if (traced.a < 0.0)
+            {
+                traced = own;
+            }
+            if (traced.a > 0.0)
+            {
+                radiance = radiance * (1.0 - luminous_rt.y) + traced.rgb;
+            }
+        }
+    }
+#endif // </Luminous>
 
     vec3 diffuseColor = vec3(0);
     vec3 specularColor = vec3(0);

@@ -108,8 +108,8 @@ namespace LuminousHDRSnapshot
     /// The shape a render from Render image will have: width over height.
     /// With a frame, the whole's.
     F32 pictureAspect();
-    /// The frame a render is laid in (LuminousPrintFrame, the Portraits tab's
-    /// Frame: Insta print, Slide, Film strip...; LuminousInstaPrint, 0.9.4's
+    /// The frame a render is laid in (LuminousPrintFrame, Print frame on the
+    /// Render and Portraits tabs: Insta print, Slide, Film strip...; LuminousInstaPrint, 0.9.4's
     /// switch, means Insta print while it is 0): a LuminousPrintFrames
     /// number, NONE for none or for a frame not made yet. The picture takes
     /// the frame's shape where it has one, whatever the Render tab's, and is
@@ -275,6 +275,20 @@ namespace LuminousHDRSnapshot
     /// frust, and is true, only while a piece is drawn.
     void notePieceView(const LLVector3* frust, const F32* projection, const F32* modelview);
     bool pieceFrustum(LLVector3* frust);
+    /// Screen-space reflections in pieces: a piece sees only itself and its
+    /// overlap, so what it would mirror often lies outside it, and two
+    /// neighbours mirror different things at their shared edge. The
+    /// exposure's frame of the whole view (render_pieces) keeps its scene map,
+    /// colour and depth, and every piece's reflections read that one
+    /// (LLPipeline::bindReflectionProbes; luminous_ssr_piece in
+    /// screenSpaceReflUtil.glsl). wholeSceneMapToKeep: while that frame is
+    /// drawn, the target the scene map's copy is drawn into as well, else
+    /// nullptr; wholeSceneMapKept once it was. wholeSceneMap: while a piece is
+    /// drawn, the kept map, else nullptr (LuminousRenderPiecesWholeReflections
+    /// off: none is kept).
+    LLRenderTarget* wholeSceneMapToKeep();
+    void wholeSceneMapKept();
+    LLRenderTarget* wholeSceneMap();
     /// Called from LLPipeline::renderFinalize at the end of each frame of a
     /// piece, with the frame's light (after photo mode's depth of field) and
     /// its depth: the frames averaged as light, and in the last the piece's
@@ -285,6 +299,13 @@ namespace LuminousHDRSnapshot
     /// which leaves out what the pieces drew (reflections' copy, volumetric
     /// light, beams, depth of field) and meters no exposure.
     bool finishingPieces();
+    /// Between the parts of long work inside a render (traced reflections' batches): the watchdog pinged, the
+    /// grid's circuits kept, and Stop or Esc taken from the queue. True when a stop was taken.
+    bool serviceDuringRender();
+    /// The memory a render may reach now (the viewer's footprint and what macOS could still give, less the
+    /// margin), and the footprint itself: for traced reflections' share of it.
+    U64 renderMemoryLimit();
+    U64 renderFootprint();
     /// While finishing: whether the picture is eight bits, read after the
     /// whole chain; a TIFF or EXR is read at capture(), and the chain ends
     /// there.

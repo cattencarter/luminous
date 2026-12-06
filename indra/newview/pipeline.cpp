@@ -139,6 +139,7 @@
 #include "luminousfloater.h" // <Luminous/> the render overlay's still
 #include "luminoushdrsnapshot.h" // <Luminous/>
 #include "luminousmetal.h" // <Luminous/>
+#include "luminousmetalrt.h" // <Luminous/>
 #include "luminousobjectmotion.h" // <Luminous/>
 #ifndef LL_WINDOWS
 #define A_GCC 1
@@ -947,16 +948,31 @@ namespace
 {
     U32 sLuminousSceneMapFormat = GL_RGBA16F; // the main targets' (allocateScreenBufferInternal's screenFormat)
 
+    // The whole view's scene map of a render in pieces (LuminousHDRSnapshot::wholeSceneMap) was drawn by another
+    // frame, the exposure's, with its own camera: each main frame notes its view and projection (sLuminousFrame*),
+    // kept with the map's copy (sLuminousWhole*), and the way from this frame's view space into that frame's
+    // (sLuminousWholeInvDelta), which the reflections march in -- with sampled depth of field the eye moves each frame.
+    glm::mat4 sLuminousFrameView(1.f);
+    glm::mat4 sLuminousFrameProj(1.f);
+    glm::mat4 sLuminousWholeView(1.f);
+    glm::mat4 sLuminousWholeProj(1.f);
+    glm::mat4 sLuminousWholeInvProj(1.f);
+    glm::mat4 sLuminousWholeInvDelta(1.f);
+
+    LLTexUnit::eTextureMipGeneration luminous_scene_map_mips()
+    {
+        return !LuminousPhotoMode::reflections() ? LLTexUnit::TMG_NONE
+             : LuminousMetal::metal()          ? LLTexUnit::TMG_MANUAL
+                                               : LLTexUnit::TMG_AUTO;
+    }
+
     void luminous_allocate_scene_map(LLRenderTarget& map, U32 width, U32 height)
     {
         const U32 width_before = map.getWidth();
         const U32 height_before = map.getHeight();
         const LL::RHI::Texture* rhi_before = map.getRHITexture(0);
         const U32 name_before = map.getTexture(0);
-        map.allocate(width, height, sLuminousSceneMapFormat, true, LLTexUnit::TT_TEXTURE,
-                     !LuminousPhotoMode::reflections() ? LLTexUnit::TMG_NONE
-                     : LuminousMetal::metal()          ? LLTexUnit::TMG_MANUAL
-                                                       : LLTexUnit::TMG_AUTO);
+        map.allocate(width, height, sLuminousSceneMapFormat, true, LLTexUnit::TT_TEXTURE, luminous_scene_map_mips());
         if (map.getWidth() != width_before || map.getHeight() != height_before || map.getRHITexture(0) != rhi_before
             || map.getTexture(0) != name_before)
         {
@@ -4436,6 +4452,12 @@ void LLPipeline::renderGeomDeferred(LLCamera& camera, bool do_occlusion)
 
         gGLDeltaModelView = m;
         gGLInverseDeltaModelView = n;
+
+        // <Luminous> for the whole view's scene map of a render in pieces (bindReflectionProbes)
+        sLuminousFrameView = cur_modelview;
+        sLuminousFrameProj = get_current_projection();
+        sLuminousWholeInvDelta = sLuminousWholeView * glm::inverse(cur_modelview);
+        // </Luminous>
     }
 
     bool occlude = LLPipeline::sUseOcclusion > 1 && do_occlusion && !LLGLSLShader::sProfileEnabled;
@@ -8211,12 +8233,45 @@ void LLPipeline::copyScreenSpaceReflections(LLRenderTarget* src, LLRenderTarget*
         mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
 
         dst->flush();
+        // <Luminous> The exposure's frame of a render in pieces: the same copy into the whole view's scene map, which
+        // every piece's reflections read (LuminousHDRSnapshot::wholeSceneMap)
+        LLRenderTarget* whole = dst == &mSceneMap ? LuminousHDRSnapshot::wholeSceneMapToKeep() : nullptr;
+        if (whole)
+        {
+            if ((whole->getWidth() != src->getWidth() || whole->getHeight() != src->getHeight())
+                && !whole->allocate(src->getWidth(), src->getHeight(), sLuminousSceneMapFormat, true,
+                                    LLTexUnit::TT_TEXTURE, luminous_scene_map_mips()))
+            {
+                whole->release(); // allocate keeps the size asked even when it fails
+                whole = nullptr;
+            }
+            if (whole)
+            {
+                whole->bindTarget();
+                whole->clear();
+                gCopyDepthProgram.bind();
+                gGL.getTexUnit(diff_map)->bind(src);
+                gGL.getTexUnit(depth_map)->bind(&depth_src, true);
+                mScreenTriangleVB->setBuffer();
+                mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+                whole->flush();
+                LuminousHDRSnapshot::wholeSceneMapKept();
+                sLuminousWholeView = sLuminousFrameView;
+                sLuminousWholeProj = sLuminousFrameProj;
+                sLuminousWholeInvProj = glm::inverse(sLuminousFrameProj);
+            }
+        }
+        // </Luminous>
         ++mScreenSpaceReflectionCopies; // [Viewer Lab]
         LuminousMetal::temporalSceneMapCopied(); // <Luminous/> MetalFX temporal's jitter, for next frame's reflections
         // <Luminous> on Metal, the mip chain photo mode's reflections read in the scene map's place
         if (dst == &mSceneMap)
         {
             LuminousMetal::sceneMapDrawn(dst, LuminousPhotoMode::reflectionsNow());
+            if (whole)
+            {
+                LuminousMetal::wholeSceneMapDrawn(whole, LuminousPhotoMode::reflectionsNow());
+            }
             LuminousPhotoMode::sceneMapCopied(); // the next frame's march has this frame to read
         }
         // </Luminous>
@@ -8232,6 +8287,7 @@ void LLPipeline::generateGlow(LLRenderTarget* src)
         mGlow[2].clear();
 
         gGlowExtractProgram.bind();
+        LuminousRT::bindTracedGlow(gGlowExtractProgram); // <Luminous/> the glow of mirrored things, or none
         F32 maxAlpha = RenderGlowMaxExtractAlpha;
         F32 warmthAmount = RenderGlowWarmthAmount;
         LLVector3 lumWeights = RenderGlowLumWeights;
@@ -9087,10 +9143,11 @@ void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool lumino
             F32 fnumber = CameraFNumber;
             F32 default_focal_length = CameraFocalLength;
 
-            F32 fov = LLViewerCamera::getInstance()->getView();
-            // <Luminous> a render with a margin widens the view; the lens is
-            // the picture's
-            fov = 2.f * atanf(tanf(fov * 0.5f) / LuminousPhotoMode::frameMarginScale());
+            // <Luminous> the lens is the live view's: a render's margin and a
+            // picture wider than the window change the camera's view, not the
+            // lens (LuminousPhotoMode::lensView); the pixels are the frame's
+            const F32 frame_fov = LLViewerCamera::getInstance()->getView();
+            F32 fov = LuminousPhotoMode::lensView();
             // </Luminous>
 
             const F32 default_fov = CameraFieldOfView * F_PI / 180.f;
@@ -9110,9 +9167,14 @@ void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool lumino
             //           f = focal length
             //
 
-            F32 blur_constant = focal_length * focal_length / (fnumber * (subject_distance - focal_length));
-            blur_constant /= 1000.f; // convert to meters for shader
-            F32 magnification = focal_length / (subject_distance - focal_length);
+            // <Luminous> blur_constant / magnification is f / N: passed as that,
+            // so a focus nearer than the focal length keeps its sign
+            // F32 blur_constant = focal_length * focal_length / (fnumber * (subject_distance - focal_length));
+            // blur_constant /= 1000.f; // convert to meters for shader
+            // F32 magnification = focal_length / (subject_distance - focal_length);
+            F32 blur_constant = focal_length / fnumber / 1000.f; // metres for the shader
+            F32 magnification = 1.f;
+            // </Luminous>
             // <FS:Beq> FIRE-13989 DOF should be equivalent in all resolutions of the same rendered image
             F32 screen_to_target_scale_factor = (F32)gViewerWindow->getWindowHeightRaw()/dst->getHeight();
             // <Luminous> a render's piece blurs as the whole frame does, in pixels
@@ -9121,7 +9183,21 @@ void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool lumino
                 screen_to_target_scale_factor = (F32)gViewerWindow->getWindowHeightRaw() / (F32)LuminousHDRSnapshot::piece().frameHeight;
             }
             // </Luminous>
-            F32 adj_COF = CameraMaxCoF / screen_to_target_scale_factor;
+            // <Luminous> the user's Maximum blur (Off at LuminousPhotoMode::MAX_BLUR_OFF and above) within a safety
+            // cap that is always on. With Off, Second Life's own gather, whose cost grows with the square of the
+            // blur, stops at the Maximum blur slider's top end: 60 pixels of the window and of the target, so a
+            // render of any size (2x, margin, pieces) costs no more per pixel than the live view's top end. A value
+            // of the user's keeps its old meaning.
+            // F32 adj_COF = CameraMaxCoF / screen_to_target_scale_factor;
+            const F32 blur_safety = LuminousPhotoMode::blurSafetyCap(frame_fov);
+            const F32 blur_limit = CameraMaxCoF > blur_safety ? blur_safety : CameraMaxCoF;
+            constexpr F32 FIRESTORM_BLUR_MOST = 60.f;
+            F32 adj_COF = blur_limit / screen_to_target_scale_factor;
+            if (!luminous_hdr && CameraMaxCoF >= LuminousPhotoMode::MAX_BLUR_OFF)
+            {
+                adj_COF = llmin(llmin(blur_limit, FIRESTORM_BLUR_MOST) / screen_to_target_scale_factor, FIRESTORM_BLUR_MOST);
+            }
+            // </Luminous>
             // </FS:Beq>
             // <Luminous> The aperture this blur implies, for a render that
             // samples the lens across its frames: cofF.glsl's circle of
@@ -9134,7 +9210,7 @@ void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool lumino
             F32 lens_fill = 0.f;
             {
                 const F32 aperture = 1.414f * (focal_length / 1000.f) / llmax(fnumber, 0.1f);
-                const F32 most = CameraMaxCoF * tanf(1.f / LLDrawable::sCurPixelAngle) * current_distance;
+                const F32 most = blur_limit * tanf(1.f / LLDrawable::sCurPixelAngle) * current_distance;
                 LuminousPhotoMode::noteDepthOfField(current_distance, llmin(aperture, most));
                 lens_share = LuminousPhotoMode::lensShare(aperture);
                 lens_fill = LuminousPhotoMode::lensFill();
@@ -9513,6 +9589,10 @@ void LLPipeline::renderFinalize()
 
     sourceBuffer = auxActiveBuffer;
     // </FS:Beq>
+    // <Luminous> a traced render's debug view, when one is on: over the finished frame, after exposure, tonemapping,
+    // glow, depth of field and the lens, so its colours are saved as drawn
+    LuminousRT::drawDebugView(sourceBuffer);
+    // </Luminous>
     if (RenderBufferVisualization > -1)
     {
         switch (RenderBufferVisualization)
@@ -9969,6 +10049,45 @@ void LLPipeline::renderDeferredLighting()
     LLRenderTarget *screen_target         = &mRT->screen;
     LLRenderTarget* deferred_light_target = &mRT->deferredLight;
 
+    // <Luminous> a render frame's traced reflections, from the G-buffer, before the lighting reads them (nothing when
+    // the option is off or the frame is not traced)
+    static LLCachedControl<bool> rt_reflections(gSavedSettings, "LuminousRTReflections", false);
+    if (rt_reflections && !gCubeSnapshot && !sShadowRender && !sImpostorRender && !sReflectionRender)
+    {
+        // what the hit shading reads of the probes and lookups the lighting reads (updateUniforms ran this frame)
+        LuminousRT::ShadeInputs rt_in;
+        if (sReflectionProbesEnabled && mReflectionMapManager.mTexture.notNull() &&
+            mReflectionMapManager.mIrradianceMaps.notNull())
+        {
+            rt_in.probeData = &mReflectionMapManager.mProbeData;
+            rt_in.probeBytes = (U32)sizeof(mReflectionMapManager.mProbeData);
+            rt_in.probes = mReflectionMapManager.mTexture->getRHITexture();
+            rt_in.irradiance = mReflectionMapManager.mIrradianceMaps->getRHITexture();
+        }
+        rt_in.brdf = mPbrBrdfLut.getRHITexture(0);
+        rt_in.lightFunc = mLightFunc.get();
+        rt_in.maxProbeLod = mReflectionMapManager.mMaxProbeLOD;
+        rt_in.probeLevel = sReflectionProbeLevel;
+        const F32* m = gGLModelView;
+        const F32 env_mat[9] = { m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10] }; // as setEnvMat
+        std::copy(env_mat, env_mat + 9, rt_in.envMat);
+        rt_in.shadowFar = mSunClipPlanes.mV[3];
+        rt_in.shadowSplit = mSunClipPlanes.mV[2];
+        rt_in.shadowSplits[0] = mSunClipPlanes.mV[0];
+        rt_in.shadowSplits[1] = mSunClipPlanes.mV[1];
+        for (U32 c = 0; c < 4; ++c)
+        {
+            std::memcpy(rt_in.shadowMatrix[c], glm::value_ptr(mSunShadowMatrix[c]), sizeof(rt_in.shadowMatrix[c]));
+        }
+        // shadow_bias and shadow_offset as the deferred pass sets them
+        rt_in.shadowBias = RenderShadowBias
+                         + RenderShadowBiasError * fabsf(LLViewerCamera::getInstance()->getOrigin().mV[2]) / 3000.f;
+        rt_in.shadowOffset = RenderShadowOffset;
+        rt_in.sunShadows = RenderShadowDetail > 0;
+        LuminousRT::drawTracedReflections(rt_in);
+    }
+    // </Luminous>
+
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_PIPELINE("deferred");
         LLViewerCamera *camera = LLViewerCamera::getInstance();
@@ -10140,6 +10259,7 @@ void LLPipeline::renderDeferredLighting()
             LL_PROFILE_ZONE_NAMED_CATEGORY_PIPELINE("renderDeferredLighting - atmospherics");
             LL_PROFILE_GPU_ZONE("atmospherics");
             bindDeferredShader(soften_shader);
+            LuminousRT::bindTracedReflection(soften_shader); // <Luminous/> the traced reflections, or none
 
             static LLCachedControl<F32> ssao_scale(gSavedSettings, "RenderSSAOIrradianceScale", 0.5f);
             static LLCachedControl<F32> ssao_max(gSavedSettings, "RenderSSAOIrradianceMax", 0.25f);
@@ -10976,6 +11096,13 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
         setEnvMat(shader);
     }
 
+    // <Luminous> A piece of a render in pieces reads the whole view's scene map, kept from the exposure's frame, in
+    // its own's place (LuminousHDRSnapshot::wholeSceneMap); luminous_ssr_piece below maps the piece onto it.
+    LLRenderTarget* whole_scene = gCubeSnapshot || sReflectionRender || sImpostorRender ? nullptr
+                                                                                       : LuminousHDRSnapshot::wholeSceneMap();
+    LLRenderTarget& scene_map = whole_scene ? *whole_scene : mSceneMap;
+    // </Luminous>
+
     // reflection probe shaders generally sample the scene map as well for SSR
     channel = shader.enableTexture(LLShaderMgr::SCENE_MAP);
     if (channel > -1)
@@ -10985,7 +11112,9 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
         // ready the scene map's level 0. Firestorm's reflections bind and sample it as Firestorm does.
         LLTexUnit* unit = gGL.getTexUnit(channel);
         const bool luminous_mips = LuminousPhotoMode::reflectionsNow();
-        LL::RHI::Texture* chain = luminous_mips ? LuminousMetal::sceneMipChain(&mSceneMap) : nullptr;
+        LL::RHI::Texture* chain = !luminous_mips ? nullptr
+                                : whole_scene    ? LuminousMetal::wholeSceneMipChain(whole_scene)
+                                                 : LuminousMetal::sceneMipChain(&mSceneMap);
         if (chain)
         {
             unit->bindTexture(LLTexUnit::TT_TEXTURE, chain, true);
@@ -10993,7 +11122,7 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
         }
         else
         {
-            unit->bind(&mSceneMap);
+            unit->bind(&scene_map);
         }
         if (LuminousPhotoMode::reflections())
         {
@@ -11001,7 +11130,7 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
             if (luminous_mips)
             {
                 // OpenGL: only a scene map allocated with its levels; a texture of the device says how many it has
-                LL::RHI::Texture* scene = mSceneMap.getRHITexture(0);
+                LL::RHI::Texture* scene = scene_map.getRHITexture(0);
                 mips = chain || (!LuminousMetal::metal() && (!scene || scene->desc().mipLevels > 1));
             }
             unit->setHasMipMaps(mips);
@@ -11034,7 +11163,9 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
     {
         static LLStaticHashedString s_ssr_skip("luminous_ssr_skip");
         const bool unwritten = mSceneMap.getWidth() <= 1 && mSceneMap.getHeight() <= 1;
-        shader.uniform1i(s_ssr_skip, LuminousPhotoMode::screenReflectionsSkippedNow() || unwritten ? 1 : 0);
+        // a piece reads the whole view's map, held from before its first frame (a piece's frame is a picture's)
+        const bool skipped = !whole_scene && (LuminousPhotoMode::screenReflectionsSkippedNow() || unwritten);
+        shader.uniform1i(s_ssr_skip, skipped ? 1 : 0);
     }
     // </Luminous>
     // <Luminous> MetalFX temporal: the scene map holds last frame's picture, drawn with last frame's jitter, while the
@@ -11044,15 +11175,43 @@ void LLPipeline::bindReflectionProbes(LLGLSLShader& shader)
         static LLStaticHashedString s_ssr_jitter("luminous_ssr_jitter");
         F32 ssr_jitter_x = 0.f;
         F32 ssr_jitter_y = 0.f;
-        LuminousMetal::ssrJitterOffset(ssr_jitter_x, ssr_jitter_y);
+        if (!whole_scene) // the whole view's map was drawn without a temporal jitter of its own
+        {
+            LuminousMetal::ssrJitterOffset(ssr_jitter_x, ssr_jitter_y);
+        }
         shader.uniform2f(s_ssr_jitter, ssr_jitter_x, ssr_jitter_y);
+    }
+    // </Luminous>
+    // <Luminous> the piece's place in the whole view (x' = scale (x - centre) in NDC), the whole view's scene map's
+    // size, the exposure frame's projection and its inverse, and the way from this frame's view space into that
+    // frame's; 0 reads the frame's own (and leaves the matrices unread)
+    {
+        static LLStaticHashedString s_ssr_piece("luminous_ssr_piece");
+        static LLStaticHashedString s_ssr_source_res("luminous_ssr_source_res");
+        static LLStaticHashedString s_ssr_source_proj("luminous_ssr_source_proj");
+        static LLStaticHashedString s_ssr_source_inv_proj("luminous_ssr_source_inv_proj");
+        static LLStaticHashedString s_ssr_inv_delta("luminous_ssr_inv_delta");
+        if (whole_scene)
+        {
+            const LuminousHDRSnapshot::Piece& piece = LuminousHDRSnapshot::piece();
+            shader.uniform4f(s_ssr_piece, piece.scaleX, piece.scaleY, piece.centreX, piece.centreY);
+            shader.uniform2f(s_ssr_source_res, (F32)whole_scene->getWidth(), (F32)whole_scene->getHeight());
+            shader.uniformMatrix4fv(s_ssr_source_proj, 1, GL_FALSE, glm::value_ptr(sLuminousWholeProj));
+            shader.uniformMatrix4fv(s_ssr_source_inv_proj, 1, GL_FALSE, glm::value_ptr(sLuminousWholeInvProj));
+            shader.uniformMatrix4fv(s_ssr_inv_delta, 1, GL_FALSE, glm::value_ptr(sLuminousWholeInvDelta));
+        }
+        else
+        {
+            shader.uniform4f(s_ssr_piece, 0.f, 0.f, 0.f, 0.f);
+            shader.uniform2f(s_ssr_source_res, 0.f, 0.f);
+        }
     }
     // </Luminous>
 
     channel = shader.enableTexture(LLShaderMgr::SCENE_DEPTH);
     if (channel > -1)
     {
-        gGL.getTexUnit(channel)->bind(&mSceneMap, true);
+        gGL.getTexUnit(channel)->bind(&scene_map, true);
     }
 
 

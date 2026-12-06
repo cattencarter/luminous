@@ -199,6 +199,13 @@ public:
     static F32                  sRearFarRadius;
     static F32                  sFrontPixelThreshold;
     static F32                  sRearPixelThreshold;
+    // While above 0 (set by a caller for a while, never saved): every cached object within this distance of the
+    // camera is made and kept, whatever its projected size and the memory factor, until sKeepAllCap objects are made
+    static F32                  sKeepAllRadius;
+    static U32                  sKeepAllMade;    // objects made from the cache while sKeepAllRadius was set
+    static U32                  sKeepAllCap;     // the most objects made while sKeepAllRadius is set
+    // The keep-all radius in force: sKeepAllRadius until sKeepAllCap objects are made, then 0
+    static F32                  keepAllRadius() { return sKeepAllMade < sKeepAllCap ? sKeepAllRadius : 0.f; }
 };
 
 class LLVOCacheGroup : public LLOcclusionCullingGroup
@@ -236,6 +243,9 @@ private:
 
 public:
     static bool sNeedsOcclusionCheck;
+    // Set by a caller around its own world-camera culls: 0 as usual; 1 the cull runs as a view-frustum cull even
+    // when this frame was culled already, and does not count as this frame's cull; -1 the cull leaves the cache alone
+    static S32 sExtraCull;
 
 private:
     bool  mFrontCull; //the view frustum cull if set, otherwise is back sphere cull.

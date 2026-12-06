@@ -43,6 +43,10 @@ F32 LLVOCacheEntry::sNearRadius = 1.0f;
 F32 LLVOCacheEntry::sRearFarRadius = 1.0f;
 F32 LLVOCacheEntry::sFrontPixelThreshold = 1.0f;
 F32 LLVOCacheEntry::sRearPixelThreshold = 1.0f;
+F32 LLVOCacheEntry::sKeepAllRadius = 0.f;
+U32 LLVOCacheEntry::sKeepAllMade = 0;
+U32 LLVOCacheEntry::sKeepAllCap = 0;
+S32 LLVOCachePartition::sExtraCull = 0;
 bool LLVOCachePartition::sNeedsOcclusionCheck = false;
 
 const S32 ENTRY_HEADER_SIZE = 6 * sizeof(S32);
@@ -619,6 +623,18 @@ bool LLVOCacheEntry::isAnyVisible(const LLVector4a& camera_origin, const LLVecto
 
 void LLVOCacheEntry::calcSceneContribution(const LLVector4a& camera_origin, bool needs_update, U32 last_update, F32 max_dist)
 {
+    const F32 keep_all_radius = keepAllRadius();
+    if(keep_all_radius > 0.f)
+    {
+        LLVector4a to_entry;
+        to_entry.setSub(getPositionGroup(), camera_origin);
+        if(to_entry.getLength3().getF32() - getBinRadius() <= keep_all_radius)
+        {
+            mSceneContrib = 1000.f; //within the keep-all radius: load it, whatever its size
+            setVisible();
+            return;
+        }
+    }
     if(!needs_update && getVisible() >= last_update)
     {
         return; //no need to update
@@ -826,7 +842,7 @@ public:
     {
         mLocalShift = shift;
         mUseObjectCacheOcclusion = use_object_cache_occlusion;
-        mNearRadius = LLVOCacheEntry::sNearRadius;
+        mNearRadius = llmax(LLVOCacheEntry::sNearRadius, LLVOCacheEntry::keepAllRadius());
     }
 
     virtual bool earlyFail(LLViewerOctreeGroup* base_group)
@@ -942,7 +958,7 @@ public:
         : LLViewerOctreeCull(camera), mRegionp(regionp), mPixelThreshold(pixel_threshold), mUseObjectCacheOcclusion(use_occlusion)
     {
         mLocalShift = shift;
-        mSphereRadius = LLVOCacheEntry::sRearFarRadius;
+        mSphereRadius = llmax(LLVOCacheEntry::sRearFarRadius, LLVOCacheEntry::keepAllRadius());
     }
 
     virtual bool earlyFail(LLViewerOctreeGroup* base_group)
@@ -1054,13 +1070,25 @@ S32 LLVOCachePartition::cull(LLCamera &camera, bool do_occlusion)
         return 0; //no need for those cameras.
     }
 
-    if(mCulledTime[LLViewerCamera::sCurCameraID] == LLViewerOctreeEntryData::getCurrentFrame())
+    if(sExtraCull < 0)
     {
-        return 0; //already culled
+        return 0; //a caller's extra camera that leaves the cache alone
     }
-    mCulledTime[LLViewerCamera::sCurCameraID] = LLViewerOctreeEntryData::getCurrentFrame();
+    const bool extra = sExtraCull > 0;
+    if(!extra)
+    {
+        if(mCulledTime[LLViewerCamera::sCurCameraID] == LLViewerOctreeEntryData::getCurrentFrame())
+        {
+            return 0; //already culled
+        }
+        mCulledTime[LLViewerCamera::sCurCameraID] = LLViewerOctreeEntryData::getCurrentFrame();
+    }
 
-    if(!mCullHistory && LLViewerRegion::isViewerCameraStatic())
+    if(extra)
+    {
+        //a caller's extra camera: its own view-frustum cull below, the frame's own culls unchanged
+    }
+    else if(!mCullHistory && LLViewerRegion::isViewerCameraStatic())
     {
         U32 seed = llmax(mLODPeriod >> 1, (U32)4);
         if(LLViewerCamera::sCurCameraID == LLViewerCamera::CAMERA_WORLD)

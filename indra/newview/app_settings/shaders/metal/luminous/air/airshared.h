@@ -109,8 +109,13 @@ struct LuminousAirDraw
     int beamCount;           ///< how many
     int accumulate;          ///< the half-size kernel adds to what the sum holds
     int addAir;              ///< the full-size draw adds the half-size sum with the tent
+    float airFar;            ///< the tent weighs each sum texel by how near the distance its march saw (kept in the sum's
+                             ///< alpha, no farther than this, metres) is to the pixel's, so light marched past an edge
+                             ///< does not cross it; 0: the plain tent (only the shafts in the sum, which do not depend on
+                             ///< the distance)
+    int pad0;
 };
 
-static_assert(sizeof(LuminousAirDraw) == 72, "LuminousAirDraw must be 72 bytes in C++ and MSL");
+static_assert(sizeof(LuminousAirDraw) == 80, "LuminousAirDraw must be 80 bytes in C++ and MSL");
 
 #endif // LUMINOUS_AIR_SHARED_H

@@ -529,6 +529,13 @@ namespace LuminousMetal
             base.maskSize = simd_make_float2((F32)mask_width, (F32)mask_height);
             base.airTexel = simd_make_float2(1.f / (F32)sum_width, 1.f / (F32)sum_height);
             base.jitter = simd_make_float2(jitter_u, jitter_v);
+            // The tent keeps to its side of an edge where the sum holds light marched to the surface (volumetric
+            // light, beams): measured up to where the volumetric light stops marching, or every distance with beams,
+            // whose range is their own (up to what the sum's half-float alpha holds). The shafts alone do not depend on
+            // the distance: the plain tent (0).
+            base.airFar = beams_half ? 60000.f
+                        : vol_half   ? std::max(std::min(params.volDistance, params.shadowClip.w), 1.f)
+                                     : 0.f;
             // How far from the sun the mask can be above zero, in the frame's heights: its radius, the softening's
             // two taps of reach and a texel for each bilinear read on the way.
             const F32 spread = params.shaftSoftness;
@@ -590,7 +597,8 @@ namespace LuminousMetal
                 sum = temporalSettle(SettledLayer::Air, sum, sum_width, sum_height);
             }
 
-            // Onto the frame: what is drawn at full size, and the half-size sum through the tent.
+            // Onto the frame: what is drawn at full size, and the half-size sum through the tent, kept to its side of an
+            // edge (airFar).
             RenderPassDesc pass;
             pass.native = true;
             pass.name = "luminous air";

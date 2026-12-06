@@ -82,7 +82,7 @@ Hata ayrıntıları: &apos;[_NAME]&apos; adlı bildirim notifications.xml içind
 		<usetemplate name="okbutton" yestext="Tamam"/>
 	</notification>
 	<notification name="BadInstallation">
-		[APP_NAME] güncellenirken bir hata oluştu.  Lütfen Görüntüleyici&apos;nin [https://needfulsl.com/luminous/download.php son sürümünü karşıdan yükleyin].
+		[APP_NAME] güncellenirken bir hata oluştu.  Lütfen Görüntüleyici&apos;nin [https://luminousviewer.com/download.php son sürümünü karşıdan yükleyin].
 		<usetemplate name="okbutton" yestext="Tamam"/>
 	</notification>
 	<notification name="LoginFailedNoNetwork">

@@ -245,6 +245,8 @@ namespace
         caps.textures3D = true;     // MTLTextureType3D
         caps.spatialUpscaler = metalSpatialUpscaler(device); // MetalFX's MTL4FXSpatialScaler
         caps.temporalUpscaler = metalTemporalUpscaler(device, caps.temporalMinScale, caps.temporalMaxScale);
+        caps.rayTracing = device.supportsRaytracing; // compute pipelines that trace rays (MTLDevice.h)
+        caps.rayTracingHardware = caps.rayTracing && [device supportsFamily:MTLGPUFamilyApple9];
         caps.depthClamp = true;              // setDepthClipMode (MTL4RenderCommandEncoder.h:124-127)
         caps.debugLabels = true;
 
@@ -2073,6 +2075,26 @@ void MetalDevice::submitPending()
     // (MTL4CommandBuffer.h:55-66).
     mEncoder.splitPass();
     submit();
+}
+
+MetalDevice::HandOff MetalDevice::sendForHandOff()
+{
+    // submitPending's split, then the clears of new targets that still wait for the frame's next encoder, so the
+    // other queue reads none as Metal's new memory left it; submit() ends the encoder of copies they may open.
+    mEncoder.splitPass();
+    mEncoder.zeroNewTargets();
+    if (mEncoder.openEncoder())
+    {
+        LL_WARNS("RHI") << "The hand-off to the ray tracer's queue found a native encoder open; nothing was sent"
+                        << LL_ENDL;
+        return {};
+    }
+    submit();
+    // submit() signalled the slot's event with a new serial after the commit, and the signal follows all the GPU work
+    // committed before it (MTL4CommandQueue.h). The serials rise across the slots, so an earlier frame's signal cannot
+    // meet a wait for this one.
+    const Slot& slot = slotOf(mLifecycle.currentFrame());
+    return { slot.event, slot.lastSerial };
 }
 
 IdMTL4ComputeCommandEncoder MetalDevice::openCopies(NSString* label)

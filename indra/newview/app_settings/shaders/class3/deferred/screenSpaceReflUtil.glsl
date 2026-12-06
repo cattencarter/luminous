@@ -48,10 +48,62 @@ float random (vec2 uv)
 // depth were drawn last frame with last frame's jitter, projection_matrix carries this frame's, so the point is
 // moved to where last frame's picture has it. 0 without the jitter (always on OpenGL).
 uniform vec2 luminous_ssr_jitter;
+
+// A render drawn in pieces: a piece sees only itself and its overlap, so what it would mirror often lies outside
+// it and two neighbours mirror different things at their shared edge. Each piece's reflections read the whole
+// view's scene map instead, drawn by the exposure's frame at about the window's size with its own camera.
+// luminous_ssr_piece: the piece's scale and centre in the whole view's NDC (x' = scale (x - centre)), x > 0 only
+// then: 0 (or never set) reads the frame's own map, as before; luminous_ssr_source_res: that map's size, 0 for the
+// frame's own (screen_res). On, the march goes in the exposure frame's view space (luminousSsrInvDelta, from this
+// frame's: with sampled depth of field the eye moves each frame) and projects with that frame's projection
+// (generateProjectedPosition), and a position read from the map comes back with its inverse (luminousSsrPosition);
+// the piece's own pixel is placed on the map for the edge fades with luminousSsrToSource.
+uniform vec4 luminous_ssr_piece;
+uniform vec2 luminous_ssr_source_res;
+uniform mat4 luminous_ssr_source_proj;
+uniform mat4 luminous_ssr_source_inv_proj;
+uniform mat4 luminous_ssr_inv_delta;
+
+mat4 luminousSsrInvDelta()
+{
+    return luminous_ssr_piece.x > 0.0 ? luminous_ssr_inv_delta : inv_modelview_delta;
+}
+
+vec2 luminousSsrToSource(vec2 tc)
+{
+    if (luminous_ssr_piece.x <= 0.0)
+    {
+        return tc;
+    }
+    return ((tc * 2.0 - 1.0) / luminous_ssr_piece.xy + luminous_ssr_piece.zw) * 0.5 + 0.5;
+}
+
+vec2 luminousSsrSourceRes()
+{
+    return luminous_ssr_source_res.x > 0.0 ? luminous_ssr_source_res : screen_res;
+}
+
+// the position of the map's point tc at depth, in the view space the march goes in (getPositionWithDepth's)
+vec4 luminousSsrPosition(vec2 tc, float depth)
+{
+    if (luminous_ssr_piece.x > 0.0)
+    {
+        vec4 pos = luminous_ssr_source_inv_proj * vec4(tc * 2.0 - 1.0, 2.0 * depth - 1.0, 1.0);
+        return vec4(pos.xyz / pos.w, 1.0);
+    }
+    return getPositionWithDepth(tc, depth);
+}
 // </Luminous>
 
 vec2 generateProjectedPosition(vec3 pos)
 {
+    // <Luminous>
+    if (luminous_ssr_piece.x > 0.0)
+    {
+        vec4 clip = luminous_ssr_source_proj * vec4(pos, 1.0);
+        return (clip.xy / clip.w) * 0.5 + 0.5;
+    }
+    // </Luminous>
     vec4 samplePosition = projection_matrix * vec4(pos, 1.f);
     samplePosition.xy = (samplePosition.xy / samplePosition.w + luminous_ssr_jitter) * 0.5 + 0.5; // <Luminous/>
     return samplePosition.xy;
@@ -76,7 +128,7 @@ float getLinearDepth(vec2 tc)
 {
     float depth = texture(sceneDepth, tc).r;
 
-    vec4 pos = getPositionWithDepth(tc, depth);
+    vec4 pos = luminousSsrPosition(tc, depth); // <Luminous/>
 
     return -pos.z;
 }
@@ -85,8 +137,9 @@ bool traceScreenRay(vec3 position, vec3 reflection, out vec4 hitColor, out float
 {
     // transform position and reflection into same coordinate frame as the sceneMap and sceneDepth
     reflection += position;
-    position = (inv_modelview_delta * vec4(position, 1)).xyz;
-    reflection = (inv_modelview_delta * vec4(reflection, 1)).xyz;
+    mat4 to_map = luminousSsrInvDelta(); // <Luminous/>
+    position = (to_map * vec4(position, 1)).xyz;
+    reflection = (to_map * vec4(reflection, 1)).xyz;
     reflection -= position;
 
     depth = -position.z;
@@ -401,7 +454,7 @@ vec3 luminousSsrMarch(vec3 dir, float first, float jitter, inout vec3 hit, out f
             return occluder > 0.0 ? seen : vec3(-1.0);
         }
         float raw = texture(sceneDepth, tc).r;
-        float depth = -getPositionWithDepth(tc, raw).z;
+        float depth = -luminousSsrPosition(tc, raw).z;
         d_depth = abs(hit.z) - depth;
         // The sky is no surface to reflect, whatever the draw distance makes
         // its depth; the probes reflect it.
@@ -457,13 +510,13 @@ vec3 luminousSsrMarch(vec3 dir, float first, float jitter, inout vec3 hit, out f
 // tell.
 float luminousSsrFacing(vec2 tc, vec3 p, vec3 plane)
 {
-    vec2 px = 2.0 / screen_res;
+    vec2 px = 2.0 / luminousSsrSourceRes();
     vec2 tl = tc - vec2(px.x, 0.0), tr = tc + vec2(px.x, 0.0);
     vec2 td = tc - vec2(0.0, px.y), tu = tc + vec2(0.0, px.y);
-    vec3 l = getPositionWithDepth(tl, texture(sceneDepth, tl).r).xyz;
-    vec3 r = getPositionWithDepth(tr, texture(sceneDepth, tr).r).xyz;
-    vec3 d = getPositionWithDepth(td, texture(sceneDepth, td).r).xyz;
-    vec3 u = getPositionWithDepth(tu, texture(sceneDepth, tu).r).xyz;
+    vec3 l = luminousSsrPosition(tl, texture(sceneDepth, tl).r).xyz;
+    vec3 r = luminousSsrPosition(tr, texture(sceneDepth, tr).r).xyz;
+    vec3 d = luminousSsrPosition(td, texture(sceneDepth, td).r).xyz;
+    vec3 u = luminousSsrPosition(tu, texture(sceneDepth, tu).r).xyz;
     vec3 dx = abs(r.z - p.z) < abs(p.z - l.z) ? r - p : p - l;
     vec3 dy = abs(u.z - p.z) < abs(p.z - d.z) ? u - p : p - d;
     vec3 n = cross(dx, dy);
@@ -481,7 +534,7 @@ float luminousTapScreenSpaceReflection(int totalSamples, vec2 tc, vec3 viewPos, 
     float roughness = 1.0 - glossiness;
     vec3 view = normalize(viewPos);
     vec3 normal = normalize(n);
-    vec2 from_centre = abs(tc * 2.0 - 1.0);
+    vec2 from_centre = abs(luminousSsrToSource(tc) * 2.0 - 1.0); // the whole view's edge in a piece
     float edge = 1.0 - smoothstep(0.85, 1.0, max(from_centre.x, from_centre.y));
     if (roughness >= LUMINOUS_SSR_MAX_ROUGHNESS || dot(-view, normal) <= 0.0 || edge <= 0.001)
     {
@@ -490,8 +543,9 @@ float luminousTapScreenSpaceReflection(int totalSamples, vec2 tc, vec3 viewPos, 
     float bias = max(0.01, -viewPos.z * LUMINOUS_SSR_BIAS);
     vec3 biased = viewPos + normal * bias; // just off the surface
     float first = max(LUMINOUS_SSR_MIN_STEP, -viewPos.z * LUMINOUS_SSR_STEP);
-    vec3 start = (inv_modelview_delta * vec4(biased, 1.0)).xyz;
-    vec3 plane = normalize((inv_modelview_delta * vec4(normal, 0.0)).xyz); // the surface's facing, where the march is
+    mat4 to_map = luminousSsrInvDelta();
+    vec3 start = (to_map * vec4(biased, 1.0)).xyz;
+    vec3 plane = normalize((to_map * vec4(normal, 0.0)).xyz); // the surface's facing, where the march is
     if (-start.z > LUMINOUS_SSR_FAR)
     {
         return 0.0;
@@ -502,7 +556,8 @@ float luminousTapScreenSpaceReflection(int totalSamples, vec2 tc, vec3 viewPos, 
     // each halving of a live view rendered smaller, so that a glossy blur
     // covers the same share of the picture.
     float live_scale = luminous_ssr_scale > 0.0 ? luminous_ssr_scale : 1.0;
-    float max_mip = floor(log2(max(screen_res.x, screen_res.y) / live_scale));
+    vec2 source_res = luminousSsrSourceRes();
+    float max_mip = floor(log2(max(source_res.x, source_res.y) / live_scale));
     float mip_bias = log2(live_scale);
     vec3 colour = vec3(0.0);
     float fade = 0.0;
@@ -524,7 +579,7 @@ float luminousTapScreenSpaceReflection(int totalSamples, vec2 tc, vec3 viewPos, 
             vec3 h = normalize(sin(theta) * cos(phi) * t + sin(theta) * sin(phi) * b + cos(theta) * mirror);
             dir = normalize(reflect(-mirror, h));
         }
-        vec3 target = (inv_modelview_delta * vec4(viewPos + dir, 1.0)).xyz;
+        vec3 target = (to_map * vec4(viewPos + dir, 1.0)).xyz;
         vec3 ray = normalize(target - start);
         if (ray.z >= 0.5)
         {
@@ -544,7 +599,7 @@ float luminousTapScreenSpaceReflection(int totalSamples, vec2 tc, vec3 viewPos, 
         // further out -- a dark band where the sea meets the sky -- so such a
         // hit is refused. What stands on the surface, as a pier's foot in the
         // water, faces another way and is kept to its very edge.
-        vec3 surface = getPositionWithDepth(found.xy, texture(sceneDepth, found.xy).r).xyz;
+        vec3 surface = luminousSsrPosition(found.xy, texture(sceneDepth, found.xy).r).xyz;
         if (dot(surface - start, plane) + bias < 0.02 + 0.004 * found.z && luminousSsrFacing(found.xy, surface, plane) > 0.8)
         {
             continue;
@@ -594,7 +649,7 @@ collectedColor = vec4(1, 0, 1, 1);
     float c = (uv2.x + uv2.y) * 0.125;
     float jitter = mod( c, 1.0);
 
-    vec2 screenpos = 1 - abs(tc * 2 - 1);
+    vec2 screenpos = 1 - abs(luminousSsrToSource(tc) * 2 - 1); // <Luminous/> the whole view's edge in a piece
     float vignette = clamp((abs(screenpos.x) * abs(screenpos.y)) * 16,0, 1);
     vignette *= clamp((dot(normalize(viewPos), n) * 0.5 + 0.5) * 5.5 - 0.8, 0, 1);
 
