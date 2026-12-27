@@ -62,11 +62,9 @@
 #include "llrhimetal.h" // [Viewer Lab] LL_RHI_METAL, setMetalTranslator
 #if LL_RHI_METAL
 #include "llrhimsl.h"       // [Viewer Lab] MSL::DiskCache's translate, registered on the Metal path only
-#include "llwindowmacosx.h" // [Viewer Lab] the CGL query
-#include "llsdserialize.h"  // [Viewer Lab] the CGL store
-#include "llsdutil.h"       // [Viewer Lab] llsd_equals for the store's key
+#include "llwindowmacosx.h" // [Viewer Lab] makeViewLayer
 #include <dlfcn.h>          // [Viewer Lab] dlsym for the raw-GL trap of test runs
-#include <mach-o/loader.h>  // [Viewer Lab] the executable's LC_UUID for the store's key
+#include <mach-o/loader.h>  // [Viewer Lab] the executable's LC_UUID for the Metal shader cache's key
 #include <uuid/uuid.h>
 #endif
 
@@ -1989,20 +1987,14 @@ std::string LLViewerWindow::translateString(const char* tag,
 namespace
 {
 #if LL_RHI_METAL
-    // [Viewer Lab] The CGL store: GL's values from the CGL query, kept in the user settings folder (which
-    // LL's own viewer shares and never reads this file from) under a key of the store's format, the viewer build, the
-    // macOS version and build, the Mac's memory and the Metal device's name, so the query runs only at the first Metal
-    // start after a new viewer build, macOS, memory size or GPU.
-    const char* const GL_STORE_FILE = "metal_gl_query.xml";
-
     // [Viewer Lab] The Metal translator's disk cache hits and misses, counted on the threads that translate
     // and logged when the device goes.
     std::atomic<U32> sMetalShaderCacheHits{ 0 };
     std::atomic<U32> sMetalShaderCacheMisses{ 0 };
 
-    /// The viewer build for the store's key: the channel and version, and the executable's LC_UUID, which the linker
-    /// derives from the binary's content, so a build with other code queries once even when its version has not moved
-    /// (the version's build number is set when the build is configured).
+    /// The viewer build for the Metal shader cache's key: the channel and version, and the executable's LC_UUID, which
+    /// the linker derives from the binary's content, so a build with other code has its own cache generation even when
+    /// its version has not moved (the version's build number is set when the build is configured).
     std::string viewer_build_identity()
     {
         std::string identity = LLVersionInfo::instance().getChannelAndVersion();
@@ -2031,56 +2023,6 @@ namespace
         return identity;
     }
 
-    /// Sets gGLManager from the store when its key is this Mac's; false (and nothing set) otherwise.
-    bool use_stored_gl_values(const std::string& path, const LLSD& key)
-    {
-        if (!LLFile::isfile(path))
-        {
-            return false;
-        }
-        LLSD         stored;
-        llifstream   file(path.c_str(), std::ios::in | std::ios::binary);
-        const S32    parsed = file.is_open() ? LLSDSerialize::fromXML(stored, file) : LLSDParser::PARSE_FAILURE;
-        if (parsed == LLSDParser::PARSE_FAILURE || !stored.isMap())
-        {
-            LL_WARNS("RHI") << "The stored GL values in " << path << " could not be read; CGL query" << LL_ENDL;
-            return false;
-        }
-        if (!llsd_equals(stored["key"], key))
-        {
-            LL_INFOS("RHI") << "The stored GL values are for another viewer build, macOS, memory size or GPU (" << stored["key"]
-                            << "); CGL query" << LL_ENDL;
-            return false;
-        }
-        if (!gGLManager.fromStoredLLSD(stored["values"]))
-        {
-            LL_WARNS("RHI") << "The stored GL values in " << path << " are incomplete; CGL query" << LL_ENDL;
-            return false;
-        }
-        LL_INFOS("RHI") << "stored GL values used (" << path << ")" << LL_ENDL;
-        return true;
-    }
-
-    /// Writes the query's values with the key; a failure only costs the next start a query.
-    void store_gl_values(const std::string& path, const LLSD& key)
-    {
-        LLSD stored = LLSD::emptyMap();
-        stored["key"] = key;
-        stored["values"] = gGLManager.toStoredLLSD();
-        llofstream file(path.c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
-        if (file.is_open())
-        {
-            LLSDSerialize::toPrettyXML(stored, file);
-            file.close();
-        }
-        if (!file.good())
-        {
-            LL_WARNS("RHI") << "The GL values could not be stored in " << path << LL_ENDL;
-            return;
-        }
-        LL_INFOS("RHI") << "GL values stored in " << path << LL_ENDL;
-    }
-
     /// [Viewer Lab] MetalFrameCapture: a non-empty value asks the Metal device to capture the frame after
     /// the one it is recording, and the setting goes back to "" unsaved, so nothing keeps the path and the same path can
     /// be asked for again; the empty value of that reset is ignored. Not the device's next frame: the device's first
@@ -2099,102 +2041,83 @@ namespace
     }
 #endif
 
-    // [Viewer Lab] The viewer's render interface device on the window's GL context, made
-    // right after the window; on GL the device has the window make its context when the window has
-    // not made it yet. A failure stops the viewer as a failed gGL.init does, unless the
-    // window has shown its own failure dialog and closed itself: then the viewer ends as it does
-    // for a window that could not be created.
+    // [Viewer Lab] The viewer's render interface device, made right after the window. A failure stops the viewer as a
+    // failed gGL.init does, unless the window has shown its own failure dialog and closed itself: then the viewer ends as it
+    // does for a window that could not be created.
     void create_viewer_device(LLWindow* window)
     {
         LL::RHI::DeviceCreateInfo info;
-        info.backend.type = LL::RHI::viewerBackend();
 #if LL_RHI_METAL
-        // [Viewer Lab] Before the Metal device: GL's values from the CGL store when its key is
-        // this Mac's, with no CGL call at all, else from a CGL query on a temporary context, released before the
-        // device exists, and then stored; then the raw-GL trap of test runs; then the translator the Metal backend's
+        // [Viewer Lab] Before the Metal device: the raw-GL trap of test runs; then the translator the Metal backend's
         // programs need, here and nowhere else in the viewer (test.sh checks it); then the view's layer, so getSize
-        // already follows its scale. The GL path runs none of it.
-        const bool      metal      = info.backend.type == LL::RHI::BackendType::Metal;
-        LLWindowMacOSX* mac_window = metal ? dynamic_cast<LLWindowMacOSX*>(window) : nullptr;
-        bool            capture_asked = false; // [Viewer Lab] MetalFrameCapture had a value before the Metal device
-        if (metal)
+        // already follows its scale. LLGLManager's values come from the device once it exists (initFromDevice).
+        LLWindowMacOSX* mac_window = dynamic_cast<LLWindowMacOSX*>(window);
+        if (!mac_window)
         {
-            if (!mac_window)
-            {
-                LL_ERRS("RHI") << "The Metal backend needs the macOS window" << LL_ENDL;
-            }
-            const std::string store = gDirUtilp->getExpandedFilename(LL_PATH_USER_SETTINGS, GL_STORE_FILE);
-            const LLSD        key   = LLGLManager::storeKey(viewer_build_identity(), gMetalGPUName);
-            if (!use_stored_gl_values(store, key))
-            {
-                mac_window->queryGLManager();
-                store_gl_values(store, key);
-            }
-            // [Viewer Lab] The raw-GL trap: test runs insert libll_gl_trap.dylib (tests/gltrap) with
-            // DYLD_INSERT_LIBRARIES, and from here on any gl* or CGL call in the process aborts it. Armed as soon as
-            // GL's values exist, so the CGL query never meets it and the trap now covers the layer, getSize and the
-            // surface's creation; the GL fallback below disarms it first. Without the library
-            // dlsym finds nothing and nothing happens.
-            if (auto arm_trap = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "ll_gl_trap_arm")))
-            {
-                arm_trap();
-                LL_INFOS("RHI") << "raw GL trap armed" << LL_ENDL;
-            }
-            // [Viewer Lab] Through the disk cache: translations that succeeded are kept in the
-            // cache folder's metal_shader_cache, keyed by the units' files, sources and classes, the tools' versions,
-            // and this Mac's Metal GPU and viewer build (no stale translation from an earlier developer build whose
-            // TRANSLATION_VERSION was not raised); the GPU workarounds are defines in the source text. The cache is
-            // a folder of its own, one generation (GPU and build) inside it, the other generations' folders
-            // removed when the cache is made; Clear Cache removes it (LLAppViewer::purgeCache), and GL's purges of its
-            // shader_cache (the version purge, the mirror hack #3331) do not reach it. Both made here on the main thread
-            // and never destroyed, so no order of static destruction can matter to the translator; the pool's threads
-            // stop in ~MetalDevice (shutdownGL), and fastQuit's _exit runs no destructor.
-            static const std::string& capabilities = *new std::string(gMetalGPUName + " / " + viewer_build_identity());
-            static const auto* const cache = new LL::RHI::MSL::DiskCache(
-                gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "metal_shader_cache"), capabilities);
-            LL::RHI::setMetalTranslator(
-                [](const LL::RHI::MSL::Program& program, const LL::RHI::MSL::Options& options)
-                {
-                    bool hit = false;
-                    LL::RHI::MSL::Result result = cache->translate(program, options, capabilities, &hit);
-                    (hit ? sMetalShaderCacheHits : sMetalShaderCacheMisses).fetch_add(1, std::memory_order_relaxed);
-                    return result;
-                });
-            LL_INFOS("RHI") << "Metal translator registered" << LL_ENDL;
-            // [Viewer Lab] MetalFrameCapture, read on the Metal path only: a value from --set is asked for
-            // before the device; later values come through the setting's signal once the device exists.
-            LLControlVariable* capture = gSavedSettings.getControl("MetalFrameCapture");
-            capture_asked              = !capture->getValue().asString().empty();
-            apply_metal_frame_capture(capture, capture->getValue());
-            mac_window->makeViewLayer();
+            LL_ERRS("RHI") << "The Metal backend needs the macOS window" << LL_ENDL;
         }
+        // [Viewer Lab] The raw-GL trap: test runs insert libll_gl_trap.dylib (tests/gltrap) with
+        // DYLD_INSERT_LIBRARIES, and from here on any gl* or CGL call in the process aborts it. Armed first on the
+        // Metal path, so it covers the layer, getSize, the device and its surface, and everything after them.
+        // Without the library dlsym finds nothing and nothing happens.
+        if (auto arm_trap = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "ll_gl_trap_arm")))
+        {
+            arm_trap();
+            LL_INFOS("RHI") << "raw GL trap armed" << LL_ENDL;
+        }
+        // [Viewer Lab] Through the disk cache: translations that succeeded are kept in the
+        // cache folder's metal_shader_cache, keyed by the units' files, sources and classes, the tools' versions,
+        // and this Mac's Metal GPU and viewer build (no stale translation from an earlier developer build whose
+        // TRANSLATION_VERSION was not raised); the GPU workarounds are defines in the source text. The cache is
+        // a folder of its own, one generation (GPU and build) inside it, the other generations' folders
+        // removed when the cache is made; Clear Cache removes it (LLAppViewer::purgeCache), and GL's purges of its
+        // shader_cache (the version purge, the mirror hack #3331) do not reach it. Both made here on the main thread
+        // and never destroyed, so no order of static destruction can matter to the translator; the pool's threads
+        // stop in ~MetalDevice (shutdownGL), and fastQuit's _exit runs no destructor.
+        static const std::string& capabilities = *new std::string(gMetalGPUName + " / " + viewer_build_identity());
+        static const auto* const cache = new LL::RHI::MSL::DiskCache(
+            gDirUtilp->getExpandedFilename(LL_PATH_CACHE, "metal_shader_cache"), capabilities);
+        LL::RHI::setMetalTranslator(
+            [](const LL::RHI::MSL::Program& program, const LL::RHI::MSL::Options& options)
+            {
+                bool hit = false;
+                LL::RHI::MSL::Result result = cache->translate(program, options, capabilities, &hit);
+                (hit ? sMetalShaderCacheHits : sMetalShaderCacheMisses).fetch_add(1, std::memory_order_relaxed);
+                return result;
+            });
+        LL_INFOS("RHI") << "Metal translator registered" << LL_ENDL;
+        // [Viewer Lab] MetalFrameCapture, read on the Metal path only: a value from --set is asked for
+        // before the device; later values come through the setting's signal once the device exists.
+        LLControlVariable* capture = gSavedSettings.getControl("MetalFrameCapture");
+        apply_metal_frame_capture(capture, capture->getValue());
+        mac_window->makeViewLayer();
 #endif
         LLCoordWindow size;
         window->getSize(&size);
-        info.window.window = window->getNativeView(); // [Viewer Lab] the view for the Metal surface; GL ignores it
+        info.window.window = window->getNativeView(); // [Viewer Lab] the view for the Metal surface
         info.width = U32(llmax(size.mX, 0));
         info.height = U32(llmax(size.mY, 0));
         LL::RHI::Device* device = LL::RHI::createViewerDevice(info);
 #if LL_RHI_METAL
-        if (metal && device && gMetalUIDev && gSavedSettings.getU32("RenderMetalUIDevInjectRefusal") == 2)
+        const bool injected = gMetalUIDev && gSavedSettings.getU32("RenderMetalUIDevInjectRefusal") == 2;
+        if (device && injected)
         {
             // [Viewer Lab] Test only: the Metal device fails after the window, once it has existed, so the
-            // surface's teardown on the layer runs before the GL fallback.
+            // surface's teardown on the layer runs before the viewer stops.
             LL::RHI::releaseViewerDevice();
             device = nullptr;
         }
-        if (metal && device && !gMetalUIDev && LL::RHI::metalTestFault() == "device-after-window")
+        if (device && !gMetalUIDev && LL::RHI::metalTestFault() == "device-after-window")
         {
             // [Viewer Lab] Test runs only: the same failure after the window in a normal start.
             LL::RHI::releaseViewerDevice();
             device = nullptr;
         }
-        const bool metal_device = metal && device;
-        if (metal_device)
+        if (device)
         {
-            // [Viewer Lab] The render context exists with the query's values, and the surface follows RenderVSyncEnable
-            // (<Luminous> its presents' pacing; the layer stays display synced).
-            gGLManager.initForDevice(device->capabilities());
+            // [Viewer Lab] The render context exists with the device's values (<Luminous/> initFromDevice), and the
+            // surface follows RenderVSyncEnable (<Luminous> its presents' pacing; the layer stays display synced).
+            gGLManager.initFromDevice(device->capabilities());
             if (LL::RHI::Surface* surface = device->surface())
             {
                 surface->setVSync(gSavedSettings.getBOOL("RenderVSyncEnable"));
@@ -2208,39 +2131,12 @@ namespace
                 ->connect([](LLControlVariable* control, const LLSD& value, const LLSD&)
                           { apply_metal_frame_capture(control, value); });
         }
-        else if (metal && !gMetalUIDev)
+        else
         {
-            // [Viewer Lab] A normal start: the dialog, and the viewer closes;
-            // MetalSessionOpen stays set, so the next start is GL with the notice. Only the dev mode below falls back to
-            // GL in the same process (its injected failure tests it).
+            // [Viewer Lab] The dialog, and the viewer closes; the failure is recorded, so the next start is a safe
+            // start (stop_for_metal_device_failure). The Metal UI dev mode's injected failure only logs the dialog.
             LL_WARNS("RHI") << "Render backend: the Metal device failed after the window" << LL_ENDL;
-            stop_for_metal_device_failure("MetalCouldNotStart");
-        }
-        else if (metal)
-        {
-            // [Viewer Lab] GL's device makes GL calls, so the raw-GL trap goes off first; without the
-            // library nothing happens.
-            if (auto disarm_trap = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "ll_gl_trap_disarm")))
-            {
-                disarm_trap();
-                LL_INFOS("RHI") << "raw GL trap disarmed: GL fallback" << LL_ENDL;
-            }
-            // [Viewer Lab] The dev mode only: GL on the same view (the world stays off): mInited is
-            // false after the query, so the GL device has the window make its context, whose setView: replaces the
-            // CAMetalLayer; the view's Metal code then goes inert. A GL failure after that ends below, as on GL.
-            LL_WARNS("RHI") << "Metal UI dev mode: the Metal device failed after the window; GL" << LL_ENDL;
-            if (capture_asked)
-            {
-                LL::RHI::setMetalFrameCapture(""); // [Viewer Lab] no Metal device takes the request now
-            }
-            LL::RHI::setViewerBackend(LL::RHI::BackendType::GL);
-            info.backend.type = LL::RHI::BackendType::GL;
-            device            = LL::RHI::createViewerDevice(info);
-        }
-        if (gMetalUIDev && !metal_device && (capture_asked || !gSavedSettings.getString("MetalFrameCapture").empty()))
-        {
-            // [Viewer Lab] The dev mode on GL (injected refusal or fallback); a normal GL start never gets here.
-            LL_INFOS("RHI") << "frame capture needs the Metal backend" << LL_ENDL;
+            stop_for_metal_device_failure("MetalCouldNotStart", injected);
         }
 #endif
         if (!device)
@@ -2457,11 +2353,31 @@ LLViewerWindow::LLViewerWindow(const Params& p)
     }
 
     // If we crashed while initializng GL stuff last time, disable certain features
-    if (gSavedSettings.getBOOL("RenderInitError"))
+    // [Viewer Lab] A safe start too (gMetalSafeStart), whose own notice STATE_FIRST shows instead. A safe start alone
+    // (RenderInitError not set) keeps the picture's look: level 0 sets these settings, which no graphics preset holds
+    // (LLPresetsManager's photo settings) and which add no load. Vintage mode, which level 0 also sets, stays: it
+    // switches HDR and the emissive buffer off; photo mode, when on, switches them on again at the next start
+    // (settings_force_photo_mode_hdr).
+    if (gSavedSettings.getBOOL("RenderInitError") || gMetalSafeStart)
     {
-        mInitAlert = "DisplaySettingsNoShaders";
+        if (!gMetalSafeStart)
+        {
+            mInitAlert = "DisplaySettingsNoShaders";
+        }
+        LLSD look = LLSD::emptyMap();
+        if (gMetalSafeStart && !gSavedSettings.getBOOL("RenderInitError"))
+        {
+            for (const char* name : { "RenderCASSharpness", "RenderExposure", "RenderTonemapMix", "RenderTonemapType" })
+            {
+                look[name] = gSavedSettings.getControl(name)->getValue();
+            }
+        }
         LLFeatureManager::getInstance()->setGraphicsLevel(0, false);
         gSavedSettings.setU32("RenderQualityPerformance", 0);
+        for (LLSD::map_const_iterator it = look.beginMap(); it != look.endMap(); ++it)
+        {
+            gSavedSettings.getControl(it->first)->setValue(it->second);
+        }
     }
 
     // [Viewer Lab] On Metal no saved or default setting above the feature table's
@@ -2478,7 +2394,7 @@ LLViewerWindow::LLViewerWindow(const Params& p)
     upload_settings.renderGLMedia    = gSavedSettings.getBOOL("RenderGLMultiThreadedMedia");
     upload_settings.metalTextures    = gSavedSettings.getBOOL("MetalMultiThreadedTextures");
     upload_settings.metalMedia       = gSavedSettings.getBOOL("MetalMultiThreadedMedia");
-    const LL::RHI::UploadThreads upload_threads = LL::RHI::uploadThreads(LL::RHI::viewerBackend(), upload_settings);
+    const LL::RHI::UploadThreads upload_threads = LL::RHI::uploadThreads(upload_settings);
     LLImageGL::initClass(mWindow, LLViewerTexture::MAX_GL_IMAGE_CATEGORY, false, upload_threads.textures, upload_threads.media);
     gTextureList.init();
     LLViewerTextureManager::init() ;
@@ -3141,7 +3057,7 @@ void LLViewerWindow::shutdownGL()
     LL_INFOS() << "LLVertexBuffer cleaned." << LL_ENDL ;
 
     // [Viewer Lab] The render interface's device goes last, after every facade object and while
-    // the window's GL context still exists.
+    // the window still exists.
 #if LL_RHI_METAL
     if (const U32 translations = sMetalShaderCacheHits.load() + sMetalShaderCacheMisses.load())
     {
@@ -7699,11 +7615,11 @@ void LLViewerWindow::stopGL()
     {
         LL_INFOS() << "Shutting down GL..." << LL_ENDL;
 
-        // [Viewer Lab] The render interface's device lives as long as the window's GL context,
-        // which neither stopGL nor restoreGL destroys; only shutdownGL releases it. A path
-        // that destroys the context in between must release the device before that and
-        // create it again afterwards, in the constructor's order. The GPU finishes the device's
-        // work here, before the facades destroy their GL objects.
+        // [Viewer Lab] The render interface's device lives as long as the window, which neither
+        // stopGL nor restoreGL destroys; only shutdownGL releases the device. A path that
+        // destroys the window in between must release the device before that and create it
+        // again afterwards, in the constructor's order. The GPU finishes the device's work
+        // here, before the facades destroy their objects.
         if (LL::RHI::Device* device = LL::RHI::viewerDevice())
         {
             device->submitAndWait();
@@ -7781,11 +7697,11 @@ void LLViewerWindow::restoreGL(const std::string& progress_message)
         LL_INFOS() << "Restoring GL..." << LL_ENDL;
         gGLManager.mIsDisabled = false;
 
-        // [Viewer Lab] The render interface's device lives as long as the window's GL context,
-        // which neither stopGL nor restoreGL destroys; only shutdownGL releases it. A path
-        // that destroys the context in between must release the device before that and
-        // create it again afterwards, in the constructor's order. Its surface takes the window's
-        // size again.
+        // [Viewer Lab] The render interface's device lives as long as the window, which neither
+        // stopGL nor restoreGL destroys; only shutdownGL releases the device. A path that
+        // destroys the window in between must release the device before that and create it
+        // again afterwards, in the constructor's order. Its surface takes the window's size
+        // again.
         if (LL::RHI::Device* device = LL::RHI::viewerDevice(); device && device->surface())
         {
             device->surface()->resize(U32(llmax(getWindowWidthRaw(), 0)), U32(llmax(getWindowHeightRaw(), 0)));

@@ -85,9 +85,11 @@ bool metalDebug();
 
 /// Test runs only: LL_METAL_TEST_FAULT while the debug setting is on (the launchers' LL_METAL_DEBUG=1),
 /// else empty. "access-revoked@N": frame N's commit feedback reports MTL4CommandQueueErrorAccessRevoked; "frame-hang@N":
-/// frame N's commit waits for an event nothing signals, so the GPU never finishes it; both read by a Metal device when
-/// it is made. "device-after-window" is the viewer's: its Metal device fails after the window in a normal start. In
-/// llrhimetaldevice-objc.mm.
+/// frame N's commit waits for an event nothing signals, so the GPU never finishes it; "crash@N": frame N's commit
+/// writes through a null pointer in the viewer's own code; "crash-in-handler@N": the same write inside a completion
+/// handler that Metal calls; "metal-abort@N": frame N's commit asks Metal for a texture of no size, which Metal's
+/// validation stops with an assertion inside Metal's code; all five read by a Metal device when it is made. "device-after-window" is the viewer's: its Metal device fails after the window in a normal start.
+/// In llrhimetaldevice-objc.mm.
 std::string metalTestFault();
 
 /// [Viewer Lab] The main thread writes the failure lines the Metal device's threads hold (GPU errors, the

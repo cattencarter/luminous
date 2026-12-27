@@ -238,31 +238,6 @@ LLGLSLShader            gCASProgram;
 LLGLSLShader            gCASLegacyGammaProgram;
 LLGLSLShader            gDeferredPostNoDoFProgram;
 LLGLSLShader            gDeferredPostNoDoFNoiseProgram;
-LLGLSLShader            gLuminousVolumetricLightProgram; // <Luminous/> Photo mode
-LLGLSLShader            gLuminousSunShaftMaskProgram;    // <Luminous/> Photo mode
-LLGLSLShader            gLuminousSunShaftsProgram;       // <Luminous/> Photo mode
-LLGLSLShader            gLuminousSunShaftBlurProgram;    // <Luminous/> Photo mode
-LLGLSLShader            gLuminousProjectorBeamsProgram;  // <Luminous/> Photo mode
-LLGLSLShader            gLuminousVignetteProgram;        // <Luminous/> Photo mode
-LLGLSLShader            gLuminousDepthOfFieldProgram;    // <Luminous/> Photo mode
-LLGLSLShader            gLuminousDoFTileProgram;         // <Luminous/> Photo mode
-LLGLSLShader            gLuminousPresentProgram;         // <Luminous/> Photo mode
-LLGLSLShader            gLuminousBloomDownProgram;       // <Luminous/> Photo mode
-LLGLSLShader            gLuminousBloomUpProgram;         // <Luminous/> Photo mode
-LLGLSLShader            gLuminousAirUpProgram;           // <Luminous/> Photo mode: half-size air onto the frame, edges kept
-LLGLSLShader            gLuminousChromaticAberrationProgram; // <Luminous/> Photo mode
-LLGLSLShader            gLuminousClarityProgram;         // <Luminous/> Photo mode
-LLGLSLShader            gLuminousDiffusionProgram;       // <Luminous/> Photo mode
-LLGLSLShader            gLuminousStreakProgram;          // <Luminous/> Photo mode
-LLGLSLShader            gLuminousAverageProgram;         // <Luminous/> renders averaged as light
-LLGLSLShader            gLuminousGTAOProgram;            // <Luminous/> Photo mode: GTAO at half size live
-LLGLSLShader            gLuminousGTAOUpProgram;          // <Luminous/> Photo mode: and upsampled into the light map
-LLGLSLShader            gLuminousFlareBrightProgram;     // <Luminous/> Photo mode
-LLGLSLShader            gLuminousFlareProgram;           // <Luminous/> Photo mode
-LLGLSLShader            gLuminousFlareCompositeProgram;  // <Luminous/> Photo mode
-LLGLSLShader            gLuminousDistortionProgram;      // <Luminous/> Photo mode
-LLGLSLShader            gLuminousGlitchProgram;          // <Luminous/> Photo mode
-LLGLSLShader            gLuminousFrameProgram;           // <Luminous/> Photo mode
 LLGLSLShader            gLuminousMotionProgram;          // <Luminous/> MetalFX temporal's object motion (Metal)
 LLGLSLShader            gLuminousSkinnedMotionProgram;   // <Luminous/> its rigged variant
 LLGLSLShader            gLuminousAvatarMotionProgram;    // <Luminous/> its system avatar variant
@@ -303,20 +278,11 @@ LLGLSLShader            gGLTFPBRMetallicRoughnessProgram;
 
 // <Luminous> Photo mode's alpha sorting in the worn (rigged) variants of the alpha programs (alphaF, pbralphaF,
 // fullbrightF, materialF): a define of the program's own, since the global defines (sGlobalDefines) reach only the
-// shared library files. LUMINOUS_ALPHA_SORT reads gl_PrimitiveID and is built on OpenGL only. On Metal its own
-// variant, LUMINOUS_ALPHA_SORT_HASH, tells layers apart by where the fragment lies instead; it is built only while
-// alpha sorting is on there (LuminousMetal::on; changing LuminousMetalAlphaSort reloads the shaders).
+// shared library files. LUMINOUS_ALPHA_SORT_HASH tells layers apart by where the fragment lies; it is built only while
+// alpha sorting is on (LuminousMetal::on; changing LuminousMetalAlphaSort reloads the shaders).
 static void add_luminous_alpha_sort(LLGLSLShader& shader)
 {
-    if (!LuminousPhotoMode::isOn())
-    {
-        return;
-    }
-    if (LL::RHI::viewerBackend() == LL::RHI::BackendType::GL)
-    {
-        shader.addPermutation("LUMINOUS_ALPHA_SORT", "1");
-    }
-    else if (LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal && LuminousMetal::on(LuminousMetal::Effect::AlphaSort))
+    if (LuminousPhotoMode::isOn() && LuminousMetal::on(LuminousMetal::Effect::AlphaSort))
     {
         shader.addPermutation("LUMINOUS_ALPHA_SORT_HASH", "1");
     }
@@ -348,7 +314,7 @@ static bool make_rigged_variant(LLGLSLShader& shader, LLGLSLShader& riggedShader
 // preset or a shader reload never takes the rebuild from BC5 textures already made, nor gives BC5 to shaders without it.
 static bool luminous_normal_z_rebuild()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal && LLImageGL::sNormalZRebuild;
+    return LLImageGL::sNormalZRebuild;
 }
 
 static void add_luminous_normal_z_rebuild(LLGLSLShader* shader)
@@ -599,11 +565,6 @@ void LLViewerShaderMgr::finalizeShaderList()
     mShaderList.push_back(&gDeferredPostTonemapLegacyGammaCorrectProgram);
     mShaderList.push_back(&gNoPostTonemapLegacyGammaCorrectProgram);
     mShaderList.push_back(&gCASLegacyGammaProgram);
-    // <Luminous> Only shaders on this list are told when the sky changes; any
-    // other is never given the sky's uniforms at all (mUniformsDirty starts
-    // false), and reads haze_density and blue_density as 0.
-    mShaderList.push_back(&gLuminousVolumetricLightProgram);
-    // </Luminous>
     mShaderList.push_back(&gDeferredPostGammaCorrectProgram); // for gamma
     mShaderList.push_back(&gLegacyPostGammaCorrectProgram);
     mShaderList.push_back(&gDeferredDiffuseProgram);
@@ -730,10 +691,10 @@ void LLViewerShaderMgr::setShaders()
     // when using indexed texture rendering, leave some texture units available for shadow and reflection maps
     static LLCachedControl<S32> reserved_texture_units(gSavedSettings, "RenderReservedTextureIndices", 14);
 
-    // [Viewer Lab] On Metal one texture per draw: a batched draw's texture index is a flat value, which Metal takes from
-    // a triangle's first vertex and GL from its last, and Firestorm's batches can give a triangle's vertices different
-    // indices, so on Metal whole triangles drew with another face's texture
-    LLGLSLShader::sIndexedTextureChannels = LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal ? 1 : 4;
+    // [Viewer Lab] One texture per draw: a batched draw's texture index is a flat value, which Metal takes from a
+    // triangle's first vertex, and Firestorm's batches can give a triangle's vertices different indices, so with more
+    // than one whole triangles draw with another face's texture
+    LLGLSLShader::sIndexedTextureChannels = 1;
         //llclamp<S32>(max_texture_index, 1, gGLManager.mNumTextureImageUnits-reserved_texture_units);
 
     reentrance = true;
@@ -1222,15 +1183,11 @@ bool LLViewerShaderMgr::earlierFailed(S32 group)
 }
 
 // [Viewer Lab] On Metal a required shader group that fails, inline in setShaders (own) or later in a settle (late),
-// closes the viewer with the notice, and the next start is GL (stop_for_metal_device_failure). GL keeps its own
-// consequence, so this does nothing there. The optional effects' own decides switch the effect off and fail no group,
-// so they never come here; nor do the programs whose result LL's loaders throw away.
+// closes the viewer with the notice, and the next start is a safe start (stop_for_metal_device_failure). The optional
+// effects' own decides switch the effect off and fail no group, so they never come here; nor do the programs whose
+// result LL's loaders throw away.
 static void stop_on_metal_shader_failure(S32 group, const char* site)
 {
-    if (LL::RHI::viewerBackend() != LL::RHI::BackendType::Metal)
-    {
-        return;
-    }
     static const char* const NAMES[] = { "lighting", "object", "avatar", "environment", "interface", "effect", "windlight",
                                          "water", "deferred" }; // ShaderClass's order, as golden level 2's SHADER_CLASSES
     static_assert(std::size(NAMES) == LLViewerShaderMgr::SHADER_COUNT);
@@ -1782,31 +1739,6 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gLegacyPostGammaCorrectProgram.unload();
         gDeferredPostTonemapProgram.unload();
         gNoPostTonemapProgram.unload();
-        gLuminousVolumetricLightProgram.unload(); // <Luminous/> Photo mode
-        gLuminousSunShaftMaskProgram.unload();    // <Luminous/>
-        gLuminousSunShaftsProgram.unload();       // <Luminous/>
-        gLuminousSunShaftBlurProgram.unload();    // <Luminous/>
-        gLuminousProjectorBeamsProgram.unload();  // <Luminous/>
-        gLuminousVignetteProgram.unload();        // <Luminous/>
-        gLuminousDepthOfFieldProgram.unload();    // <Luminous/>
-        gLuminousDoFTileProgram.unload();         // <Luminous/>
-        gLuminousPresentProgram.unload();         // <Luminous/>
-        gLuminousBloomDownProgram.unload();       // <Luminous/>
-        gLuminousBloomUpProgram.unload();         // <Luminous/>
-        gLuminousAirUpProgram.unload();           // <Luminous/>
-        gLuminousChromaticAberrationProgram.unload(); // <Luminous/>
-        gLuminousClarityProgram.unload();         // <Luminous/>
-        gLuminousDiffusionProgram.unload();       // <Luminous/>
-        gLuminousStreakProgram.unload();          // <Luminous/>
-        gLuminousAverageProgram.unload();         // <Luminous/>
-        gLuminousGTAOProgram.unload();            // <Luminous/>
-        gLuminousGTAOUpProgram.unload();          // <Luminous/>
-        gLuminousFlareBrightProgram.unload();     // <Luminous/>
-        gLuminousFlareProgram.unload();           // <Luminous/>
-        gLuminousFlareCompositeProgram.unload();  // <Luminous/>
-        gLuminousDistortionProgram.unload();      // <Luminous/>
-        gLuminousGlitchProgram.unload();          // <Luminous/>
-        gLuminousFrameProgram.unload();           // <Luminous/>
         gLuminousMotionProgram.unload();          // <Luminous/>
         gLuminousSkinnedMotionProgram.unload();   // <Luminous/>
         gLuminousAvatarMotionProgram.unload();    // <Luminous/>
@@ -3737,344 +3669,6 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         success = gDeferredPostNoDoFNoiseProgram.createShader();
         llassert(success);
     }
-
-    // <Luminous> Photo mode: the same present, scaling a live view rendered
-    // smaller up to the window (Catmull-Rom; LuminousPhotoMode::upscaling).
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::isOn()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousPresentProgram.mName = "Luminous Present Upscale Shader";
-        gLuminousPresentProgram.mFeatures.isDeferred = true;
-        gLuminousPresentProgram.mShaderFiles.clear();
-        gLuminousPresentProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousPresentProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoDoFF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousPresentProgram.clearPermutations();
-        gLuminousPresentProgram.addPermutation("HAS_NOISE", "1");
-        gLuminousPresentProgram.addPermutation("LUMINOUS_UPSCALE", "1");
-        gLuminousPresentProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousPresentProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous present upscale shader failed to build; the live view scales up bilinearly" << LL_ENDL;
-        }
-    }
-    // </Luminous>
-
-    // <Luminous> Photo mode: volumetric light. Built only while it is wanted,
-    // so with it off nothing is compiled for it. isDeferred brings
-    // getPosition and the atmospherics it takes the sunlight from. Its
-    // shadow lookups are its own, behind SUN_SHADOW and SPOT_SHADOW -- which
-    // setShaders defines only for the shared shader objects it loads itself, not
-    // for a program's own files. So each program asks for them here, as
-    // Linden's do with HAS_SUN_SHADOW; without that, photo mode's shaders would
-    // see no shadows at all.
-    const S32 luminous_shadow_detail = gSavedSettings.getS32("RenderShadowDetail");
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::volumetricLight()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousVolumetricLightProgram.mName = "Luminous Volumetric Light Shader";
-        gLuminousVolumetricLightProgram.mFeatures.isDeferred = true;
-        gLuminousVolumetricLightProgram.mShaderFiles.clear();
-        gLuminousVolumetricLightProgram.clearPermutations();
-        gLuminousVolumetricLightProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousVolumetricLightProgram.mShaderFiles.push_back(make_pair("deferred/luminousVolumetricLightF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousVolumetricLightProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (luminous_shadow_detail >= 1)
-        {
-            gLuminousVolumetricLightProgram.addPermutation("SUN_SHADOW", "1");
-            if (LuminousPhotoMode::softShadows())
-            {
-                gLuminousVolumetricLightProgram.addPermutation("LUMINOUS_SOFT_SHADOWS", "1");
-            }
-        }
-        // A failure here costs the effect, not the viewer: the pass is
-        // skipped while the program is incomplete.
-        if (!gLuminousVolumetricLightProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous volumetric light shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-    }
-
-    // Photo mode: GTAO at half size for the live view (low quality live),
-    // then upsampled into the light map. hasAmbientOcclusion links
-    // aoUtil.glsl, whose luminousGTAO it calls; isDeferred for getPosition
-    // and getNorm. Without them the sun pass draws GTAO itself.
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::ambientOcclusion()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousGTAOProgram.mName = "Luminous GTAO Half Shader";
-        gLuminousGTAOProgram.mFeatures.isDeferred = true;
-        gLuminousGTAOProgram.mFeatures.hasAmbientOcclusion = true;
-        gLuminousGTAOProgram.mShaderFiles.clear();
-        gLuminousGTAOProgram.clearPermutations();
-        gLuminousGTAOProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousGTAOProgram.mShaderFiles.push_back(make_pair("deferred/luminousGTAOF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousGTAOProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousGTAOProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous half-size GTAO shader failed to build; the sun pass draws GTAO" << LL_ENDL;
-        }
-
-        gLuminousGTAOUpProgram.mName = "Luminous GTAO Upsample Shader";
-        gLuminousGTAOUpProgram.mShaderFiles.clear();
-        gLuminousGTAOUpProgram.clearPermutations();
-        gLuminousGTAOUpProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousGTAOUpProgram.mShaderFiles.push_back(make_pair("deferred/luminousGTAOUpF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousGTAOUpProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousGTAOUpProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous GTAO upsample shader failed to build; the sun pass draws GTAO" << LL_ENDL;
-        }
-    }
-
-    // Photo mode: projector beams. isDeferred for getPosition; the spot
-    // shadow lookup is its own, against SPOT_SHADOW, asked for above.
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::projectorBeams()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousProjectorBeamsProgram.mName = "Luminous Projector Beams Shader";
-        gLuminousProjectorBeamsProgram.mFeatures.isDeferred = true;
-        gLuminousProjectorBeamsProgram.mShaderFiles.clear();
-        gLuminousProjectorBeamsProgram.clearPermutations();
-        gLuminousProjectorBeamsProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousProjectorBeamsProgram.mShaderFiles.push_back(make_pair("deferred/luminousProjectorBeamsF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousProjectorBeamsProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (luminous_shadow_detail >= 2)
-        {
-            gLuminousProjectorBeamsProgram.addPermutation("SPOT_SHADOW", "1");
-        }
-        if (!gLuminousProjectorBeamsProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous projector beams shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-    }
-
-    // Photo mode: the vignette, a plain full-screen factor.
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::vignette()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousVignetteProgram.mName = "Luminous Vignette Shader";
-        gLuminousVignetteProgram.mShaderFiles.clear();
-        gLuminousVignetteProgram.clearPermutations();
-        gLuminousVignetteProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousVignetteProgram.mShaderFiles.push_back(make_pair("deferred/luminousVignetteF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousVignetteProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousVignetteProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous vignette shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-    }
-
-    // Photo mode: depth of field, a full-screen gather over the output of
-    // Firestorm's own circle-of-confusion pass (gDeferredCoFProgram).
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::depthOfField()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousDepthOfFieldProgram.mName = "Luminous Depth of Field Shader";
-        gLuminousDepthOfFieldProgram.mShaderFiles.clear();
-        gLuminousDepthOfFieldProgram.clearPermutations();
-        gLuminousDepthOfFieldProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousDepthOfFieldProgram.mShaderFiles.push_back(make_pair("deferred/luminousDepthOfFieldF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousDepthOfFieldProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousDepthOfFieldProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous depth of field shader failed to build; Firestorm's blurs instead" << LL_ENDL;
-        }
-
-        // Its tiles: without them the gather still works, looking everywhere.
-        gLuminousDoFTileProgram.mName = "Luminous Depth of Field Tile Shader";
-        gLuminousDoFTileProgram.mShaderFiles.clear();
-        gLuminousDoFTileProgram.clearPermutations();
-        gLuminousDoFTileProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousDoFTileProgram.mShaderFiles.push_back(make_pair("deferred/luminousDoFTileF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousDoFTileProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousDoFTileProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous depth of field tile shader failed to build; the gather looks everywhere" << LL_ENDL;
-        }
-    }
-
-    // Photo mode: bloom's chain of half-size copies down and back up, which
-    // clarity uses too, so built whenever photo mode is on; and clarity.
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::isOn()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousClarityProgram.mName = "Luminous Clarity Shader";
-        gLuminousClarityProgram.mShaderFiles.clear();
-        gLuminousClarityProgram.clearPermutations();
-        gLuminousClarityProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousClarityProgram.mShaderFiles.push_back(make_pair("deferred/luminousClarityF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousClarityProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousClarityProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous clarity shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousDiffusionProgram.mName = "Luminous Diffusion Shader";
-        gLuminousDiffusionProgram.mShaderFiles.clear();
-        gLuminousDiffusionProgram.clearPermutations();
-        gLuminousDiffusionProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousDiffusionProgram.mShaderFiles.push_back(make_pair("deferred/luminousDiffusionF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousDiffusionProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousDiffusionProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous diffusion shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousStreakProgram.mName = "Luminous Streak Shader";
-        gLuminousStreakProgram.mShaderFiles.clear();
-        gLuminousStreakProgram.clearPermutations();
-        gLuminousStreakProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousStreakProgram.mShaderFiles.push_back(make_pair("deferred/luminousStreakF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousStreakProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousStreakProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous streak shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousAverageProgram.mName = "Luminous Average Shader";
-        gLuminousAverageProgram.mShaderFiles.clear();
-        gLuminousAverageProgram.clearPermutations();
-        gLuminousAverageProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousAverageProgram.mShaderFiles.push_back(make_pair("deferred/luminousAverageF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousAverageProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousAverageProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous average shader failed to build; renders average their finished frames" << LL_ENDL;
-        }
-        gLuminousFlareBrightProgram.mName = "Luminous Flare Bright Shader";
-        gLuminousFlareBrightProgram.mShaderFiles.clear();
-        gLuminousFlareBrightProgram.clearPermutations();
-        gLuminousFlareBrightProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousFlareBrightProgram.mShaderFiles.push_back(make_pair("deferred/luminousFlareBrightF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousFlareBrightProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousFlareBrightProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous Flare Bright Shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousFlareProgram.mName = "Luminous Flare Shader";
-        gLuminousFlareProgram.mShaderFiles.clear();
-        gLuminousFlareProgram.clearPermutations();
-        gLuminousFlareProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousFlareProgram.mShaderFiles.push_back(make_pair("deferred/luminousFlareF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousFlareProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousFlareProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous Flare Shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousFlareCompositeProgram.mName = "Luminous Flare Composite Shader";
-        gLuminousFlareCompositeProgram.mShaderFiles.clear();
-        gLuminousFlareCompositeProgram.clearPermutations();
-        gLuminousFlareCompositeProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousFlareCompositeProgram.mShaderFiles.push_back(make_pair("deferred/luminousFlareCompositeF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousFlareCompositeProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousFlareCompositeProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous Flare Composite Shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousDistortionProgram.mName = "Luminous Distortion Shader";
-        gLuminousDistortionProgram.mShaderFiles.clear();
-        gLuminousDistortionProgram.clearPermutations();
-        gLuminousDistortionProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousDistortionProgram.mShaderFiles.push_back(make_pair("deferred/luminousDistortionF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousDistortionProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousDistortionProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous distortion shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousGlitchProgram.mName = "Luminous Glitch Shader";
-        gLuminousGlitchProgram.mShaderFiles.clear();
-        gLuminousGlitchProgram.clearPermutations();
-        gLuminousGlitchProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousGlitchProgram.mShaderFiles.push_back(make_pair("deferred/luminousGlitchF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousGlitchProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousGlitchProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous glitch shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        gLuminousFrameProgram.mName = "Luminous Frame Shader";
-        gLuminousFrameProgram.mShaderFiles.clear();
-        gLuminousFrameProgram.clearPermutations();
-        gLuminousFrameProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousFrameProgram.mShaderFiles.push_back(make_pair("deferred/luminousFrameF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousFrameProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousFrameProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous frame shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-    }
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::isOn()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousBloomDownProgram.mName = "Luminous Bloom Down Shader";
-        gLuminousBloomDownProgram.mShaderFiles.clear();
-        gLuminousBloomDownProgram.clearPermutations();
-        gLuminousBloomDownProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousBloomDownProgram.mShaderFiles.push_back(make_pair("deferred/luminousBloomDownF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousBloomDownProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        gLuminousBloomUpProgram.mName = "Luminous Bloom Up Shader";
-        gLuminousBloomUpProgram.mShaderFiles.clear();
-        gLuminousBloomUpProgram.clearPermutations();
-        gLuminousBloomUpProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousBloomUpProgram.mShaderFiles.push_back(make_pair("deferred/luminousBloomUpF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousBloomUpProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousBloomDownProgram.createShader() || !gLuminousBloomUpProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous bloom shaders failed to build; photo mode continues without it" << LL_ENDL;
-        }
-        // The volumetric light and the beams drawn at half size, added onto the frame through the same tent, kept to
-        // its side of an edge. Without it they are added through bloom's plain tent.
-        gLuminousAirUpProgram.mName = "Luminous Air Up Shader";
-        gLuminousAirUpProgram.mShaderFiles.clear();
-        gLuminousAirUpProgram.clearPermutations();
-        gLuminousAirUpProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousAirUpProgram.mShaderFiles.push_back(make_pair("deferred/luminousAirUpF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousAirUpProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousAirUpProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous air upsample shader failed to build; the half-size air is added through bloom's tent" << LL_ENDL;
-        }
-    }
-
-    // Photo mode: chromatic aberration, a radial spread of the spectrum.
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::chromaticAberration()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousChromaticAberrationProgram.mName = "Luminous Chromatic Aberration Shader";
-        gLuminousChromaticAberrationProgram.mShaderFiles.clear();
-        gLuminousChromaticAberrationProgram.clearPermutations();
-        gLuminousChromaticAberrationProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousChromaticAberrationProgram.mShaderFiles.push_back(make_pair("deferred/luminousChromaticAberrationF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousChromaticAberrationProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-        if (!gLuminousChromaticAberrationProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous chromatic aberration shader failed to build; photo mode continues without it" << LL_ENDL;
-        }
-    }
-
-    // Photo mode: sun shafts, a sky mask and a radial blur of it. Plain
-    // full-screen programs: the mask reads only colour and depth, the blur
-    // only the mask.
-    if (success && LuminousMetal::translatedPasses() && LuminousPhotoMode::sunShafts()) // Luminous's own programs: OpenGL only
-    {
-        gLuminousSunShaftMaskProgram.mName = "Luminous Sun Shaft Mask Shader";
-        gLuminousSunShaftMaskProgram.mShaderFiles.clear();
-        gLuminousSunShaftMaskProgram.clearPermutations();
-        gLuminousSunShaftMaskProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousSunShaftMaskProgram.mShaderFiles.push_back(make_pair("deferred/luminousSunShaftMaskF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousSunShaftMaskProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-
-        gLuminousSunShaftsProgram.mName = "Luminous Sun Shafts Shader";
-        gLuminousSunShaftsProgram.mShaderFiles.clear();
-        gLuminousSunShaftsProgram.clearPermutations();
-        gLuminousSunShaftsProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousSunShaftsProgram.mShaderFiles.push_back(make_pair("deferred/luminousSunShaftsF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousSunShaftsProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-
-        gLuminousSunShaftBlurProgram.mName = "Luminous Sun Shaft Blur Shader";
-        gLuminousSunShaftBlurProgram.mShaderFiles.clear();
-        gLuminousSunShaftBlurProgram.clearPermutations();
-        gLuminousSunShaftBlurProgram.mShaderFiles.push_back(make_pair("deferred/postDeferredNoTCV.glsl", GL_VERTEX_SHADER));
-        gLuminousSunShaftBlurProgram.mShaderFiles.push_back(make_pair("deferred/luminousSunShaftBlurF.glsl", GL_FRAGMENT_SHADER));
-        gLuminousSunShaftBlurProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
-
-        if (!gLuminousSunShaftMaskProgram.createShader() || !gLuminousSunShaftsProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous sun shaft shaders failed to build; photo mode continues without them" << LL_ENDL;
-        }
-        else if (!gLuminousSunShaftBlurProgram.createShader())
-        {
-            LL_WARNS("Shader") << "Luminous sun shaft blur failed to build; the shafts stay sharp" << LL_ENDL;
-        }
-    }
-    // </Luminous>
 
     if (success)
     {

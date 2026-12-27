@@ -34,9 +34,6 @@
 
 extern bool gHiDPISupport;
 
-// [Viewer Lab] setUseMetalLayer:'s value: the views made after it get a CAMetalLayer.
-static BOOL sUseMetalLayer = NO;
-
 #pragma mark local functions
 
 NativeKeyEventData extractKeyDataFromKeyEvent(NSEvent* theEvent)
@@ -116,30 +113,6 @@ attributedStringInfo getSegments(NSAttributedString *str)
 
 @implementation LLOpenGLView
 
-- (unsigned long)getVramSize
-{
-    CGLRendererInfoObj info = 0;
-    GLint vram_megabytes = 0;
-    int num_renderers = 0;
-    CGLError the_err = CGLQueryRendererInfo (CGDisplayIDToOpenGLDisplayMask(kCGDirectMainDisplay), &info, &num_renderers);
-    if(0 == the_err)
-    {
-        // The name, uses, and other platform definitions of gGLManager.mVRAM suggest that this is supposed to be total vram in MB,
-        // rather than, say, just the texture memory. The two exceptions are:
-        // 1. LLAppViewer::getViewerInfo() puts the value in a field labeled "TEXTURE_MEMORY"
-        // 2. For years, this present function used kCGLRPTextureMemoryMegabytes
-        // Now we use kCGLRPVideoMemoryMegabytes to bring it in line with everything else (except thatone label).
-        CGLDescribeRenderer (info, 0, kCGLRPVideoMemoryMegabytes, &vram_megabytes);
-        CGLDestroyRendererInfo (info);
-    }
-    else
-    {
-        vram_megabytes = 256;
-    }
-
-    return (unsigned long)vram_megabytes; // return value is in megabytes.
-}
-
 - (void)viewDidMoveToWindow
 {
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -216,9 +189,6 @@ attributedStringInfo getSegments(NSAttributedString *str)
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    // [Viewer Lab] What NSOpenGLView's dealloc did: clear and release the context, then release the pixel format.
-    [self clearGLContext];
-    [mGLPixelFormat release];
     [super dealloc];
 }
 
@@ -237,12 +207,6 @@ attributedStringInfo getSegments(NSAttributedString *str)
     return [self initWithFrame:[self bounds] withSamples:samples andVsync:vsync];
 }
 
-#if LL_DARWIN
-// For setView and opengl deprecation
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#endif
-
 - (id) initWithFrame:(NSRect)frame withSamples:(NSUInteger)samples andVsync:(BOOL)vsync
 {
     // <FS> Fix some bad refcount code and squash some potential leakiness; by Cinder Roxley
@@ -252,188 +216,10 @@ attributedStringInfo getSegments(NSAttributedString *str)
     [self registerForDraggedTypes:[NSArray arrayWithObject:NSPasteboardTypeURL]];
     //[self initWithFrame:frame]; <FS> Fix some bad refcount code and squash some potential leakiness; by Cinder Roxley
 
-    // [Viewer Lab] The context follows the view when its geometry in the window or its screen changes, as
-    // NSOpenGLView's did.
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(viewGlobalFrameDidChange:) name:NSViewGlobalFrameDidChangeNotification
-                                               object:self];
-
-    // [Viewer Lab] The GL backend makes the view's GL context (createGLContextWithVsync:) when it creates the device.
-
     return self;
 }
 
-// [Viewer Lab] The view's GL context: the pixel format and the context, setPixelFormat:, the retina setting,
-// setOpenGLContext:, setView:, makeCurrentContext and the swap interval, in the order the view's init had them.
-// LLWindowMacOSX::createContext calls it through the bridge's createOpenGLContext when
-// the GL backend creates the device; the Metal backend never does. NO where the init returned nil.
-- (BOOL) createGLContextWithVsync:(BOOL)vsync
-{
-    // Initialize with a default "safe" pixel format that will work with versions dating back to OS X 10.6.
-    // Any specialized pixel formats, i.e. a core profile pixel format, should be initialized through rebuildContextWithFormat.
-    // 10.7 and 10.8 don't really care if we're defining a profile or not.  If we don't explicitly request a core or legacy profile, it'll always assume a legacy profile (for compatibility reasons).
-    NSOpenGLPixelFormatAttribute attrs[] = {
-        NSOpenGLPFANoRecovery,
-        NSOpenGLPFADoubleBuffer,
-        NSOpenGLPFAClosestPolicy,
-        NSOpenGLPFAAccelerated,
-        NSOpenGLPFASampleBuffers, 0,
-        NSOpenGLPFASamples, 0,
-        NSOpenGLPFAStencilSize, 8,
-        NSOpenGLPFADepthSize, 24,
-        NSOpenGLPFAAlphaSize, 8,
-        NSOpenGLPFAColorSize, 24,
-        NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core,
-        0
-    };
-
-    NSOpenGLPixelFormat *pixelFormat = [[[NSOpenGLPixelFormat alloc] initWithAttributes:attrs] autorelease];
-
-    if (pixelFormat == nil)
-    {
-        NSLog(@"Failed to create pixel format!", nil);
-        return NO;
-    }
-
-    // <FS> Fix some bad refcount code and squash some potential leakiness; by Cinder Roxley
-    //NSOpenGLContext *glContext = [[NSOpenGLContext alloc] initWithFormat:pixelFormat shareContext:nil];
-    NSOpenGLContext *glContext = [[[NSOpenGLContext alloc] initWithFormat:pixelFormat shareContext:nil] autorelease];
-    // </FS>
-
-    if (glContext == nil)
-    {
-        NSLog(@"Failed to create OpenGL context!", nil);
-        return NO;
-    }
-
-    [self setPixelFormat:pixelFormat];
-
-    //for retina support
-    [self setWantsBestResolutionOpenGLSurface:gHiDPISupport];
-
-    [self setOpenGLContext:glContext];
-
-    [glContext setView:self];
-
-    [glContext makeCurrentContext];
-
-    if (vsync)
-    {
-        GLint value = 1;
-        [glContext setValues:&value forParameter:NSOpenGLContextParameterSwapInterval];
-    } else {
-        // supress this error after move to Xcode 7:
-        // error: null passed to a callee that requires a non-null argument [-Werror,-Wnonnull]
-        // Tried using ObjC 'nonnull' keyword as per SO article but didn't build
-        GLint swapInterval=0;
-        [glContext setValues:&swapInterval forParameter:NSOpenGLContextParameterSwapInterval];
-    }
-
-    return YES;
-}
-
-- (BOOL) rebuildContext
-{
-    return [self rebuildContextWithFormat:[self pixelFormat]];
-}
-
-- (BOOL) rebuildContextWithFormat:(NSOpenGLPixelFormat *)format
-{
-    NSOpenGLContext *ctx = [self openGLContext];
-
-    [ctx clearDrawable];
-    // <FS> Fix some bad refcount code and squash some potential leakiness; by Cinder Roxley
-    //[ctx initWithFormat:format shareContext:nil];
-    ctx = [[[NSOpenGLContext alloc] initWithFormat:format shareContext:nil] autorelease];
-    // </FS>
-
-    if (ctx == nil)
-    {
-        NSLog(@"Failed to create OpenGL context!", nil);
-        return false;
-    }
-
-    [self setOpenGLContext:ctx];
-    [ctx setView:self];
-    [ctx makeCurrentContext];
-    return true;
-}
-
-// [Viewer Lab] The view's own context storage, which NSOpenGLView kept before LLOpenGLView became an NSView.
-// The accessors, clearGLContext and update do what NSOpenGLView's did; openGLContext never makes a context.
-- (NSOpenGLContext*) openGLContext
-{
-    return mGLContext;
-}
-
-- (void) setOpenGLContext:(NSOpenGLContext*)context
-{
-    if (context != mGLContext)
-    {
-        [self clearGLContext];
-        mGLContext = [context retain];
-        [context setView:self];
-    }
-}
-
-- (NSOpenGLPixelFormat*) pixelFormat
-{
-    return mGLPixelFormat;
-}
-
-- (void) setPixelFormat:(NSOpenGLPixelFormat*)format
-{
-    if (format != mGLPixelFormat)
-    {
-        [mGLPixelFormat release];
-        mGLPixelFormat = [format retain];
-    }
-}
-
-// As NSOpenGLView.h's clearGLContext and update ("moved or resized"): both act on the context only while it is
-// attached to this view.
-- (void) clearGLContext
-{
-    NSOpenGLContext *ctx = mGLContext;
-    if (ctx != nil)
-    {
-        if ([ctx view] == self)
-        {
-            [ctx clearDrawable];
-        }
-        [ctx release];
-        mGLContext = nil;
-    }
-}
-
-- (void) update
-{
-    NSOpenGLContext *ctx = mGLContext;
-    if ([ctx view] == self)
-    {
-        [ctx update];
-    }
-}
-
-#if LL_DARWIN
-#pragma clang diagnostic pop
-#endif
-
-- (CGLContextObj)getCGLContextObj
-{
-    NSOpenGLContext *ctx = [self openGLContext];
-    return (CGLContextObj)[ctx CGLContextObj];
-}
-
-- (CGLPixelFormatObj*)getCGLPixelFormatObj
-{
-    NSOpenGLPixelFormat *fmt = [self pixelFormat];
-    return (CGLPixelFormatObj*)[fmt CGLPixelFormatObj];
-}
-
-// [Viewer Lab] NSOpenGLView's own view behaviour, kept since LLOpenGLView is an NSView: the same opacity,
-// layer and redraw policy; the context updated when the layer is set, after a backing change (deferred, in the
-// common run loop modes) and when the view's geometry changes; empty reshape and prepareOpenGL.
+// [Viewer Lab] The view's opacity, layer and redraw policy: opaque, layer-backed, redrawn during a resize.
 - (BOOL) isOpaque
 {
     return YES;
@@ -452,7 +238,6 @@ attributedStringInfo getSegments(NSAttributedString *str)
 - (void) setLayer:(CALayer *)layer
 {
     [super setLayer:layer];
-    [self update];
     [self updateMetalLayer:"layer"]; // [Viewer Lab] AppKit makes the layer after the view is in its window
 }
 
@@ -460,45 +245,15 @@ attributedStringInfo getSegments(NSAttributedString *str)
 {
     [super viewDidChangeBackingProperties];
     [self updateMetalLayer:"backing"]; // [Viewer Lab]
-    if ([self layer] != nil)
-    {
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
-            [self update];
-        });
-        CFRunLoopWakeUp(CFRunLoopGetMain());
-    }
 }
 
-- (void) reshape
-{
-}
-
-- (void) prepareOpenGL
-{
-}
-
-- (void) viewGlobalFrameDidChange:(NSNotification *)notification
-{
-    [self update];
-}
-
-// [Viewer Lab] The Metal backend's layer on this view. makeBackingLayer is AppKit's hook for a
-// layer-backed view's own layer (NSView.h:237); wantsLayer is YES. The other methods act only while the layer is a
-// CAMetalLayer, not on setUseMetalLayer:'s flag, so they do nothing once GL's setView: has replaced the layer after a
-// fallback. The view sets only the layer's contentsScale and drawableSize, never its device, format or presentation
-// (the Metal surface's).
-+ (void) setUseMetalLayer:(BOOL)use
-{
-    sUseMetalLayer = use;
-}
-
+// [Viewer Lab] The Metal surface's layer on this view. makeBackingLayer is AppKit's hook for a
+// layer-backed view's own layer (NSView.h:237); wantsLayer is YES. The other methods act only once the view has the
+// layer (AppKit makes it after the view is in its window). The view sets only the layer's contentsScale and
+// drawableSize, never its device, format or presentation (the Metal surface's).
 - (CALayer *) makeBackingLayer
 {
-    if (sUseMetalLayer)
-    {
-        return [CAMetalLayer layer];
-    }
-    return [super makeBackingLayer];
+    return [CAMetalLayer layer];
 }
 
 - (BOOL) hasMetalLayer
@@ -506,8 +261,7 @@ attributedStringInfo getSegments(NSAttributedString *str)
     return [[self layer] isKindOfClass:[CAMetalLayer class]];
 }
 
-// s, the Metal layer's scale: the backing scale with RenderHiDPI (the test override's when set, else the window's), else 1, as GL's
-// surface has the backing scale only with setWantsBestResolutionOpenGLSurface:gHiDPISupport (NSOpenGLView.h:40).
+// s, the Metal layer's scale: the backing scale with RenderHiDPI (the test override's when set, else the window's), else 1.
 - (CGFloat) metalBackingScale
 {
     if (!gHiDPISupport)

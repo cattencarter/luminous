@@ -31,7 +31,7 @@ static_assert(sizeof(LuminousRenderParams) == 16, "LuminousRenderParams must be 
 
 /// The read of a frame into the picture: the part of the frame the picture is (the margin's cut, in frame
 /// pixels), cropped to the render's shape and box-filtered to the picture's size, each picture pixel the
-/// average of the frame pixels under it -- as the CPU's reduce() does it for OpenGL.
+/// average of the frame pixels under it.
 struct LuminousRenderResolve
 {
     simd_uint2 cutOrigin;    ///< the cut's lower left in the frame (rows bottom first)

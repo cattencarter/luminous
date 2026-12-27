@@ -28,6 +28,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "lltoolbarview.h"
+#include "luminousai.h"   // <Luminous> the AI assistant's buttons
 
 #include "llappviewer.h"
 #include "llbutton.h"
@@ -396,6 +397,10 @@ bool LLToolBarView::loadToolbars(bool force_default)
             }
         }
     }
+
+    // <Luminous> The AI assistant's buttons, once after each time it is turned on
+    LuminousAI::addToolbarButtonsOnce(*this);
+    // </Luminous>
 
     mToolbarsLoaded = true;
     return true;

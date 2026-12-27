@@ -1,5 +1,5 @@
 // The lens group's parameters, shared by C++ and MSL. LuminousPhotoMode::fillLensParams fills
-// them with what the translated lens passes bind: the bloom chain, clarity, halation, bloom,
+// them for the lens passes: the bloom chain, clarity, halation, bloom,
 // anamorphic streaks, lens flare, chromatic aberration, distortion, glitch and the vignette.
 // The types are <simd/simd.h>'s, which have MSL's sizes and alignment on both sides. After them, the
 // constants of the native passes' own dispatches and draws.

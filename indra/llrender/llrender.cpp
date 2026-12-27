@@ -36,7 +36,7 @@
 #include "lltexture.h"
 #include "llshadermgr.h"
 #include "llrhi.h"
-#include "llrhigl.h" // [Viewer Lab] GLNames
+#include "llrhiglnames.h" // [Viewer Lab] GLNames
 #include "llthread.h" // [Viewer Lab] on_main_thread
 #include "hbxxh.h"
 #include "glm/gtc/type_ptr.hpp"
@@ -139,10 +139,10 @@ static const GLenum sGLBlendFactor[] =
     GL_ZERO // 'BF_UNDEF'
 };
 
-// [Viewer Lab] Whether GL is the backend chosen at startup, as llrendertarget.cpp's.
-static bool gl_is_backend()
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
+    return false;
 }
 
 // [Viewer Lab] The Metal backend's debug setting, which test runs set (LL_METAL_DEBUG=1), so a check there stops with
@@ -455,92 +455,6 @@ static void gl_texture_filter(LLTexUnit::eTextureType type, const LL::RHI::Sampl
     }
 }
 
-// [Viewer Lab] The binding query of each texture type, in sGLTextureType's order, for gl_check_sampling
-static const GLenum sGLTextureBinding[] =
-{
-    GL_TEXTURE_BINDING_2D,
-    GL_TEXTURE_BINDING_RECTANGLE,
-    GL_TEXTURE_BINDING_CUBE_MAP,
-    GL_TEXTURE_BINDING_CUBE_MAP_ARRAY,
-    GL_TEXTURE_BINDING_2D_MULTISAMPLE,
-    GL_TEXTURE_BINDING_3D
-};
-
-// [Viewer Lab] The --debug-gl check of LLTexUnit's bindings (LLTexUnit's tell calls it under gDebugGL):
-// when GL is the backend and the texture is bound for its type on GL's active unit, GL's MIN, MAG and, with the
-// capability, MAX_ANISOTROPY (the filter part, bit 0 of known_parts) and WRAP_S, WRAP_T and, where gl_texture_address
-// sets it, WRAP_R (the address part, bit 1) against toGLSampling(sampling), only for the parts known_parts marks; a
-// difference is one WARN line with the RHI tag. Reads GL state only. True when it compared a part.
-// MAG is compared also with the MAG part alone (bit 2), WRAP_T against addressV and WRAP_R against addressW.
-bool gl_check_sampling(LLTexUnit::eTextureType type, U32 name, const LL::RHI::SamplerDesc& sampling, U8 known_parts)
-{
-    if (!gl_is_backend())
-    {
-        LL_GL_GATED("llrender:gl_check_sampling");
-        return false;
-    }
-    if (name == 0 || type >= LLTexUnit::TT_NONE || type == LLTexUnit::TT_MULTISAMPLE_TEXTURE || (known_parts & 7) == 0)
-    {
-        return false;
-    }
-    GLint bound = 0;
-    glGetIntegerv(sGLTextureBinding[type], &bound);
-    if (GLuint(bound) != name)
-    {
-        return false;
-    }
-    const GLenum target = sGLTextureType[type];
-    const LLTexUnit::GLSampling given = LLTexUnit::toGLSampling(sampling);
-    std::ostringstream differences;
-    auto compare = [&](const char* what, GLenum parameter, GLint expected)
-    {
-        GLint value = 0;
-        glGetTexParameteriv(target, parameter, &value);
-        if (value != expected)
-        {
-            differences << " " << what << " given 0x" << std::hex << expected << ", GL 0x" << value << std::dec << ";";
-        }
-    };
-    if (known_parts & 1)
-    {
-        compare("MIN_FILTER", GL_TEXTURE_MIN_FILTER, given.min);
-    }
-    if (known_parts & (1 | 4))
-    {
-        compare("MAG_FILTER", GL_TEXTURE_MAG_FILTER, given.mag);
-    }
-    if (known_parts & 1)
-    {
-        if (anisotropic_filtering())
-        {
-            GLfloat anisotropy = 0.f;
-            glGetTexParameterfv(target, GL_TEXTURE_MAX_ANISOTROPY, &anisotropy);
-            if (anisotropy != given.anisotropy)
-            {
-                differences << " MAX_ANISOTROPY given " << given.anisotropy << ", GL " << anisotropy << ";";
-            }
-        }
-    }
-    if (known_parts & 2)
-    {
-        compare("WRAP_S", GL_TEXTURE_WRAP_S, given.wrapS);
-        compare("WRAP_T", GL_TEXTURE_WRAP_T, given.wrapT);
-        if (type == LLTexUnit::TT_CUBE_MAP || type == LLTexUnit::TT_CUBE_MAP_ARRAY || type == LLTexUnit::TT_TEXTURE_3D)
-        {
-            compare("WRAP_R", GL_TEXTURE_WRAP_R, given.wrapR);
-        }
-    }
-    const std::string found = differences.str();
-    if (!found.empty())
-    {
-        GLint active = GL_TEXTURE0;
-        glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
-        LL_WARNS("RHI") << "LLTexUnit's sampling of texture " << name << " on unit " << (active - GL_TEXTURE0)
-                        << " differs from GL's:" << found << LL_ENDL;
-    }
-    return true;
-}
-
 // [Viewer Lab] debugTextureUnit's glGetIntegerv(GL_ACTIVE_TEXTURE) as a unit index; the unit's own index when GL is not
 // the backend, so it warns only on GL
 static S32 gl_active_texture_index(S32 own_index)
@@ -790,10 +704,6 @@ LLTexUnit::Told LLTexUnit::tell(LL::RHI::Device* device, LL::RHI::Texture* textu
     if (sTellLog)
     {
         sTellLog->emplace_back(U32(mIndex), texture_id, sampling, knownParts);
-    }
-    if (gDebugGL && texture)
-    {
-        gl_check_sampling(mCurrTexType, gl_name(texture), sampling, knownParts);
     }
     return Told::Sent;
 }
@@ -2360,7 +2270,7 @@ bool LLRender::init(bool needs_vertex_buffer)
     }
     else
     {
-        // [Viewer Lab] The aliased range the startup's GL query found, for smooth lines too
+        // [Viewer Lab] The device's line width range (LLGLManager::initFromDevice), for smooth lines too
         LL_GL_GATED("llrender:LLRender::init");
         mMaxLineWidthAliased = gGLManager.mAliasedLineRange[1];
         mMaxLineWidthSmooth  = gGLManager.mAliasedLineRange[1];
@@ -3014,7 +2924,7 @@ bool LLRender::verifyTexUnitActive(U32 unitToVerify)
 // nothing when GL is not the backend chosen at startup.
 static void drain_gl_errors()
 {
-    if (LL::RHI::viewerBackend() != LL::RHI::BackendType::GL)
+    if (!gl_is_backend())
     {
         return;
     }

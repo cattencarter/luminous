@@ -195,6 +195,15 @@ bool LLFloaterAbout::postBuild()
                                         LLStyle::Params() .color(about_color));
         }
         licenses_file.close();
+#if LL_DARWIN
+        // <Luminous> GLOD's acknowledgment (its license, point 4), and what Luminous changes in the library's file
+        licenses_widget->appendText("\nThis product is derived from the GLOD library, which is available from "
+                                    "http://www.cs.jhu.edu/~graphics/GLOD. Luminous changes two load commands of the "
+                                    "library's file, so the library loads neither OpenGL nor GLUT; GLOD's license and the change are in "
+                                    "licenses.txt.\n",
+                                    false, LLStyle::Params().color(about_color));
+        // </Luminous>
+#endif
     }
     else
     {

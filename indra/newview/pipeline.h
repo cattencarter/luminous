@@ -165,7 +165,7 @@ public:
     void applyFXAA(LLRenderTarget* src, LLRenderTarget* dst);
     void generateSMAABuffers(LLRenderTarget* src);
     void applySMAA(LLRenderTarget* src, LLRenderTarget* dst);
-    void renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool luminous_hdr = false); // <Luminous/> luminous_hdr: photo mode blurs src in place
+    bool renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool luminous_hdr = false); // <Luminous/> luminous_hdr: photo mode blurs src in place; false: dst not written (the blur is drawn after MetalFX temporal's scaler)
     void copyRenderTarget(LLRenderTarget* src, LLRenderTarget* dst);
     void combineGlow(LLRenderTarget* src, LLRenderTarget* dst);
     void visualizeBuffers(LLRenderTarget* src, LLRenderTarget* dst, U32 bufferIndex);

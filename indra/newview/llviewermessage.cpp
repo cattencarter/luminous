@@ -27,6 +27,10 @@
 #include "llviewerprecompiledheaders.h"
 #include "llviewermessage.h"
 
+#include "lumenaictl.h"   // <Lumen>
+#include "lumenaiundo.h"  // <Lumen> a declined offer to the Trash is not the person's undo step
+#include "luminousai.h"   // <Luminous>
+
 // Linden libraries
 #include "llanimationstates.h"
 #include "llaudioengine.h"
@@ -1284,6 +1288,11 @@ public:
         // Use removeObject() rather than removeItem() because at this level,
         // the object could be either an item or a folder.
         LLAppViewer::instance()->addOnIdleCallback(boost::bind(&LLInventoryModel::removeObject, &gInventory, mObjectID));
+        // <Lumen> The viewer's own doing, not a delete of theirs to undo.
+        if (LuminousAI::on() && LumenAIUndo::instanceExists())
+            LumenAIUndo::instance().claimParent(mObjectID,
+                gInventory.findCategoryUUIDForType(LLFolderType::FT_TRASH));
+        // </Lumen>
         gInventory.removeObserver(this);
         delete this;
     }
@@ -1428,6 +1437,15 @@ void open_inventory_offer(const uuid_vec_t& objects, const std::string& from_nam
         }
 
         const LLAssetType::EType asset_type = obj->getActualType();
+
+        // <Lumen> A notecard this endpoint is still filling in must not be
+        // opened yet: it exists but has no asset for another second, and its
+        // preview would tell the user it is missing from the database.
+        if (LuminousAI::on() && LumenAIControl::consumeAutoOpenSuppression(obj->getName(), asset_type))
+        {
+            continue;
+        }
+        // </Lumen>
 
         // Either an inventory item or a category.
         const LLInventoryItem* item = dynamic_cast<const LLInventoryItem*>(obj);
@@ -5362,7 +5380,9 @@ void process_avatar_animation(LLMessageSystem *mesgsys, void **user_data)
                     object->setFlagsWithoutUpdate(FLAGS_ANIM_SOURCE, true);
 
                     bool anim_found = false;
-                    LLVOAvatar::AnimSourceIterator anim_it = avatarp->mAnimationSources.find(object_id);
+                    // <Luminous/> lower_bound(), not find(): on a multimap find() gives any entry with that key, and the
+                    // walk below needs the first one.
+                    LLVOAvatar::AnimSourceIterator anim_it = avatarp->mAnimationSources.lower_bound(object_id);
                     for (;anim_it != avatarp->mAnimationSources.end(); ++anim_it)
                     {
                         if (anim_it->first != object_id)

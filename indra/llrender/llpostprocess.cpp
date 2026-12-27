@@ -30,7 +30,13 @@
 #include "llglslshader.h"
 #include "llsdserialize.h"
 #include "llrender.h"
-#include "llrhigl.h" // [Viewer Lab] GLNames::of
+#include "llrhiglnames.h" // [Viewer Lab] GLNames::of
+
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
+{
+    return false;
+}
 
 static LLStaticHashedString sRenderTexture("RenderTexture");
 static LLStaticHashedString sBrightness("brightness");
@@ -287,6 +293,7 @@ void LLPostProcess::createBloomShader(void)
 
 void LLPostProcess::getShaderUniforms(glslUniforms & uniforms, GLuint & prog)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL only
     /// Find uniform locations and insert into map
     glslUniforms::iterator i;
     for (i  = uniforms.begin(); i != uniforms.end(); ++i){
@@ -296,6 +303,7 @@ void LLPostProcess::getShaderUniforms(glslUniforms & uniforms, GLuint & prog)
 
 void LLPostProcess::doEffects(void)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL only
     /// Save GL State
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glPushClientAttrib(GL_ALL_ATTRIB_BITS);
@@ -330,6 +338,7 @@ void LLPostProcess::doEffects(void)
 
 void LLPostProcess::copyFrameBuffer(U32 & texture, unsigned int width, unsigned int height)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL only
     gl_bind_raw_name(gGL.getTexUnit(0), LLTexUnit::TT_TEXTURE, texture, false); // [Viewer Lab] bindManual's GL
     glCopyTexImage2D(GL_TEXTURE_RECTANGLE, 0, GL_RGBA, 0, 0, width, height, 0);
 }
@@ -366,6 +375,7 @@ void LLPostProcess::changeOrthogonal(unsigned int width, unsigned int height)
 
 void LLPostProcess::createTexture(LLPointer<LLImageGL>& texture, unsigned int width, unsigned int height)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL only
     std::vector<GLubyte> data(width * height * 4, 0) ;
 
     texture = new LLImageGL(false) ;
@@ -400,6 +410,7 @@ void LLPostProcess::createNoiseTexture(LLPointer<LLImageGL>& texture)
 
 bool LLPostProcess::checkError(void)
 {
+    if (!gl_is_backend()) return false; // [Viewer Lab] GL only
     GLenum glErr;
     bool    retCode = false;
 
@@ -428,6 +439,7 @@ bool LLPostProcess::checkError(void)
 
 void LLPostProcess::checkShaderError(GLuint shader)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL only
     GLint infologLength = 0;
     GLint charsWritten  = 0;
     GLchar *infoLog;

@@ -42,11 +42,6 @@
     unsigned int mMarkedTextLength;
     bool mMarkedTextAllowed;
     bool mSimulatedRightClick;
-    // [Viewer Lab] The view's GL context (an NSOpenGLContext) and pixel format (an NSOpenGLPixelFormat), retained,
-    // which NSOpenGLView kept. Typed id so this header names no GL type; only the context methods in
-    // llopenglview-objc.mm use them.
-    id mGLContext;
-    id mGLPixelFormat;
     // [Viewer Lab] The golden hook's backing scale for a view with a CAMetalLayer; 0 is off.
     float mTestBackingScale;
 }
@@ -56,28 +51,9 @@
 
 - (void)commitCurrentPreedit;
 
-// rebuildContext
-// Destroys and recreates a context with the view's internal format set via setPixelFormat;
-// Use this in event of needing to rebuild a context for whatever reason, without needing to assign a new pixel format.
-- (BOOL) rebuildContext;
-
-// [Viewer Lab] clearGLContext
-// Clears the context's drawable and releases the context, as NSOpenGLView's did; removeGLView calls it.
-- (void) clearGLContext;
-
-// [Viewer Lab] createGLContextWithVsync:
-// The view's GL context and pixel format; LLWindowMacOSX::createContext calls it through the bridge's
-// createOpenGLContext when the GL backend creates the device. The Metal backend never calls it.
-- (BOOL) createGLContextWithVsync:(BOOL)vsync;
-
-// [Viewer Lab] setUseMetalLayer:
-// Views made after this call with YES get a CAMetalLayer as their backing layer (makeBackingLayer); the bridge's
-// setOpenGLViewMetalLayer calls it before the window makes its view.
-+ (void) setUseMetalLayer:(BOOL)use;
-
 // [Viewer Lab] llConvertSizeToBacking:, llConvertRectToBacking:, llConvertPointToBacking:
-// The viewer's conversions to backing pixels. With a CAMetalLayer they scale by the backing scale with RenderHiDPI
-// (or the test override) and by 1 without it, as GL's surface does; otherwise they are AppKit's convert*ToBacking: methods.
+// The viewer's conversions to backing pixels. Once the view has its CAMetalLayer they scale by the backing scale with
+// RenderHiDPI (or the test override) and by 1 without it; before that they are AppKit's convert*ToBacking: methods.
 - (NSSize) llConvertSizeToBacking:(NSSize)size;
 - (NSRect) llConvertRectToBacking:(NSRect)rect;
 - (NSPoint) llConvertPointToBacking:(NSPoint)point;
@@ -92,8 +68,6 @@
 // with only a 1x display; then AppKit's calls on a screen change (viewDidChangeBackingProperties,
 // windowDidChangeScreen:). Main thread. The bridge's setOpenGLViewTestBackingScale calls it.
 - (void) setTestBackingScale:(float)scale;
-
-- (unsigned long) getVramSize;
 
 - (void) allowMarkedTextInput:(bool)allowed;
 
@@ -125,8 +99,5 @@
 + (NSScreen *)currentScreenForMouseLocation;
 
 @end
-
-// [Viewer Lab] LLOpenGLView's context methods whose declarations name GL types.
-#import "llopenglviewcontext-objc.h"
 
 #endif

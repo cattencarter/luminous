@@ -28,7 +28,6 @@
 
 #if LL_RHI_METAL
 
-#include "llgl.h" // GL's sample count after the CGL query caps maxSamples
 #include "llthread.h" // on_main_thread
 
 #include <algorithm>
@@ -150,6 +149,10 @@ MTLCompareFunction metalCompareFunction(CompareFunc func)
 
 namespace
 {
+    /// The most samples the device's capabilities give: 4, the sample count the viewer's content and settings are made
+    /// for (GL's GL_MAX_SAMPLES on Apple GPUs).
+    constexpr U32 METAL_MAX_SAMPLES = 4;
+
     /// The most samples a Metal texture takes on this device: the largest of 8, 4 and 2 the device supports
     /// (supportsTextureSampleCount:, MTLDevice.h:880-886), else 1.
     API_AVAILABLE(macos(26.0)) U32 metalTextureSamples(IdMTLDevice device)
@@ -166,7 +169,7 @@ namespace
 
     /// Capabilities on Metal: the values the system's GL reports on the same Mac, which Metal handles all of. Apple's
     /// "Metal feature set tables", Apple7: 2D textures up to 16384 pixels on a side, 2048 array layers and 8 color render targets.
-    /// The facade LLGLManager gets GL's values from the CGL query, not from here.
+    /// LLGLManager takes its values from these (LLGLManager::initFromDevice).
     /// A Timestamp heap of pairs pairs, labelled; nil, with a WARN line that ends with off, when Metal gives none.
     /// The device's one for the timer queries has METAL_TIMER_PAIRS pairs (4,096 entries, Metal's most; 32 KiB) and is
     /// made with the device, so the capabilities the encoder's tracker copies at its construction already say
@@ -211,10 +214,7 @@ namespace
         caps.maxTextureSize = 16384;
         caps.maxArrayLayers = 2048;      // MTLTexture.h:186
         caps.maxColorAttachments = 8;
-        // No more than GL reports after the CGL query (else GL's 4 on this Mac), so content chosen by the sample
-        // count stays as on GL.
-        const U32 cap = gGLManager.mMaxSamples > 0 ? U32(gGLManager.mMaxSamples) : 4u;
-        caps.maxSamples = std::min(metalTextureSamples(device), cap);
+        caps.maxSamples = std::min(metalTextureSamples(device), METAL_MAX_SAMPLES);
         // The argument table's 16 samplers, as llrhi.h promises for Metal, so LLTexUnit's tell
         // keeps its record below them; the table's 16 textures likewise.
         caps.maxSamplersPerStage = METAL_TABLE_SAMPLERS;
@@ -353,14 +353,17 @@ MetalDevice::MetalDevice(IdMTLDevice device, IdMTL4CommandQueue queue, dispatch_
     }
     // Test runs only: the injected GPU fault (metalTestFault), applied by submit() at its frame.
     const std::string fault = metalTestFault();
-    for (const auto& [prefix, hang] : { std::pair<const char*, bool>{ "access-revoked@", false },
-                                        std::pair<const char*, bool>{ "frame-hang@", true } })
+    for (const auto& [prefix, kind] : { std::pair<const char*, TestFault>{ "access-revoked@", TestFault::AccessRevoked },
+                                        std::pair<const char*, TestFault>{ "frame-hang@", TestFault::FrameHang },
+                                        std::pair<const char*, TestFault>{ "crash@", TestFault::Crash },
+                                        std::pair<const char*, TestFault>{ "crash-in-handler@", TestFault::CrashInHandler },
+                                        std::pair<const char*, TestFault>{ "metal-abort@", TestFault::MetalAbort } })
     {
         const size_t length = std::strlen(prefix);
         if (fault.compare(0, length, prefix) == 0)
         {
             mTestFaultFrame = std::strtoull(fault.c_str() + length, nullptr, 10);
-            mTestFaultHang = hang;
+            mTestFault = kind;
         }
     }
     if (mTestFaultFrame > 0)
@@ -1874,8 +1877,39 @@ void MetalDevice::submit()
     if (mTestFaultFrame > 0 && frame >= mTestFaultFrame)
     {
         // Test runs only: frame N's fault, once. A hang gates the commit on an event nothing signals, so
-        // the queue never runs it or anything after it.
-        if (mTestFaultHang)
+        // the queue never runs it or anything after it. A crash writes through a null pointer here, in the viewer's
+        // own code; a crash in a handler does the same inside a completion handler that Metal calls (a library
+        // compiled from one empty function); a Metal abort asks Metal for a texture of no size, which Metal's
+        // validation (on with the debug setting) answers with an assertion inside Metal's code. All three end the
+        // process with a fatal signal.
+        if (mTestFault == TestFault::Crash)
+        {
+            LL_WARNS("RHI") << "Metal test fault crash: a write through a null pointer" << LL_ENDL;
+            volatile int* volatile nowhere = nullptr;
+            *nowhere = 1;
+        }
+        else if (mTestFault == TestFault::CrashInHandler)
+        {
+            LL_WARNS("RHI") << "Metal test fault crash-in-handler: a write through a null pointer in a handler Metal calls"
+                            << LL_ENDL;
+            [mDevice newLibraryWithSource:@"void nothing() {}"
+                                  options:nil
+                        completionHandler:^(IdMTLLibrary library, NSError* error) {
+                            volatile int* volatile nowhere = nullptr;
+                            *nowhere = 1;
+                        }];
+        }
+        else if (mTestFault == TestFault::MetalAbort)
+        {
+            LL_WARNS("RHI") << "Metal test fault metal-abort: a texture of no size" << LL_ENDL;
+            MTLTextureDescriptor* nothing = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                                width:0
+                                                                                               height:0
+                                                                                            mipmapped:NO];
+            (void)[mDevice newTextureWithDescriptor:nothing];
+            LL_WARNS("RHI") << "Metal test fault metal-abort: Metal's validation did not stop the process" << LL_ENDL;
+        }
+        else if (mTestFault == TestFault::FrameHang)
         {
             // Kept for the device's life: Metal 4's queue does not retain an event it waits on, and a released
             // one ends the wait. The queue also gives up a wait on an unsignalled event after about 4 s, under
@@ -2182,6 +2216,15 @@ MetalGpuBusy MetalDevice::gpuBusy()
     drainFeedback();
     std::lock_guard<std::mutex> lock(mFeedback->mutex);
     return mFeedback->gpu;
+}
+
+bool MetalDevice::gpuBusyTotal(F64& seconds, U64& late)
+{
+    // No drain: what has reported so far.
+    std::lock_guard<std::mutex> lock(mFeedback->mutex);
+    seconds = mFeedback->gpu.busy;
+    late = mFeedback->gpu.late;
+    return true;
 }
 
 void MetalDevice::logGpuTime(bool total)

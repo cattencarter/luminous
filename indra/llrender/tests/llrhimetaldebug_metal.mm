@@ -58,8 +58,8 @@ void runMetalDebugTest()
         BackendChoice choice;
         {
             CaptureLog log(LLError::LEVEL_WARN);
-            choice = chooseBackend(BackendType::Metal);
-            if (choice.type == BackendType::Metal)
+            choice = chooseBackend();
+            if (choice.reason.empty())
             {
                 DeviceCreateInfo info;
                 info.backend = choice;
@@ -80,7 +80,7 @@ void runMetalDebugTest()
             text.append(buffer, count);
         }
         fclose(captured);
-        if (choice.type != BackendType::Metal)
+        if (!choice.reason.empty())
         {
             LL_INFOS("RHI") << "No Metal device on this Mac: " << choice.reason << LL_ENDL;
             return;

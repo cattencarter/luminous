@@ -2,7 +2,7 @@
 // scaled up to the window's world view with Catmull-Rom, which keeps the edges and fine detail bilinear
 // blurs, then the faint present noise and the HDR range clamp of Second Life's present, and the frame's
 // nearest depth for the 3D interface drawn over it. Drawn into the window's back buffer within the world
-// view's viewport, as OpenGL's present (postDeferredNoDoFF.glsl with LUMINOUS_UPSCALE) draws it.
+// view's viewport.
 // The copy functions take a frame MetalFX has already scaled to the world view's size, texel for texel,
 // with the same noise, clamp and depth.
 

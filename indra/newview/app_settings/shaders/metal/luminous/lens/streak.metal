@@ -2,13 +2,12 @@
 //
 // One threadgroup per row of the quarter-width target holds the row in its own memory: it takes the light over the
 // threshold (each texel the average of its four frame pixels, lights in the sky narrower than a few pixels left
-// out, so stars do not streak), then spreads it along the row in the translated passes' steps -- seven taps
+// out, so stars do not streak), then spreads it along the row in steps -- seven taps
 // 1, 4, 16 ... texels apart, each weighted by the falloff over its distance, until the steps cover the streak's
-// reach -- each step reading what the last left in memory, and writes the row once. The translated version draws
-// a full-screen pass for each step. The steps are kept rather than an exact exponential filter: together they make
+// reach -- each step reading what the last left in memory, and writes the row once. The steps are kept rather than an exact exponential filter: together they make
 // a softer peak at the light than an exponential would, and that is the streak's look.
 //
-// The row is held as half floats, as the translated passes' RGB16F targets hold it between steps.
+// The row is held as half floats between steps.
 
 #include "lenscommon.h"
 #include "luminous/common/fullscreen.h"

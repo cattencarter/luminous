@@ -33,11 +33,6 @@
 
 class LLVector3;
 class LLCubeMap;
-// [Viewer Lab] The GL backend's name accessor (llrhigl.h), the one way to the cube map's GL name outside it
-namespace LL::RHI::GLNames
-{
-    U32 of(LLCubeMap* cube);
-}
 
 // Environment map hack!
 class LLCubeMap : public LLRefCount
@@ -85,8 +80,7 @@ public:
 
 protected:
     friend class LLTexUnit;
-    friend U32 LL::RHI::GLNames::of(LLCubeMap* cube); // [Viewer Lab]
-    // [Viewer Lab] GL-backend state inside llrender, read through GLNames::of
+    // [Viewer Lab] The GL name of the cube's image (LL::RHI::GLNames::of), 0 for a texture of the device
     GLuint getGLName();
     ~LLCubeMap();
     LLGLenum mTargets[6];

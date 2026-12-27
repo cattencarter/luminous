@@ -113,7 +113,7 @@
     <key>backend</key>
     <map>
       <key>desc</key>
-      <string>[Viewer Lab] The graphics backend for this start only: metal or opengl. Not saved; without it the GraphicsBackend setting decides.</string>
+      <string>[Viewer Lab] Accepted and logged only: the viewer draws with Metal; opengl or another value gives a warning.</string>
       <key>count</key>
       <integer>1</integer>
       <key>map-to</key>
@@ -123,7 +123,7 @@
     <key>metal-ui-dev</key>
     <map>
       <key>desc</key>
-      <string>[Viewer Lab] Metal UI development mode (development and test only): login is off and settings are saved to their own file; the backend comes from --backend.</string>
+      <string>[Viewer Lab] Metal UI development mode (development and test only): login is off and settings are saved to their own file.</string>
       <key>map-to</key>
       <string>RenderMetalUIDev</string>
     </map>

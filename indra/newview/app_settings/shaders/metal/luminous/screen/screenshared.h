@@ -1,5 +1,5 @@
 // The screen-space group's parameters, shared by C++ and MSL. LuminousPhotoMode::fillScreenParams
-// fills them with what the translated code binds: GTAO (aoUtil.glsl and the half-size pass), AO on
+// fills them for the translated programs and the native passes: GTAO (aoUtil.glsl and the half-size pass), AO on
 // lamps, contact shadows (the sun and spot light passes) and enhanced reflections.
 // The types are <simd/simd.h>'s, which have MSL's sizes and alignment on both sides.
 //

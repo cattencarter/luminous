@@ -3918,13 +3918,14 @@ from &apos;[LAST_GPU]&apos;
 to &apos;[THIS_GPU]&apos;
   </notification>
 
-  <!-- [Viewer Lab] The start after a Metal session that did not end normally is on OpenGL (English only, no
-       ignore option) -->
+  <!-- [Viewer Lab] The safe start after a Metal failure in the last session: graphics level 0, the user's
+       settings saved as the graphics preset "Before safe start" (English only, no ignore option) -->
   <notification
    icon="alertmodal.tga"
-   name="MetalFellBackToOpenGL"
+   name="MetalSafeStart"
    type="alertmodal">
-Metal graphics did not end normally last time, so the viewer is using OpenGL. You can choose Metal again in Preferences &gt; Graphics.
+Metal graphics failed in the last session, so Luminous started with low graphics.
+Your earlier graphics settings are saved as the graphics preset &quot;Before safe start&quot;. To get them back, load it in Preferences &gt; Graphics &gt; General (Presets: Load).
     <usetemplate
      name="okbutton"
      yestext="OK"/>
@@ -6367,6 +6368,14 @@ This version of [APP_NAME] is not compatible with the Voice Chat feature in this
    type="notifytip">
 Voice on this grid uses Vivox, which [APP_NAME] does not include, so voice is off here.
   <tag>voice</tag>
+  </notification>
+  <notification
+   icon="notifytip.tga"
+   name="LuminousVoiceDevicesLocked"
+   type="notifytip">
+Voice has stopped: the audio device did not respond for over 30 seconds. Restart [APP_NAME] to use voice again.
+  <tag>voice</tag>
+  <tag>fail</tag>
   </notification>
   <!-- </Luminous> -->
 
@@ -15723,6 +15732,8 @@ Folder names cannot contain / or \.
    name="LumenNoHelpPages"
    type="alertmodal">
 This build has no help pages of its own.
+
+Ask the Assistant instead: Comm &gt; Assistant. Asking it where to find something makes it read this viewer&apos;s own menus and panels, so what it tells you is what is actually here rather than what a help page remembers.
     <tag>confirm</tag>
     <usetemplate
      name="okbutton"
@@ -15765,12 +15776,12 @@ Hide and silence every rezzed object with this name, whoever owns it and whereve
      notext="Later"
      yestext="Download"/>
   </notification>
-  <!-- A render asked for with the Metal renderer, where photo mode is off
-       (LuminousPhotoMode::availableOrSay); the text is the string
-       LuminousPhotoModeNeedsOpenGL. -->
+  <!-- A render or photo mode asked for while photo mode or a pass a render
+       needs is off (LuminousPhotoMode::availableOrSay, rendersAvailableOrSay);
+       the text is the string LuminousPhotoModeUnavailable. -->
   <notification
    icon="notifytip.tga"
-   name="LuminousPhotoModeNeedsOpenGL"
+   name="LuminousPhotoModeUnavailable"
    type="notifytip">
     <unique/>
 [MESSAGE]
@@ -15849,4 +15860,990 @@ The report has its own page until [EXPIRES]: its status, Needful's replies, and 
   </notification>
   <!-- </Luminous> -->
 
+  <!-- Lumen: shown at login. Kept short on purpose: a disclaimer nobody
+       reads protects nobody. Three things that are not visible from looking
+       at the viewer: that an AI is involved, that this is not a finished
+       product, and that using it sends data off the machine.
+
+       It keeps appearing at login until the box is ticked, rather than being
+       shown once and assumed read: a notice dismissed by quitting, or by
+       clicking through, has not been read, and this one is the only place a
+       user is told their chat may leave the machine. Ticking it puts it in
+       Preferences > Notifications with every other one, so it can be
+       brought back. -->
+  <!-- <Lumen> A newer release exists. It only ever says so. -->
+
+
+  <!-- <Lumen> The viewer asks the user itself before the assistant does
+       something dangerous, with a checkbox to remember the choice. A
+       question on the screen cannot be talked past the way a model can be
+       talked into believing the user already agreed.
+
+       "Always choose this option" is the viewer's own checkbox (save_option):
+       the answer is remembered with every other remembered answer and undone
+       in Preferences > Notifications, or Preferences > AI > Permissions.
+       Every question has it. A script's own request for permissions is never
+       put to the assistant at all.
+
+       Modal, as the viewer's own confirmations are: a plain alert is sent to
+       the back of the window stack, and one sat hidden behind the Snapshot
+       window while the assistant waited for an answer nobody could see.
+
+       No is the default button, so Enter or a stray click never acts.
+       lumenaictl.cpp refuses to let the assistant answer any notification
+       whose name begins with LumenAsk. Keep that prefix. -->
+
+
+
+
+
+
+  <!-- <Luminous> The AI assistant's switch (LuminousAI), then the assistant's questions and notices -->
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousAITurnOn"
+   type="alertmodal">
+Turn on the AI assistant?
+
+The assistant does things in Second Life when you ask it in words: finds and sorts your inventory, reads notecards, takes you places, builds, changes settings, and answers messages while you are away if you ask it to.
+
+Nothing is sent anywhere until you also choose a provider in Preferences &gt; AI. Then each request goes to that provider, with what the assistant looks up to answer it: what you type or say, your avatar's name, names in your inventory, the text of notecards it reads, chat and messages it reads for you (other people's words too), who and what is near you, and pictures of the world it takes itself, with every avatar left out. That provider's privacy policy applies. A model running on your own Mac sends nothing anywhere.
+
+Before it speaks or sends a message as you, gives or deletes something, changes many items at once, builds or saves a script, it asks you first. It is experimental and can make mistakes, also with your inventory.
+
+It is there from the next start of Luminous.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="TurnOn"
+       text="Turn it on"/>
+      <button
+       default="true"
+       index="1"
+       name="Cancel"
+       text="Cancel"/>
+    </form>
+  </notification>
+  <notification
+   icon="alertmodal.tga"
+   name="LuminousAITurnOff"
+   type="alertmodal">
+Turn off the AI assistant?
+
+From the next start Luminous has no AI anywhere: no menus, buttons, windows or AI tab, and nothing of it runs. What you set up for it stays on this Mac, unread, so it comes back as it was if you turn it on again.
+
+Or remove it now: your API keys and skill keys, its memory, its copy of your notecards and landmarks, and its work folders. Your #Lumen/#Skills inventory folder stays, and so do your sign-ins to Claude Code, Codex and Mistral Vibe.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="TurnOff"
+       text="Turn off"/>
+      <button
+       index="1"
+       name="TurnOffRemove"
+       text="Turn off and remove my keys and its memory"/>
+      <button
+       default="true"
+       index="2"
+       name="Cancel"
+       text="Cancel"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Talk to the assistant"
+   name="LumenSetupSpeech"
+   type="alertmodal">
+To hear you, Luminous uses Whisper, a speech recogniser that runs on this computer. Your words are worked out here; only the text goes to the assistant, as if you had typed it. Whisper on Windows understands English.
+
+It needs a one-time download of [SIZE] from Hugging Face, where the Whisper speech model is published. That takes a minute or two on a normal connection, and you can go on using Luminous meanwhile.
+
+You can remove it again in Preferences &gt; AI &gt; Assistant.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Download"
+       text="Download it"/>
+      <button
+       default="true"
+       index="1"
+       name="NotNow"
+       text="Not now"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Say this as you?"
+   name="LumenAskSay"
+   type="alertmodal">
+The assistant wants to say this [WHERE], as you:
+
+[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to say something in local chat as you"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Send an instant message?"
+   name="LumenAskIM"
+   type="alertmodal">
+The assistant wants to send [NAME] an instant message, as you:
+
+[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to send an instant message as you"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Send an instant message?"
+   name="LumenAskTeleportOffer"
+   type="alertmodal">
+The assistant wants to offer [NAME] a teleport to where you are.[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to offer somebody a teleport to you"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   name="LumenAskSkill"
+   type="alertmodal">
+[WHO] your skill [NAME][WITH].
+
+It carries out the steps you taught it, in order, and stops if one does not work.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to run one of your skills"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Run it"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="Not now"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Run a skill Luminous did not write?"
+   name="LumenAskSkillNew"
+   type="alertmodal">
+[WHO] the skill [NAME]. Its notecard was not written by Luminous on this computer: [CREATOR].
+
+[SUMMARY]
+
+While it runs, the viewer does not ask about each step. Run it? You are asked once for each version of it.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Run it"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Not now"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Try out a skill?"
+   name="LumenAskSkillTest"
+   type="alertmodal">
+The assistant wants to try out the skill [NAME] before it is saved.
+
+[SUMMARY]
+
+Trying it does the whole routine for real: all of the above happens again, including what it accepts, rezzes and takes. While it runs, the viewer does not ask about each step.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Try it"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Not now"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Save a skill?"
+   name="LumenAskSkillSave"
+   type="alertmodal">
+The assistant wants to [WHAT] [NAME].
+
+[SUMMARY]
+
+It is kept as a notecard in #Lumen/#Skills, so it goes with you to any computer. When it runs, the viewer does not ask about each step.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Save it"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Not now"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   name="LumenAskSkillForget"
+   type="alertmodal">
+The assistant wants to forget your skill [NAME].
+
+Its notecard goes to the Trash, so you can still take it back from there.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to forget one of your skills"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Forget it"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="Keep it"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Let a skill use a web address?"
+   name="LumenAskWebAddress"
+   type="alertmodal">
+Your skill [NAME] wants to use the web address [HOST] for the first time.
+
+It may send that site what the skill says to send. Only allow addresses you trust.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Allow"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Not now"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   name="LumenSetupSkillKey"
+   type="alertmodal">
+Your skill [NAME] needs a key called "[KEY]" to use [HOST].
+
+Paste it here. It is kept on this computer only, never in the skill's notecard, and the assistant never sees it.
+    <tag>confirm</tag>
+    <form name="form">
+      <input name="key" type="password" text="Key"/>
+      <button
+       default="true"
+       index="0"
+       name="Save"
+       text="Save"/>
+      <button
+       index="1"
+       name="Cancel"
+       text="Cancel"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Send an instant message?"
+   name="LumenAskFriendship"
+   type="alertmodal">
+The assistant wants to offer [NAME] your friendship.[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to offer somebody your friendship"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Send an instant message?"
+   name="LumenAskTeleportRequest"
+   type="alertmodal">
+The assistant wants to ask [NAME] to teleport you to them.[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to ask somebody for a teleport to them"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Send an instant message?"
+   name="LumenAskGesture"
+   type="alertmodal">
+The assistant wants to play your gesture "[NAME]". Whatever it says or sounds, people nearby see and hear.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to play one of your gestures"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Send an instant message?"
+   name="LumenAskParcelMusic"
+   type="alertmodal">
+The assistant wants to change the music stream of the parcel [PARCEL] to:
+
+[URL]
+
+Everybody on the parcel hears it.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to change a parcel's music stream"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Send to group chat?"
+   name="LumenAskGroupChat"
+   type="alertmodal">
+The assistant wants to send this to the [GROUP] group chat, as you:
+
+[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to write in a group chat as you"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Post a group notice?"
+   name="LumenAskGroupNotice"
+   type="alertmodal">
+The assistant wants to post a notice to everyone in [GROUP]. A notice cannot be taken back.
+
+Subject: [SUBJECT]
+
+[TEXT]
+
+[NOTE]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to post a group notice"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Give an item?"
+   name="LumenAskGive"
+   type="alertmodal">
+The assistant wants to give [ITEM] to [NAME]. You keep your own copy.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to give a copy of something away"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Give away a no-copy item?"
+   name="LumenAskGiveNoCopy"
+   type="alertmodal">
+The assistant wants to give [ITEM] to [NAME].
+
+It is no-copy, so if they accept it, it is gone from your inventory for good. This cannot be undone.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to give away a no-copy item"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Give it away"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="Keep it"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Overwrite a saved outfit?"
+   name="LumenAskReplaceOutfit"
+   type="alertmodal">
+The assistant wants to save what you are wearing now in your [OUTFIT] outfit.
+
+The outfit's old contents are overwritten and cannot be brought back. Nothing you are wearing changes, and no items are deleted.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to overwrite a saved outfit"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Overwrite it"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="Keep it"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Undo?"
+   name="LumenAskUndo"
+   type="alertmodal">
+Undo this?
+[STEP]
+
+[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Accept"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Cancel"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Redo?"
+   name="LumenAskRedo"
+   type="alertmodal">
+Redo this?
+[STEP]
+
+[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Accept"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Cancel"/>
+    </form>
+  </notification>
+  <notification
+   icon="notifytip.tga"
+   name="LumenUndoDone"
+   type="notifytip">
+[MESSAGE]
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Delete an item?"
+   name="LumenAskDelete"
+   type="alertmodal">
+The assistant wants to move [ITEM] to the Trash.
+
+[NOTE]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to move an item to the Trash"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Change many items?"
+   name="LumenAskBatch"
+   type="alertmodal">
+The assistant wants to change [COUNT] in your inventory: [SUMMARY]. It can be undone afterwards.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to change many items at once without deleting"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Go ahead"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="Leave it"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Change and delete many items?"
+   name="LumenAskBatchDelete"
+   type="alertmodal">
+The assistant wants to change [COUNT] in your inventory: [SUMMARY]. It can be undone until the Trash is emptied.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Go ahead"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Leave it"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Empty the Trash?"
+   name="LumenAskEmptyTrash"
+   type="alertmodal">
+The assistant wants to empty your Trash ([COUNT] items). Once emptied, they are gone for good.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Empty it"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Leave it"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Let the assistant change many items at once?"
+   name="LumenConfirmBulkInventory"
+   type="alertmodal">
+The assistant will be able to move, rename and delete many items at once, and empty the Trash. It can misunderstand you, so a run may catch things you wanted kept.
+
+Each run is asked about first (anything that deletes, always), and can be undone afterwards. Anything emptied from the Trash is gone for good.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="OK"
+       text="Turn it on"/>
+      <button
+       default="true"
+       index="1"
+       name="Cancel"
+       text="Leave it off"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Let the assistant save scripts?"
+   name="LumenConfirmSaveScripts"
+   type="alertmodal">
+The assistant will be able to save the scripts it writes, so they run at once in their object. A script can act in the world: chat, move things, give items away and ask you for permissions.
+
+Each save is asked about first, unless you choose Always allow. A mistake keeps running until the script is stopped or deleted.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="OK"
+       text="Turn it on"/>
+      <button
+       default="true"
+       index="1"
+       name="Cancel"
+       text="Leave it off"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Delete an object?"
+   name="LumenAskRemove"
+   type="alertmodal">
+The assistant wants to delete [OBJECT] from the world.
+
+[NOTE]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to delete an object from the world"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Change more objects?"
+   name="LumenAskBuildMany"
+   type="alertmodal">
+The assistant has moved, turned or resized [COUNT] objects for this request, and now wants to change [NEXT] as well.
+
+Let it go on changing objects for the rest of this request? It can put them back with undo.
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Let it go on"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="Stop here"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Build?"
+   name="LumenAskBuild"
+   type="alertmodal">
+The assistant wants to do this:
+
+[ACTION]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to build: rez, change, link, unlink or take back objects"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Add a script?"
+   name="LumenAskNewScript"
+   type="alertmodal">
+The assistant wants to add a new script to [OBJECT]. It starts running at once, with Linden Lab&apos;s default script, until something else is saved over it.
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to add a script to an object"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Save a script?"
+   name="LumenAskSaveScript"
+   type="alertmodal">
+The assistant wants to save the script &quot;[SCRIPT]&quot; [WHERE].
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to save a script it wrote"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Teleport to a place from search?"
+   name="LumenAskTeleportSearch"
+   type="alertmodal">
+The assistant wants to teleport you to [PLACE] in [REGION].
+
+It was found in Second Life&apos;s search, which lists other people&apos;s places and carries a lot of advertising. [NOTE]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to teleport you to a place from search"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Answer a dialogue?"
+   name="LumenAskDialog"
+   type="alertmodal">
+The assistant wants to answer [FROM] by pressing &quot;[CHOICE]&quot;.
+
+It asked:
+[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to answer a dialogue for you"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Answer a dialogue about money?"
+   name="LumenAskDialogMoney"
+   type="alertmodal">
+The assistant wants to answer [FROM] by pressing &quot;[CHOICE]&quot;. This dialogue is about money, so you are asked every time.
+
+It asked:
+[TEXT]
+    <tag>confirm</tag>
+    <form name="form">
+      <button
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <notification
+   icon="alert.tga"
+   label="Answer for you while you are away?"
+   name="LumenAskAwayReplies"
+   type="alertmodal">
+The assistant wants to answer [WHAT] for you while you are away -- [WHO], for up to [MINUTES] minutes. Replies go out in your name and nobody reads them first.
+
+[NOTE]
+    <tag>confirm</tag>
+    <form name="form">
+      <ignore name="ignore"
+       save_option="true"
+       text="When the assistant wants to answer for you while you are away"/>
+      <button
+       ignore="Always allow"
+       index="0"
+       name="Yes"
+       text="Yes"/>
+      <button
+       default="true"
+       ignore="Always refuse"
+       index="1"
+       name="No"
+       text="No"/>
+    </form>
+  </notification>
+  <!-- </Luminous> -->
 </notifications>

@@ -30,12 +30,17 @@
 	<true/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
+	<!-- [Viewer Lab] Metal 4 needs macOS 26: older systems refuse to open the app -->
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
 	<key>LSRequiresCarbon</key>
 	<true/>
 	<key>NSAppSleepDisabled</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Microphone access is needed to allow connection to voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Speech recognition turns what you say to the assistant into text in its typing box.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>WebRTC is used for voice chat, which may require local network access while establishing the voice connection.</string>
 	<key>NSHumanReadableCopyright</key>

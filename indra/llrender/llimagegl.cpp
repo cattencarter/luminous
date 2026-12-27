@@ -40,7 +40,7 @@
 #include "llglslshader.h"
 #include "llrender.h"
 #include "llrhi.h"
-#include "llrhigl.h" // [Viewer Lab] GLNames
+#include "llrhiglnames.h" // [Viewer Lab] GLNames
 #include "llrhimetal.h" // <Luminous/> the BC7 encoder
 #include "llrendertarget.h"
 #include "llvertexbuffer.h" // [Viewer Lab] scaleDown's screen triangle
@@ -63,11 +63,10 @@ extern LL_COMMON_API bool on_main_thread();
 const F32 MIN_TEXTURE_LIFETIME = 10.f;
 const F32 CONVERSION_SCRATCH_BUFFER_GL_VERSION = 3.29f;
 
-// [Viewer Lab] LLImageGL's GL backend functions below do nothing when GL is not the backend chosen
-// at startup, as llvertexbuffer.cpp's gl_is_backend.
-static bool gl_is_backend()
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
+    return false;
 }
 
 // [Viewer Lab] Whether the backend has swizzle masks, so GL's deprecated alpha and luminance formats
@@ -366,11 +365,17 @@ static constexpr U8 IMAGE_TEXTURE_USAGE =
     LL::RHI::TEXTURE_SAMPLED | LL::RHI::TEXTURE_READBACK | LL::RHI::TEXTURE_SCENE_LOD_BIAS;
 // </Luminous>
 
-// [Viewer Lab] The GL name LLImageGL keeps in mTexName for LLTexUnit, getTexName and the uploads, 0 off GL; the
-// GL backend's state in llrender
+// [Viewer Lab] The GL name LLImageGL keeps in mTexName for LLTexUnit, getTexName and the uploads: 0 for a texture of
+// the device (llrhiglnames.h)
 static U32 gl_name(const LLPointer<LL::RHI::Texture>& texture)
 {
     return LL::RHI::GLNames::of(texture.get());
+}
+
+// [Viewer Lab] llrhiglnames.h
+U32 LL::RHI::GLNames::of(const LLImageGL* image)
+{
+    return image->getTexName();
 }
 
 // [Viewer Lab] Kept, never released, where the GL path deletes nothing, so GL keeps the name as
@@ -439,8 +444,8 @@ static void alloc_own_tex_image(U32 name, const LLPointer<LL::RHI::Texture>& tex
     }
 }
 
-// [Viewer Lab] The entry of the texture with id from goes to the texture with id to, as the GL backend's adoption moves
-// it for a GL name (adoptRHITextureName)
+// [Viewer Lab] The entry of the texture with id from goes to the texture with id to, for a re-specified texture with
+// no GL name (respecify_rhi_texture)
 static void move_tex_key(U64 from, U64 to)
 {
     sTexMemMutex.lock();
@@ -1501,7 +1506,7 @@ static U32 upload_layer(U32 target, LLTexUnit::eTextureType bind)
 }
 
 // [Viewer Lab] The adoption pending on this thread while respecify_rhi_texture makes its new texture: the GL name and
-// the id of the texture that owns it, for LLImageGL::adoptRHITextureName
+// the id of the texture that owns it. Nothing reads it without a GL backend.
 struct RHIAdoption
 {
     U32 name = 0;
@@ -2100,7 +2105,7 @@ bool LLImageGL::setImage(const U8* data_in, bool data_hasmips, S32 usename, LL::
                     //use legacy mipmap generation mode (note: making this condional can cause rendering issues)
                     // -- but making it not conditional triggers deprecation warnings when core profile is enabled
                     //      (some rendering issues while core profile is enabled are acceptable at this point in time)
-                    if (!LLRender::sGLCoreProfile)
+                    if (gl_is_backend() && !LLRender::sGLCoreProfile) // [Viewer Lab] gl_is_backend
                     {
                         glTexParameteri(mTarget, GL_GENERATE_MIPMAP, GL_TRUE);
                     }
@@ -2560,8 +2565,8 @@ bool LLImageGL::setSubImageFromFrameBuffer(S32 fb_x, S32 fb_y, S32 x_pos, S32 y_
 
 // [Viewer Lab] The calling thread's name draws, for nameDraws
 static thread_local LLImageGL::NameDraws sNameDraws;
-// [Viewer Lab] The name createTextureNames drew for the device texture it makes on this thread; allocateRHITextureName
-// takes it once instead of a draw of its own
+// [Viewer Lab] The name createTextureNames drew for the device texture it makes on this thread (0 without a GL
+// backend)
 static thread_local U32 sPredrawnName = 0;
 
 // static
@@ -2570,6 +2575,14 @@ void LLImageGL::generateTextures(S32 numTextures, U32 *textures)
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
     ++sNameDraws.calls; // [Viewer Lab]
     sNameDraws.names += U64(llmax(numTextures, 0));
+    // [Viewer Lab] Only the GL backend draws names: otherwise every name is 0, so the caller has none
+    if (!gl_is_backend())
+    {
+        LL_GL_GATED("llimagegl:LLImageGL::generateTextures");
+        std::fill(textures, textures + llmax(numTextures, 0), 0U);
+        sNameDraws.lastBlock.assign(textures, textures + llmax(numTextures, 0));
+        return;
+    }
     static constexpr U32 pool_size = 1024;
     static thread_local U32 name_pool[pool_size]; // pool of texture names
     static thread_local U32 name_count = 0; // number of available names in the pool
@@ -2808,84 +2821,6 @@ void LLImageGL::deleteTextures(S32 numTextures, const U32 *textures)
             sFreeKeys[idx].push_back(texture_key_locked(textures[i])); // [Viewer Lab]
         }
         sTexMemMutex.unlock(); // [Viewer Lab]
-    }
-}
-
-// [Viewer Lab]
-// static
-bool LLImageGL::makesOwnGLStorage()
-{
-    return sCreatingOwnTexture;
-}
-
-// [Viewer Lab] The GL backend's name for LLImageGL's own texture: the same pool call as LLImageGL's
-// raw names, recorded with the texture's id
-// static
-U32 LLImageGL::allocateRHITextureName(U64 id)
-{
-    U32 name = sPredrawnName; // [Viewer Lab] createTextureNames' name, taken once
-    sPredrawnName = 0;
-    if (!name)
-    {
-        generateTextures(1, &name);
-    }
-    sTexMemMutex.lock();
-    sRHITextureNames[name] = { id, false };
-    sTexMemMutex.unlock();
-    return name;
-}
-
-// [Viewer Lab] The name of the texture setImage re-specifies, for the new texture that replaces it while
-// respecify_rhi_texture makes it on this thread: the registry entry and the accounting move from the old texture's id
-// to the new one, with no GL call, so the old texture's release finds its id gone and queues nothing. 0 when no
-// adoption is pending, or the old texture no longer owns the name; the adoption is taken once.
-// static
-U32 LLImageGL::adoptRHITextureName(U64 id)
-{
-    const RHIAdoption adoption = sRHIAdoption;
-    if (adoption.name == 0)
-    {
-        return 0;
-    }
-    sRHIAdoption = {};
-    U32 name = 0;
-    sTexMemMutex.lock();
-    auto entry = sRHITextureNames.find(adoption.name);
-    if (entry != sRHITextureNames.end() && entry->second.id == adoption.id && !entry->second.queued)
-    {
-        entry->second.id = id;
-        auto alloc = sTextureAllocs.find(adoption.id);
-        if (alloc != sTextureAllocs.end())
-        {
-            const U64 bytes = alloc->second;
-            sTextureAllocs.erase(alloc);
-            sTextureAllocs[id] = bytes;
-        }
-        name = adoption.name;
-    }
-    sTexMemMutex.unlock();
-    return name;
-}
-
-// [Viewer Lab] The release of LLImageGL's own texture: its name goes into the deletion lists as
-// deleteTextures puts it there, unless it is there already (syncTexName deleted it as a raw name) or
-// GL has handed it out again since
-// static
-void LLImageGL::freeRHITextureName(U32 name, U64 id)
-{
-    if (gGLManager.mInited)
-    {
-        LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
-        sTexMemMutex.lock();
-        auto entry = sRHITextureNames.find(name);
-        if (entry != sRHITextureNames.end() && entry->second.id == id && !entry->second.queued)
-        {
-            entry->second.queued = true;
-            U32 idx = sFrameCount % (DELETE_DELAY+1);
-            sFreeList[idx].push_back(name);
-            sFreeKeys[idx].push_back(id);
-        }
-        sTexMemMutex.unlock();
     }
 }
 
@@ -3306,9 +3241,8 @@ bool LLImageGL::createGLTexture()
     return true ;
 }
 
-// [Viewer Lab] createGLTexture()'s body, with the name taken from a texture of the viewer's render device the image owns:
-// create_rhi_texture's ImageGLName path makes only the generateTextures(1), so the name comes from the same pool and
-// the caller's GL is as before. The raw name as createOwnTexture's fallback when no texture is made
+// [Viewer Lab] createGLTexture()'s body, with a texture of the viewer's render device the image owns; false, with a
+// WARN, when no texture is made
 bool LLImageGL::createEmptyOwnTexture(U8 usage, U32 mip_levels, bool allow_compression)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
@@ -3349,7 +3283,7 @@ bool LLImageGL::createEmptyOwnTexture(U8 usage, U32 mip_levels, bool allow_compr
         }
         else
         {
-            LL_WARNS_ONCE("RHI") << "LLImageGL keeps a raw GL name for GL format 0x" << std::hex << desc.glFormat
+            LL_WARNS_ONCE("RHI") << "LLImageGL makes no texture for GL format 0x" << std::hex << desc.glFormat
                                  << std::dec << ", which the render interface has no format for" << LL_ENDL;
         }
     }
@@ -3617,7 +3551,7 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
     {
         // [Viewer Lab] A texture of the viewer's render device for a 2D texture LLImageGL makes itself on
         // the main thread or the upload thread, described with the formats setImage gives setManualImage;
-        // otherwise a raw name from the pool as before. Also on the upload thread and with defer_copy.
+        // otherwise no texture and the name 0. Also on the upload thread and with defer_copy.
         // Sampled and read back
         if (mTarget == GL_TEXTURE_2D && mBindTarget == LLTexUnit::TT_TEXTURE)
         {
@@ -3669,7 +3603,7 @@ bool LLImageGL::createGLTexture(S32 discard_level, const U8* data_in, bool data_
             }
             else
             {
-                LL_WARNS_ONCE("RHI") << "LLImageGL keeps a raw GL name for GL format 0x" << std::hex << desc.glFormat
+                LL_WARNS_ONCE("RHI") << "LLImageGL makes no texture for GL format 0x" << std::hex << desc.glFormat
                                      << std::dec << ", which the render interface has no format for" << LL_ENDL;
             }
         }
@@ -3783,7 +3717,7 @@ LLPointer<LL::RHI::Texture> LLImageGL::createEmptyTexture(LLTexUnit::eTextureTyp
     {
         if (type == LLTexUnit::TT_TEXTURE || type == LLTexUnit::TT_CUBE_MAP)
         {
-            LL_WARNS_ONCE("RHI") << "LLImageGL keeps a raw GL name for GL format 0x" << std::hex << desc.glFormat
+            LL_WARNS_ONCE("RHI") << "LLImageGL makes no texture for GL format 0x" << std::hex << desc.glFormat
                                  << std::dec << ", which the render interface has no format for" << LL_ENDL;
         }
         return nullptr;
@@ -3815,7 +3749,7 @@ LLPointer<LL::RHI::Texture> LLImageGL::createEmptyTexture(LLTexUnit::eTextureTyp
 
 // [Viewer Lab] The pipeline's textures without an image as textures of the viewer's render device: the description and
 // the device's validation before any GL, then one generateTextures(count) in the block order and texture i made on
-// the i-th name, which the GL backend takes through allocateRHITextureName
+// the i-th name (every name is 0 without a GL backend)
 // static
 bool LLImageGL::createTextureNames(std::vector<LLPointer<LL::RHI::Texture>>& textures, U32 count,
                                    LLTexUnit::eTextureType type, S32 intformat, U32 pixformat, U32 pixtype, S32 width,
@@ -3920,10 +3854,9 @@ LLPointer<LL::RHI::Texture> LLImageGL::createTextureWithData(LLTexUnit::eTexture
     return textures[0];
 }
 
-// [Viewer Lab] LLCubeMap's and LLCubeMapArray's texture of the viewer's render device: the ImageGLName variant makes
-// only the generateTextures(1), so the name is drawn from the same pool and the caller's GL is as before. A cube map
-// array is described as a cube, then given its type and cubes, since describeTexture describes 2D textures and cubes
-// only. The raw name as before when no texture is made
+// [Viewer Lab] LLCubeMap's and LLCubeMapArray's texture of the viewer's render device. A cube map array is described
+// as a cube, then given its type and cubes, since describeTexture describes 2D textures and cubes only. False, with one
+// WARN that names the format, when no texture is made: the image then has no texture, as after a failed createGLTexture
 bool LLImageGL::createOwnTexture(LLTexUnit::eTextureType type, S32 intformat, U32 pixformat, U32 pixtype, U8 usage,
                                  U32 mip_levels, U32 layers, bool allow_compression)
 {
@@ -3937,17 +3870,12 @@ bool LLImageGL::createOwnTexture(LLTexUnit::eTextureType type, S32 intformat, U3
             desc.type = LL::RHI::TextureType::CubeArray;
             desc.layers = layers;
         }
-        // An empty cube map array (no reflection probes, as in safe mode) is legal GL but not a valid texture of the
-        // device: the raw name below, without asking the device, which would refuse it with a warning
+        // An empty cube map array (no reflection probes, as in safe mode) is not a valid texture of the device: no
+        // texture, without asking the device, which would refuse it with a warning of its own
         if (desc.layers > 0)
         {
             texture = create_rhi_texture(desc);
         }
-    }
-    else if (type == LLTexUnit::TT_TEXTURE || type == LLTexUnit::TT_CUBE_MAP || type == LLTexUnit::TT_CUBE_MAP_ARRAY)
-    {
-        LL_WARNS_ONCE("RHI") << "LLImageGL keeps a raw GL name for GL format 0x" << std::hex << desc.glFormat << std::dec
-                             << ", which the render interface has no format for" << LL_ENDL;
     }
     if (texture.notNull())
     {
@@ -3958,16 +3886,18 @@ bool LLImageGL::createOwnTexture(LLTexUnit::eTextureType type, S32 intformat, U3
         updateTextureKey(previous_name, texture.get()); // [Viewer Lab]
         return true;
     }
-    U32 name = 0;
-    LLImageGL::generateTextures(1, &name);
-    setTexName(name);
+    LL_WARNS("RHI") << "LLImageGL made no texture for GL format 0x" << std::hex << intformat << std::dec << " ("
+                    << (type == LLTexUnit::TT_CUBE_MAP_ARRAY && layers == 0 ? "an empty cube map array"
+                                                                             : "no format of the render interface, or "
+                                                                               "the device refused it")
+                    << ")" << LL_ENDL;
     return false;
 }
 
 // [Viewer Lab] load_exr's sequence, here so that a unit test runs it. The image takes setSize's state without its
-// power-of-two check: LLImageGL(width, height, 4, true) left another size at 0 x 0, so createOwnTexture described a 1 x 1
-// texture with the size's full chain, which the device refused with a WARN, and the image fell back to a raw name. A
-// power-of-two size gets the same state and GL calls as before.
+// power-of-two check, so createOwnTexture describes the texture at its own size: LLImageGL(width, height, 4, true)
+// leaves a size that is not a power of two at 0 x 0, which describes a 1 x 1 texture with the size's full chain, which
+// the device refuses with a WARN.
 // static
 LLPointer<LLImageGL> LLImageGL::createFloatImage(S32 width, S32 height, const F32* rgba)
 {
@@ -4398,8 +4328,7 @@ LL::RHI::Texture* LLImageGL::getRHITexture() const
 
 // [Viewer Lab] syncTexName has swapped a raw name in and deleted the texture's name already, so the
 // texture owns no name of this image, also when GL has handed its old name out to the image again:
-// letting go of it deletes nothing, since freeRHITextureName finds its name queued, or forgotten once
-// updateClass has deleted it
+// letting go of it deletes nothing: its name is queued already, or forgotten once updateClass has deleted it
 void LLImageGL::dropReplacedRHITexture()
 {
     if (mRHITexture.notNull() && !owns_name(mRHITexture, mTexName))
@@ -4673,6 +4602,7 @@ void LLImageGL::setFilteringOption(LLTexUnit::eTextureFilterOptions option)
 
 bool LLImageGL::getIsResident(bool test_now)
 {
+    if (!gl_is_backend()) return mIsResident; // [Viewer Lab] the test asks GL
     if (test_now)
     {
         if (mTexName != 0)

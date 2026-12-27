@@ -580,7 +580,7 @@ S32 LLFeatureManager::featureTableTextureUnits() const
 
 const std::map<std::string, F32>& LLFeatureManager::hardwareCaps() const
 {
-    // Once per device (the in-process GL fallback after the window replaces it); nothing to build on GL.
+    // Once per device; nothing to build on GL.
     LL::RHI::Device* device = LL::RHI::viewerDevice();
     if (device != mHardwareCapsDevice)
     {

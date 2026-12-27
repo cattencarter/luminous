@@ -38,7 +38,7 @@
 #include "llrender.h"
 #include "llglslshader.h"
 #include "llrhi.h"
-#include "llrhigl.h" // [Viewer Lab] GLNames
+#include "llrhiglnames.h" // [Viewer Lab] GLNames
 
 #include "llglheaders.h"
 
@@ -46,11 +46,10 @@ namespace {
     const U16 RESOLUTION = 64;
 }
 
-// [Viewer Lab] LLCubeMap's GL backend function below does nothing when GL is not the backend chosen at startup,
-// as llimagegl.cpp's gl_is_backend.
-static bool gl_is_backend()
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
+    return false;
 }
 
 // [Viewer Lab] initEnvironmentMap's glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS), verbatim (LLRender::init enables it too);
@@ -129,8 +128,8 @@ void LLCubeMap::initGL()
             #endif
                 mImages[i]->setTarget(mTargets[i], LLTexUnit::TT_CUBE_MAP);
                 mRawImages[i] = new LLImageRaw(RESOLUTION, RESOLUTION, 4);
-                // [Viewer Lab] One Cube texture of the viewer's render device for the six faces through LLImageGL, on
-                // today's one name from its pool; each face's uploads go to its layer
+                // [Viewer Lab] One Cube texture of the viewer's render device for the six faces through LLImageGL;
+                // each face's uploads go to its layer
                 if (i == 0)
                 {
                     mImages[0]->createOwnTexture(LLTexUnit::TT_CUBE_MAP, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -230,8 +229,7 @@ void LLCubeMap::init(const std::vector<LLPointer<LLImageRaw> >& rawimages)
 void LLCubeMap::initReflectionMap(U32 resolution, U32 components)
 {
     mImages[0] = new LLImageGL(resolution, resolution, components, true);
-    // [Viewer Lab] A Cube texture of the viewer's render device with a full mip chain through LLImageGL, on today's one
-    // name from its pool
+    // [Viewer Lab] A Cube texture of the viewer's render device with a full mip chain through LLImageGL
     S32 intformat = 0;
     U32 pixformat = 0;
     cube_formats(components, intformat, pixformat);
@@ -263,7 +261,7 @@ void LLCubeMap::initEnvironmentMap(const std::vector<LLPointer<LLImageRaw> >& ra
         mImages[i]->setTarget(mTargets[i], LLTexUnit::TT_CUBE_MAP);
         mRawImages[i] = rawimages[i];
         // [Viewer Lab] One Cube texture of the viewer's render device with a full mip chain for the six faces through
-        // LLImageGL, on today's one name from its pool; each face's uploads go to its layer
+        // LLImageGL; each face's uploads go to its layer
         if (i == 0)
         {
             mImages[0]->createOwnTexture(LLTexUnit::TT_CUBE_MAP, intformat, pixformat, GL_UNSIGNED_BYTE,

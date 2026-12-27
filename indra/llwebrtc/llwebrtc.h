@@ -64,6 +64,10 @@
 // exit if it too many iterations with the hardware locked indicating that the worker thread died.
 inline std::atomic<bool> gWebRTCUpdateDevices = false;
 // </FS:minerjr> [FIRE-36022]
+// <Luminous> The number of device operations the worker has started (each place that raises gWebRTCUpdateDevices
+// adds one first), so the co-routine can tell one operation that does not end from several short ones back to back.
+inline std::atomic<uint32_t> gWebRTCDeviceWorkStarts = 0;
+// </Luminous>
 namespace llwebrtc
 {
 typedef std::map<std::string, std::map<std::string, std::string>> LLWebRTCStatsMap;
@@ -307,6 +311,11 @@ LLSYMEXPORT void init(LLWebRTCLogCallback* logSink);
 
 // And should be terminated as part of shutdown.
 LLSYMEXPORT void terminate();
+
+// <Luminous> For a shutdown that does not terminate: stops all calls into the log callback given to init()
+// and into the device observers, without waiting on the webrtc threads. Nothing calls them once this returns.
+LLSYMEXPORT void detachCallbacks();
+// </Luminous>
 
 // Return an interface for device management.
 LLSYMEXPORT LLWebRTCDeviceInterface* getDeviceInterface();

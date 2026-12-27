@@ -342,6 +342,18 @@ private:
     friend void default_unix_signal_handler(int signum, siginfo_t *info, void *);
 #endif
 
+#if !LL_WINDOWS
+public:
+    // [Viewer Lab] The hook the signal handler calls for the first SIGABRT, SIGBUS, SIGFPE, SIGILL or SIGSEGV, on the
+    // thread that got the signal and with the handler's context (a ucontext_t), before the signal goes on to the
+    // system. It runs in a signal handler: no allocation, no lock, no log line. nullptr: none.
+    typedef void (*fatal_signal_hook_t)(int signum, void* context);
+    static void setFatalSignalHook(fatal_signal_hook_t hook) { sFatalSignalHook.store(hook); }
+
+private:
+    static std::atomic<fatal_signal_hook_t> sFatalSignalHook;
+#endif
+
 private:
 #ifdef LL_RELEASE_FOR_DOWNLOAD
     static constexpr bool sLogInSignal = false;

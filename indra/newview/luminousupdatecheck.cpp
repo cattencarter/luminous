@@ -36,6 +36,7 @@
 #include "llhttpconstants.h"
 #include "llnotificationsutil.h"
 #include "llsdjson.h"
+#include "llsys.h"
 #include "llviewercontrol.h"
 #include "llviewerwindow.h"
 #include "llweb.h"
@@ -88,17 +89,30 @@ namespace
         }
         const LLSD pre = newest["prerelease"];
         const std::string pre_version = pre.isMap() ? pre["version"].asString() : std::string();
-        const LuminousUpdateCheck::Offer offer = LuminousUpdateCheck::offerFor(LUMEN_VERSION, release, pre_version);
+        // The Metal line's version, the lowest macOS it runs on, and this Mac's macOS ("26.1.0")
+        const LLSD metal = newest["metal"];
+        const std::string metal_version = metal.isMap() ? metal["version"].asString() : std::string();
+        const std::string metal_macos = metal.isMap() ? metal["minimum_macos"].asString() : std::string();
+        const LLOSInfo& os = LLOSInfo::instance();
+        const std::string macos = llformat("%d.%d.%d", os.mMajorVer, os.mMinorVer, os.mBuild);
+        const LuminousUpdateCheck::Offer offer =
+            LuminousUpdateCheck::offerFor(LUMEN_VERSION, release, pre_version, metal_version, metal_macos, macos);
         if (offer == LuminousUpdateCheck::Offer::None)
         {
             LL_INFOS("LuminousUpdate") << "Up to date: " << LUMEN_VERSION << ", the newest " << release
-                                       << (pre_version.empty() ? std::string() : ", the newest pre-release " + pre_version) << LL_ENDL;
+                                       << (pre_version.empty() ? std::string() : ", the newest pre-release " + pre_version)
+                                       << (metal_version.empty() ? std::string()
+                                           : ", the newest of the Metal line " + metal_version + " (macOS "
+                                             + (metal_macos.empty() ? std::string("any") : metal_macos) + " or later; this is "
+                                             + macos + ")")
+                                       << LL_ENDL;
             return;
         }
         // The version told of, with its own link and notes
         const bool prerelease = offer == LuminousUpdateCheck::Offer::Prerelease;
-        const LLSD offered = prerelease ? pre : newest;
-        const std::string version = prerelease ? pre_version : release;
+        const bool metal_line = offer == LuminousUpdateCheck::Offer::Metal;
+        const LLSD offered = metal_line ? metal : prerelease ? pre : newest;
+        const std::string version = metal_line ? metal_version : prerelease ? pre_version : release;
         // Once a day while this one is older, whichever button -- Download
         // too, so the message still comes the next day to a viewer that was
         // not updated; a newer version at once.
@@ -126,7 +140,8 @@ namespace
         {
             message += "\n\n" + notes;
         }
-        LL_INFOS("LuminousUpdate") << "Luminous " << version << (prerelease ? " (pre-release)" : "") << " is out: telling" << LL_ENDL;
+        LL_INFOS("LuminousUpdate") << "Luminous " << version << (prerelease ? " (pre-release)" : metal_line ? " (the Metal line)" : "")
+                                   << " is out: telling" << LL_ENDL;
         gSavedSettings.setString("LuminousUpdateSeen", version);
         gSavedSettings.setString("LuminousUpdateToldDay", today());
         LLNotificationsUtil::add("LuminousUpdateAvailable", LLSD().with("MESSAGE", message), LLSD(),

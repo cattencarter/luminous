@@ -6,7 +6,8 @@
         "luminous/tone/frame.metal",
         "luminous/tone/present.metal",
         "luminous/tone/temporal.metal",
-        "luminous/tone/overlay.metal"
+        "luminous/tone/overlay.metal",
+        "luminous/tone/dofafter.metal"
       ],
       "defines": {},
       "compute": [],
@@ -68,6 +69,111 @@
         {
           "vertex": "luminous_fullscreen_vs",
           "fragment": "luminous_present_screen_nodepth_fs",
+          "colorFormats": [
+            "RGBA8Unorm"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_present_temporal_dof_fs",
+          "colorFormats": [
+            "RGBA8Unorm"
+          ],
+          "depthFormat": "Depth32Float",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_present_temporal_dof_nodepth_fs",
+          "colorFormats": [
+            "RGBA8Unorm"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_present_screen_dof_fs",
+          "colorFormats": [
+            "RGBA8Unorm"
+          ],
+          "depthFormat": "Depth32Float",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_present_screen_dof_nodepth_fs",
+          "colorFormats": [
+            "RGBA8Unorm"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_dof_after_cof_fs",
+          "colorFormats": [
+            "RGBA16Float"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_dof_after_average_fs",
+          "colorFormats": [
+            "R16Float"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_dof_after_cycle_fs",
+          "colorFormats": [
+            "R16Float",
+            "RGBA8Unorm",
+            "RGBA8Unorm"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_dof_after_cycle_circle_fs",
+          "colorFormats": [
+            "R16Float",
+            "RGBA8Unorm",
+            "RGBA8Unorm",
+            "RGBA8Unorm",
+            "RGBA8Unorm"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_dof_after_cof_cycle_fs",
+          "colorFormats": [
+            "RGBA16Float"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_dof_after_cof_averaged_fs",
+          "colorFormats": [
+            "RGBA16Float"
+          ],
+          "depthFormat": "",
+          "blend": "none"
+        },
+        {
+          "vertex": "luminous_fullscreen_vs",
+          "fragment": "luminous_dof_after_gather_fs",
           "colorFormats": [
             "RGBA8Unorm"
           ],

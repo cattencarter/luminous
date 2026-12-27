@@ -1,4 +1,4 @@
-// Helpers every lens program shares: the filters the translated lens passes use, written for explicit levels so
+// Helpers every lens program shares: the lens filters, written for explicit levels so
 // that compute kernels and fragment functions read alike, and the picture's measure inside a render's frame.
 
 #ifndef LUMINOUS_LENS_COMMON_H
@@ -36,7 +36,7 @@ constant float2 LENS_JIMENEZ_OFFSETS[13] = {
     float2(1.0, 1.0), float2(-1.0, -1.0), float2(1.0, -1.0),
 };
 
-/// The translated down pass's sum of its thirteen bilinear taps (LENS_JIMENEZ_OFFSETS' order): five overlapping 2x2
+/// The down pass's sum of its thirteen bilinear taps (LENS_JIMENEZ_OFFSETS' order): five overlapping 2x2
 /// boxes, the centre one a half, the four corners an eighth each, every tap clamped below half float's top.
 inline float3 lensJimenez13(thread const float3* t)
 {
@@ -72,7 +72,7 @@ inline float3 lensDownSample(texture2d<float> source, float2 uv, float2 texel)
     return lensJimenez13(t);
 }
 
-/// The metered exposure, as the translated passes read it (the 1 x 1 map at its middle).
+/// The metered exposure (the 1 x 1 map at its middle).
 inline float lensExposure(texture2d<float> exposure)
 {
     return exposure.sample(lensLinearClamp, float2(0.5), level(0.0)).r;

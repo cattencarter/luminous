@@ -422,8 +422,8 @@ U32 metalClearKey(const PassFormats& formats);
 
 /// The clear program for a key, in GLSL: the vertex stage makes one triangle over the whole
 /// attachment from gl_VertexID, a front face as GL's; the fragment stage writes clear_color to each
-/// color attachment, as uvec4(clear_color) for an integer one (glClearBufferuiv's GLuint(rgba[i]),
-/// llrhigl.cpp), and clear_depth to gl_FragDepth with a depth attachment. Attachments of one type are
+/// color attachment, as uvec4(clear_color) for an integer one (glClearBufferuiv's GLuint(rgba[i])),
+/// and clear_depth to gl_FragDepth with a depth attachment. Attachments of one type are
 /// one output array, as the translator takes only one fragment output.
 ProgramDesc metalClearProgramDesc(U32 key);
 
@@ -2465,6 +2465,7 @@ public:
     /// The pass timer (MetalPassTimes), on the timestamp heap's tick rate; false after a WARN line without one.
     bool startPassTimes(U32 frames, const std::string& path, std::function<void()> done) override;
     void stopPassTimes() override;
+    bool gpuBusyTotal(F64& seconds, U64& late) override;
     MetalPassTimes& passTimes() { return mPassTimes; }
 
     // Sample queries on the visibility result buffer -------------------------------------------------------
@@ -3045,10 +3046,12 @@ private:
     U64 mGateValue = 0;
     bool mFailNextFeedback = false;
     NSError* mInjectedError = nil; ///< the next submission's feedback error (injectNextFeedbackError)
-    /// Test runs only: LL_METAL_TEST_FAULT's access-revoked@N or frame-hang@N, read when the device was made
-    /// with the debug setting (metalTestFault); the frame, 0 for none, and the fault, applied once
+    /// Test runs only: LL_METAL_TEST_FAULT's access-revoked@N, frame-hang@N, crash@N, crash-in-handler@N or
+    /// metal-abort@N, read when the device was made with the debug setting (metalTestFault); the frame, 0 for none,
+    /// and the fault, applied once
+    enum class TestFault : U8 { AccessRevoked, FrameHang, Crash, CrashInHandler, MetalAbort };
     U64 mTestFaultFrame = 0;
-    bool mTestFaultHang = false;
+    TestFault mTestFault = TestFault::AccessRevoked;
     IdMTLSharedEvent mTestHangGate = nil; ///< frame-hang's gate, never signalled before ~MetalDevice
     U32 mWaitLimitMs;
     bool mDebugLabels = false; ///< metalDebug() when the device was made

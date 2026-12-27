@@ -7,7 +7,7 @@
 //   the wide samples of a close-up stay in the cache (after XeGTAO).
 // - luminous_gtao_denoise: a 3 x 3 tent within each surface, from a tile in threadgroup memory.
 // - luminous_gtao_up_fs: the four half-size texels round each pixel by bilinear weight and nearness in
-//   depth, as luminousGTAOUpF.glsl, drawn into the light map's green with the destination multiplied.
+//   depth, drawn into the light map's green with the destination multiplied.
 //
 // A half-size texel's depth is the depth buffer's at the texel's centre in the frame, read again where
 // it is needed instead of being stored beside the visibility.

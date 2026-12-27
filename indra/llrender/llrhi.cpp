@@ -240,26 +240,20 @@ namespace
     }
 }
 
-BackendChoice chooseBackend(BackendType preferred)
+BackendChoice chooseBackend()
 {
-    return chooseBackend(preferred, preferred == BackendType::Metal ? platformFacts() : PlatformFacts());
+    return chooseBackend(platformFacts());
 }
 
-BackendChoice chooseBackend(BackendType preferred, const PlatformFacts& facts)
+BackendChoice chooseBackend(const PlatformFacts& facts)
 {
     BackendChoice choice;
-    if (preferred != BackendType::Metal)
-    {
-        LL_INFOS("RHI") << "Render backend: GL (Metal not asked for)" << LL_ENDL;
-        return choice;
-    }
     if (const char* reason = metalRefusal(facts))
     {
         choice.reason = reason;
-        LL_WARNS("RHI") << "Render backend: GL, because " << reason << LL_ENDL;
+        LL_WARNS("RHI") << "Render backend: none, because " << reason << LL_ENDL;
         return choice;
     }
-    choice.type = BackendType::Metal;
     choice.gpuName = facts.gpuName;
     LL_INFOS("RHI") << "Render backend: Metal" << LL_ENDL;
     return choice;
@@ -292,65 +286,38 @@ namespace
     }
 }
 
-BackendRequest resolveBackendRequest(const BackendRequestFacts& facts)
+void logBackendRequest(const std::string& commandLine, const std::string& saved)
 {
-    BackendRequest request;
-    const Asked commandLine = askedBackend(facts.commandLine);
-    const Asked saved       = askedBackend(facts.saved);
-    const bool  marker      = facts.markerApplies && facts.metalSessionOpen;
-    if (commandLine == Asked::Unknown)
+    switch (askedBackend(commandLine))
     {
-        LL_WARNS("RHI") << "Graphics backend: --backend '" << facts.commandLine
-                        << "' is neither metal nor opengl; GraphicsBackend decides" << LL_ENDL;
-    }
-    if (commandLine == Asked::Metal || commandLine == Asked::GL)
-    {
-        request.type = commandLine == Asked::Metal ? BackendType::Metal : BackendType::GL;
-    }
-    else if (saved == Asked::Metal)
-    {
-        if (marker)
-        {
-            request.fellBack = true;
-            LL_WARNS("RHI") << "Render backend: GL, because the last Metal session did not end normally" << LL_ENDL;
-        }
-        else
-        {
-            request.type = BackendType::Metal;
-        }
-    }
-    else if (saved != Asked::GL)
-    {
-        LL_WARNS("RHI") << "Graphics backend: GraphicsBackend '" << facts.saved << "' is neither OpenGL nor Metal; GL"
+    case Asked::GL:
+        LL_WARNS("RHI") << "Graphics backend: --backend opengl: this version has no OpenGL; Metal" << LL_ENDL;
+        break;
+    case Asked::Unknown:
+        LL_WARNS("RHI") << "Graphics backend: --backend '" << commandLine << "' is neither metal nor opengl; Metal"
                         << LL_ENDL;
+        break;
+    case Asked::None:
+    case Asked::Metal:
+        break;
     }
-    request.setMarker = request.type == BackendType::Metal && facts.markerApplies;
-    // A command-line opengl over a saved Metal keeps the marker, so the next start with the saved choice still falls
-    // back; under a saved choice that is not Metal the marker is stale (a Metal session that saved OpenGL and crashed).
-    request.clearMarker = marker && !request.setMarker && (request.fellBack || saved != Asked::Metal);
-    if (request.clearMarker && !request.fellBack)
+    if (askedBackend(saved) != Asked::Metal)
     {
-        LL_INFOS("RHI") << "Graphics backend: MetalSessionOpen cleared, since GraphicsBackend is not Metal" << LL_ENDL;
+        LL_INFOS("RHI") << "Graphics backend: GraphicsBackend '" << saved << "' is not read; Metal" << LL_ENDL;
     }
-    return request;
 }
 
-bool clearsMetalSessionAtQuit(bool sessionSetMarker, BackendType running)
+std::string windowTitleWithBackend(const std::string& title)
 {
-    return sessionSetMarker && running == BackendType::Metal;
+    return title + " (Metal)";
 }
 
-std::string windowTitleWithBackend(const std::string& title, BackendType running)
-{
-    return title + (running == BackendType::Metal ? " (Metal)" : " (OpenGL)");
-}
-
-UploadThreads uploadThreads(BackendType running, const UploadThreadSettings& settings)
+UploadThreads uploadThreads(const UploadThreadSettings& settings)
 {
     UploadThreads threads;
     threads.textures = settings.renderGLTextures;
     threads.media    = settings.renderGLMedia;
-    if (LL_RHI_METAL && running == BackendType::Metal)
+    if (LL_RHI_METAL)
     {
         threads.textures = threads.textures || settings.metalTextures;
         threads.media    = threads.media || settings.metalMedia;
@@ -417,46 +384,21 @@ bool metalSelectable(S32 macOSMajor)
     return LL_RHI_METAL && macOSMajor >= 26;
 }
 
-std::string graphicsBackendEntry(const std::string& saved)
-{
-    return askedBackend(saved) == Asked::Metal ? "Metal" : "OpenGL";
-}
-
-std::string graphicsBackendToSave(const std::string& saved, const std::string& chosen)
-{
-    const Asked asked = askedBackend(chosen);
-    if (asked != Asked::Metal && asked != Asked::GL)
-    {
-        return std::string();
-    }
-    const std::string entry = asked == Asked::Metal ? "Metal" : "OpenGL";
-    return entry == graphicsBackendEntry(saved) ? std::string() : entry;
-}
-
 Ref<Device> Device::create(const DeviceCreateInfo& info)
 {
-    switch (info.backend.type)
-    {
-    case BackendType::GL:
-        return createGLDevice(info);
-    case BackendType::Metal:
 #if LL_RHI_METAL
+    // The support is checked again: a Mac that cannot run Metal gives a WARN line with the reason.
+    MetalSupport support;
+    Ref<Device> device = metalBackend(support, &info);
+    if (const char* reason = metalRefusal(metalFacts(support)))
     {
-        // The support is checked again, so a hand-made BackendChoice gives null and a WARN line.
-        MetalSupport support;
-        Ref<Device> device = metalBackend(support, &info);
-        if (const char* reason = metalRefusal(metalFacts(support)))
-        {
-            warnCreateFailed("device", "Metal", reason);
-        }
-        return device;
+        warnCreateFailed("device", "Metal", reason);
     }
+    return device;
 #else
-        break;
-#endif
-    }
     warnCreateFailed("device", "Metal", "the Metal backend is not built yet");
     return nullptr;
+#endif
 }
 
 // The viewer's device ----------------------------------------------------------------------------
@@ -464,11 +406,9 @@ Ref<Device> Device::create(const DeviceCreateInfo& info)
 namespace
 {
     // One manual reference (ref() in createViewerDevice, unref() in releaseViewerDevice) rather
-    // than a static Ref, so a process that never reaches LLViewerWindow::shutdownGL makes no GL
-    // call in static destruction. Atomic, because the GL error checks also run on
-    // LLImageGLThread.
+    // than a static Ref, so a process that never reaches LLViewerWindow::shutdownGL releases no native object in
+    // static destruction. Atomic, because LLImageGLThread asks for it too.
     std::atomic<Device*> sViewerDevice{ nullptr };
-    std::atomic<BackendType> sViewerBackend{ BackendType::GL };
 
     std::vector<std::function<void()>>& releaseHooks()
     {
@@ -497,14 +437,6 @@ Device* createViewerDevice(const DeviceCreateInfo& info)
         LL_WARNS("RHI") << "The viewer's render device exists already; there is one per process" << LL_ENDL;
         return device;
     }
-    if (info.backend.type != viewerBackend())
-    {
-        LL_WARNS("RHI") << "The viewer's render device was asked for "
-                        << (info.backend.type == BackendType::GL ? "GL" : "Metal")
-                        << ", but the viewer's backend is "
-                        << (viewerBackend() == BackendType::GL ? "GL" : "Metal") << LL_ENDL;
-        return nullptr;
-    }
     Ref<Device> device = Device::create(info);
     if (device.isNull())
     {
@@ -512,9 +444,8 @@ Device* createViewerDevice(const DeviceCreateInfo& info)
     }
     device->ref();
     sViewerDevice.store(device.get());
-    LL_INFOS("RHI") << "The viewer's render device is created: "
-                    << (info.backend.type == BackendType::GL ? "GL" : "Metal") << ", " << info.width << "x"
-                    << info.height << LL_ENDL;
+    LL_INFOS("RHI") << "The viewer's render device is created: Metal, " << info.width << "x" << info.height
+                    << LL_ENDL;
     return device.get();
 }
 
@@ -541,21 +472,6 @@ void releaseViewerDevice()
     }
     LL_INFOS("RHI") << "The viewer's render device is released" << LL_ENDL;
     device->unref();
-}
-
-BackendType viewerBackend()
-{
-    return sViewerBackend.load();
-}
-
-void setViewerBackend(BackendType type)
-{
-    if (sViewerDevice.load())
-    {
-        LL_WARNS("RHI") << "The viewer's backend cannot change while its render device exists" << LL_ENDL;
-        return;
-    }
-    sViewerBackend.store(type);
 }
 
 ViewerFrame::ViewerFrame()
@@ -2117,7 +2033,7 @@ namespace
     // and GL allows one active query per target. From GL 3.3 "at least one sample" has a target of
     // its own (Capabilities::concurrentSampleQueries), so there SamplesPassed is a class of its own:
     // the tracker allows the overlap and leaves it to GL, as today's raw calls do, and Apple's GL 4.1
-    // refuses it (llrhigl_test's 'LLRHI GL queries' test<1>, p1). Otherwise SamplesPassed shares
+    // refuses it. Otherwise SamplesPassed shares
     // AnySamplesPassed's class.
     int queryClass(QueryType type, bool concurrentSamples)
     {

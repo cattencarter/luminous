@@ -479,8 +479,15 @@ void LLShaderMgr::dumpShaderSource(U32 shader_code_count, GLchar** shader_code_t
     LL_CONT << LL_ENDL;
 }
 
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
+{
+    return false;
+}
+
 void LLShaderMgr::dumpObjectLog(GLuint ret, bool warns, const std::string& filename)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL objects only
     std::string log;
     log = get_object_log(ret);
     std::string fname = filename;
@@ -495,13 +502,6 @@ void LLShaderMgr::dumpObjectLog(GLuint ret, bool warns, const std::string& filen
         LL_SHADER_LOADING_WARNS() << "\n" << log << LL_ENDL;
     }
  }
-
-// [Viewer Lab] LLShaderMgr's GL backend functions. Each holds today's GL calls
-// and does nothing, or gives the neutral value, when GL is not the backend chosen at startup, as llimagegl.cpp's.
-static bool gl_is_backend()
-{
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
-}
 
 // loadShaderFile's check for a GL error on entry.
 static GLenum gl_get_error()
@@ -1350,6 +1350,7 @@ bool LLShaderMgr::describeProgram(const LLGLSLShader* shader, const std::vector<
 
 bool LLShaderMgr::linkProgramObject(GLuint obj, bool suppress_errors)
 {
+    if (!gl_is_backend()) return false; // [Viewer Lab] GL programs only
     //check for errors
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_SHADER("glLinkProgram");
@@ -1383,6 +1384,7 @@ bool LLShaderMgr::linkProgramObject(GLuint obj, bool suppress_errors)
 
 bool LLShaderMgr::validateProgramObject(GLuint obj)
 {
+    if (!gl_is_backend()) return false; // [Viewer Lab] GL programs only
     //check program validity against current GL
     glValidateProgram(obj);
     GLint success = GL_TRUE;
@@ -1543,84 +1545,16 @@ void LLShaderMgr::persistShaderCacheMetadata()
     outstream.close();
 }
 
-bool LLShaderMgr::loadCachedProgramBinary(LLGLSLShader* shader)
+// [Viewer Lab] There are no GL program binaries without a GL backend: nothing is loaded
+bool LLShaderMgr::loadCachedProgramBinary(LLGLSLShader*)
 {
-    if (!mShaderCacheEnabled) return false;
-
-    glProgramParameteri(shader->mProgramObject, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
-
-    auto binary_iter = mShaderBinaryCache.find(shader->mShaderHash);
-    if (binary_iter != mShaderBinaryCache.end())
-    {
-        std::string in_path = gDirUtilp->add(mShaderCacheDir, shader->mShaderHash.asString() + ".shaderbin");
-        auto& shader_info = binary_iter->second;
-        if (shader_info.mBinaryLength > 0)
-        {
-            std::vector<U8> in_data;
-            in_data.resize(shader_info.mBinaryLength);
-
-            LLUniqueFile filep = LLFile::fopen(in_path, "rb");
-            if (filep)
-            {
-                size_t result = fread(in_data.data(), sizeof(U8), in_data.size(), filep);
-                filep.close();
-
-                if (result == in_data.size())
-                {
-                    GLenum error = glGetError(); // Clear current error
-                    glProgramBinary(shader->mProgramObject, shader_info.mBinaryFormat, in_data.data(), shader_info.mBinaryLength);
-
-                    error = glGetError();
-                    GLint success = GL_TRUE;
-                    glGetProgramiv(shader->mProgramObject, GL_LINK_STATUS, &success);
-                    if (error == GL_NO_ERROR && success == GL_TRUE)
-                    {
-                        binary_iter->second.mLastUsedTime = (F32)LLTimer::getTotalSeconds();
-                        LL_INFOS() << "Loaded cached binary for shader: " << shader->mName << LL_ENDL;
-                        return true;
-                    }
-                }
-            }
-        }
-        //an error occured, normally we would print log but in this case it means the shader needs recompiling.
-        LL_INFOS() << "Failed to load cached binary for shader: " << shader->mName << " falling back to compilation" << LL_ENDL;
-        LLFile::remove(in_path);
-        mShaderBinaryCache.erase(binary_iter);
-    }
     return false;
 }
 
-bool LLShaderMgr::saveCachedProgramBinary(LLGLSLShader* shader)
+// [Viewer Lab] There are no GL program binaries without a GL backend: nothing is saved, as with the cache off
+bool LLShaderMgr::saveCachedProgramBinary(LLGLSLShader*)
 {
-    if (!mShaderCacheEnabled) return true;
-
-    ProgramBinaryData binary_info = ProgramBinaryData();
-    glGetProgramiv(shader->mProgramObject, GL_PROGRAM_BINARY_LENGTH, &binary_info.mBinaryLength);
-    if (binary_info.mBinaryLength > 0)
-    {
-        std::vector<U8> program_binary;
-        program_binary.resize(binary_info.mBinaryLength);
-
-        GLenum error = glGetError(); // Clear current error
-        glGetProgramBinary(shader->mProgramObject, static_cast<GLsizei>(program_binary.size() * sizeof(U8)), nullptr, &binary_info.mBinaryFormat, program_binary.data());
-        error = glGetError();
-        if (error == GL_NO_ERROR)
-        {
-            std::string out_path = gDirUtilp->add(mShaderCacheDir, shader->mShaderHash.asString() + ".shaderbin");
-            LLUniqueFile outfile = LLFile::fopen(out_path, "wb");
-            if (outfile)
-            {
-                fwrite(program_binary.data(), sizeof(U8), program_binary.size(), outfile);
-                outfile.close();
-
-                binary_info.mLastUsedTime = (F32)LLTimer::getTotalSeconds();
-
-                mShaderBinaryCache.insert_or_assign(shader->mShaderHash, binary_info);
-                return true;
-            }
-        }
-    }
-    return false;
+    return true;
 }
 
 //virtual
@@ -2292,65 +2226,10 @@ bool LLShaderMgr::writeManifest(const std::string& name, const LLSD& context)
             }
         }
         program["active_texture_channels"] = shader->mActiveTextureChannels;
-        // [Viewer Lab] GL's active size of each array among the active uniforms, by its name without
-        // "[0]" (the shader check compares the Metal reflection's activeArraySize with it); block members included.
+        // [Viewer Lab] GL's array sizes and uniform blocks of the program: a program of the device has none, so both
+        // stay empty
         program["uniform_sizes"] = LLSD::emptyMap();
-        GLint active = 0;
-        if (shader->mProgramObject)
-        {
-            glGetProgramiv(shader->mProgramObject, GL_ACTIVE_UNIFORMS, &active);
-        }
-        for (GLint index = 0; index < active; ++index)
-        {
-            GLchar uniform[256] = { 0 };
-            GLint size = 0;
-            GLenum type = 0;
-            glGetActiveUniform(shader->mProgramObject, (GLuint)index, sizeof(uniform), nullptr, &size, &type, uniform);
-            std::string name(uniform);
-            if (name.size() > 3 && name.ends_with("[0]"))
-            {
-                program["uniform_sizes"][name.substr(0, name.size() - 3)] = size;
-            }
-        }
-        // The uniform blocks GL reports, with their bindings (mapUniforms binds them by name) and
-        // members, which mUniformMap does not hold.
         program["uniform_blocks"] = LLSD::emptyArray();
-        GLint blocks = 0;
-        if (shader->mProgramObject)
-        {
-            glGetProgramiv(shader->mProgramObject, GL_ACTIVE_UNIFORM_BLOCKS, &blocks);
-        }
-        for (GLint block = 0; block < blocks; ++block)
-        {
-            GLchar name[256] = { 0 };
-            GLint binding = -1;
-            GLint count = 0;
-            GLint data_size = 0;
-            glGetActiveUniformBlockName(shader->mProgramObject, block, sizeof(name), nullptr, name);
-            glGetActiveUniformBlockiv(shader->mProgramObject, block, GL_UNIFORM_BLOCK_BINDING, &binding);
-            glGetActiveUniformBlockiv(shader->mProgramObject, block, GL_UNIFORM_BLOCK_DATA_SIZE, &data_size); // [Viewer Lab]
-            glGetActiveUniformBlockiv(shader->mProgramObject, block, GL_UNIFORM_BLOCK_ACTIVE_UNIFORMS, &count);
-            std::vector<GLint> indices(count > 0 ? count : 0);
-            if (count > 0)
-            {
-                glGetActiveUniformBlockiv(shader->mProgramObject, block, GL_UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES, indices.data());
-            }
-            std::vector<std::string> members;
-            for (GLint index : indices)
-            {
-                GLchar member[256] = { 0 };
-                glGetActiveUniformName(shader->mProgramObject, (GLuint)index, sizeof(member), nullptr, member);
-                members.push_back(member);
-            }
-            std::sort(members.begin(), members.end());
-            LLSD entry = llsd::map("name", std::string(name), "binding", binding, "size", data_size, "members",
-                                   LLSD::emptyArray());
-            for (const std::string& member : members)
-            {
-                entry["members"].append(member);
-            }
-            program["uniform_blocks"].append(entry);
-        }
         program["attached"] = LLSD::emptyArray();
         const auto attached = mManifestAttached.find(shader);
         if (attached != mManifestAttached.end())

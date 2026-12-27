@@ -238,7 +238,7 @@ float calcAmbientOcclusion(vec4 pos, vec3 norm, vec2 pos_screen)
 #undef calcAmbientOcclusion
 float calcAmbientOcclusion(vec4 pos, vec3 norm, vec2 pos_screen)
 {
-    // 2: GTAO drawn at half size live (luminousGTAOF), multiplied into the
+    // 2: GTAO drawn at half size live (luminousmetalscreen.cpp), multiplied into the
     // light map after this pass; 1: GTAO here; 0: Linden's.
     if (luminous_gtao >= 2)
     {

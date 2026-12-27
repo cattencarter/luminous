@@ -290,7 +290,7 @@ public:
 
     // [Viewer Lab] True on this thread while LLTexUnit gives the encoder a binding it has made on GL itself: the GL
     // backend then only tracks it, with no flush and no GL, and keeps it apart from the interface's own channels.
-    // Kept as a GL backend switch, its contract with llrender (llrhigl.cpp).
+    // Nothing reads it without a GL backend.
     static bool makesOwnGLBinds();
     // [Viewer Lab] That scope. It puts the previous value back, as LLGLSLShader's and LLVertexBuffer's do, so it nests;
     // per thread (thread_local).
@@ -438,16 +438,9 @@ private:
 // LLTexUnit::bindManual it replaces: false for the unit's stand-in (index below 0); else, when the unit's
 // name differs, a flush, the unit made active and enabled for type, the name kept, glBindTexture and the mips flag, and
 // nothing when it is the same name; true. No id record and no tell: a caller with the device does its own. For llrender's
-// objects that can hold a raw name (the bind_raw helpers, the facades' raw paths) and the GL adapter (GLEncoder,
-// GLNames::bind); viewer code binds textures of the device through bindTexture.
+// objects that can hold a raw name (the bind_raw helpers, the facades' raw paths); viewer code binds textures of the
+// device through bindTexture.
 bool gl_bind_raw_name(LLTexUnit* unit, LLTexUnit::eTextureType type, U32 name, bool has_mips);
-
-// [Viewer Lab] The --debug-gl check of LLTexUnit's binding, a GL backend function in llrender.cpp: when GL
-// is the backend and name is bound for type on GL's active unit, compares the parts of sampling that known_parts marks
-// (bit 0 the filter part: MIN, MAG and, with the capability, MAX_ANISOTROPY; bit 1 the address part: WRAP_S, WRAP_T and,
-// for the cube and 3D types, WRAP_R) with the texture's GL state and warns with the RHI tag on a difference. Returns
-// whether it compared a part. Reads GL state only; declared here for LLTexUnit and the tests.
-bool gl_check_sampling(LLTexUnit::eTextureType type, U32 name, const LL::RHI::SamplerDesc& sampling, U8 known_parts);
 
 class LLLightState
 {
@@ -715,8 +708,8 @@ public:
 
     // [Viewer Lab] While one lives, LLRender's and LLGLState's GL backend functions have made GL's calls for the
     // dynamic state, so the GL backend's dynamic setters only track, and the facades send nothing. It puts the previous
-    // value back, so a nested scope never clears it early. Main thread only (a static, not thread_local). Kept as a GL
-    // backend switch, its contract with llrender (llrhigl.cpp).
+    // value back, so a nested scope never clears it early. Main thread only (a static, not thread_local). Nothing reads
+    // it without a GL backend.
     struct OwnGLState
     {
         OwnGLState();
@@ -727,7 +720,7 @@ public:
         const bool mPrevious;
     };
     static bool makesOwnGLState();
-    // [Viewer Lab] For the GL backend only (llrhigl.cpp), main thread: LLRenderTarget's stack pass has begun on the GL
+    // [Viewer Lab] For a GL backend only, main thread: LLRenderTarget's stack pass has begun on the GL
     // encoder, whose dynamic setters only track it, and has ended (also with the frame or the device). In between,
     // setScissor records the box straight in the pass's tracker, as the encoder's setScissor does inside OwnGLState,
     // and skips a box GL and the record already have. Both forget the box. They stay with OwnGLState.

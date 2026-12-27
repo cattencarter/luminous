@@ -34,7 +34,7 @@ enum LuminousDoFSlots : unsigned int
 enum LuminousDoFTileKind : unsigned int
 {
     LUMINOUS_DOF_KIND_SHARP = 0,      ///< nothing blurred can reach it: the frame stays as it is
-    LUMINOUS_DOF_KIND_FULL = 1,       ///< gathered at every pixel, as the translated gather does
+    LUMINOUS_DOF_KIND_FULL = 1,       ///< gathered at every pixel
     LUMINOUS_DOF_KIND_HALF = 2,       ///< gathered at half size and scaled up
     LUMINOUS_DOF_KIND_QUARTER = 3,    ///< gathered at quarter size and scaled up
 };

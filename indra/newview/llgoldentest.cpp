@@ -188,8 +188,7 @@ extern bool gGoldenDrawUnloadedSelf;      // lldrawpoolavatar.cpp: the own avata
 //                   Paintmap does (LLAdvancedTerrainCreateLocalPaintMap) but without setPaintMap or
 //                   LocalTerrainPaintEnabled, so the terrain draws as before; reads level 0, level 1 and the last level
 //                   of the device texture (its description's, as LLImageGL describes it, at most
-//                   MAX_DISCARD_LEVEL below level 0, on both backends: GL's GL_TEXTURE_MAX_LEVEL stops
-//                   glGenerateMipmap there)
+//                   MAX_DISCARD_LEVEL below level 0)
 //                   back through the readback facade (LLGPUReadback) and rewrites the render profile with
 //                   measured.paintmap {result, size, levels, checksums}, the bake's result, level 0's width and height
 //                   and the levels' MD5s. The
@@ -351,9 +350,7 @@ extern bool gGoldenDrawUnloadedSelf;      // lldrawpoolavatar.cpp: the own avata
 //                                      directly must leave STATE_LOGIN_WAIT as it is (its notification is cancelled)
 //                   After each window scene the drawable, getSize, the back buffer and the window are the view's
 //                   bounds x s, and contentsScale and getSystemUISize are s (s = the scale at RenderHiDPI 1 with the
-//                   override, else the system UI size at the start). On GL (the dev mode's injected refusal) drawn
-//                   runs without the layer and the drawable, glyphs only sets the text, and resize checks the bounds,
-//                   getSize and the window; the other scenes are skipped. The hook logs 'Golden test: metal
+//                   override, else the system UI size at the start). The hook logs 'Golden test: metal
 //                   login passed' when all are done, 'gl manager values' at the start, and keeps checking the
 //                   counters every frame until the quit; with quit it quits once done
 // At startup the test sets the graphics level, GPU class and settings. Once in-world it locks the
@@ -613,7 +610,7 @@ namespace
     void finish(bool quit)
     {
         sState.phase = Phase::Done;
-        // [Viewer Lab] The device's GPU errors from commit feedback, read without waiting (0 on GL)
+        // [Viewer Lab] The device's GPU errors from commit feedback, read without waiting
         if (LL::RHI::Device* device = LL::RHI::viewerDevice())
         {
             LL_INFOS("Golden") << "Golden test: render device GPU errors " << device->gpuErrorCount() << LL_ENDL;
@@ -804,7 +801,7 @@ namespace
                                   "fenceless_syncs", (S32)sync_counts.fencelessSyncs,
                                   "thread_handle_swaps", (S32)sync_counts.threadHandleSwaps,
                                   "deferred_thread_swaps", (S32)sync_counts.deferredThreadSwaps);
-        // [Viewer Lab] The media updates made in the image's own texture, also counted in deferred_swaps; 0 on GL
+        // [Viewer Lab] The media updates made in the image's own texture, also counted in deferred_swaps
         image_gl["in_place_updates"] = (S32)sync_counts.inPlaceUpdates;
         // [Viewer Lab] Information, no check: the main thread's microseconds in createGLTexture with an image
         // and in the swap items' handover of the upload thread's fences (the encoder's waitForFence with the thread's
@@ -815,8 +812,8 @@ namespace
         return image_gl;
     }
 
-    /// measured.metal_uploads on Metal, the upload queue's counts, which level2.py checks in a scene with upload_thread
-    /// (no Fence::wait() on the main thread, no failed command buffer, a submit); undefined on GL.
+    /// measured.metal_uploads, the upload queue's counts, which level2.py checks in a scene with upload_thread
+    /// (no Fence::wait() on the main thread, no failed command buffer, a submit).
     LLSD metalUploadMeasures()
     {
 #if LL_RHI_METAL
@@ -3107,7 +3104,7 @@ namespace
         }
         LL::RHI::Ref<LL::RHI::Readback> readback = device->encoder().readback(
             device->surface()->backBuffer(), 0, 0, { 0, 0, U32(width), U32(height) }, LL::RHI::PixelLayout());
-        // Metal's readback is asynchronous (GL's is done at once), and its rows may have a pitch, as the Metal login
+        // Metal's readback is asynchronous, and its rows may have a pitch, as the Metal login
         // hook's readback reads them.
         if (readback.notNull() && !readback->ready())
         {
@@ -3404,7 +3401,7 @@ namespace
     }
 
     /// [Viewer Lab] The gated GL functions reached since the process began and their calls, by
-    /// "<file>:<function>"; empty on GL. level2.py holds the names to scripts/metal/gated-gl.json on Metal.
+    /// "<file>:<function>" (LLGLGated, llgl.h).
     LLSD gatedGLCalls()
     {
         LLSD gated = LLSD::emptyMap();
@@ -3473,7 +3470,8 @@ namespace
         }
         profile["measured"]["gl_gated"] = gatedGLCalls();
         // [Viewer Lab] The transfers since the process began whose GL operands were not the ones the
-        // facades tracked, under gDebugGL on GL (0 otherwise); level2.py fails a debug_gl run on any.
+        // facades tracked (llimagegl's check under gDebugGL, which needs a GL backend: 0 here); level2.py fails a
+        // debug_gl run on any.
         profile["measured"]["transfer_mismatches"] =
             (LLSD::Integer)std::min<U64>(LLGPUReadback::transferMismatches(), (U64)S32_MAX);
         return profile;
@@ -3655,12 +3653,10 @@ namespace
     /// all five texture slots). The asset has no images, so each slot takes bindTexture's fallback: the flat normal image
     /// for NORMAL, the white image for the others. Before the call each slot's channel is unbound and given the other
     /// image through LLTexUnit, so a slot whose fallback bind did not reach its channel still holds that one. After it,
-    /// each channel is made GL's active unit (another unit first, so it reaches GL whatever gGL's record says) and GL's
-    /// binding is read through gl_check_sampling, which also compares the bound texture's MAG_FILTER with LINEAR (the
-    /// fallback branch sets no sampling, so the image keeps its own) and warns with the RHI tag on a difference, which
-    /// fails the run. Then every channel is unbound through LLTexUnit, so GL and the units agree again, and the shader
-    /// bound before is bound again. Per slot: its channel and what GL holds there (white, flat_normal or other; off GL
-    /// what the encoder's tracker holds); an empty array when the probe cannot run.
+    /// each channel is made the active unit (another unit first) and the texture the encoder's tracker holds on it is
+    /// compared with the two images. Then every channel is unbound through LLTexUnit and the shader bound before is
+    /// bound again. Per slot: its channel and what it holds (white, flat_normal or other); an empty array when the probe
+    /// cannot run.
     LLSD gltfBindTextureProbe()
     {
         LLSD slots = LLSD::emptyArray();
@@ -3690,14 +3686,9 @@ namespace
         };
         constexpr S32 NORMAL_SLOT = (S32)LL::GLTF::TextureType::NORMAL;
         S32 channels[SLOTS];
-        // [Viewer Lab] Golden-only verification, like level 1's GL scenes, which stays: the hook reads
-        // the GL name LLTexUnit's cache holds for each slot's texture only to ask gl_check_sampling, the GL backend's own
-        // check, which unit samples which texture. No viewer path reads or passes these names. Off GL the check is
-        // false, so there the slot holds the fallback whose device texture the encoder's tracker has on its channel
-        // (LLTexUnit::getCurrRHITexture). That branch compares the texture only: it has no MAG_FILTER check,
+        // [Viewer Lab] Golden-only verification: the slot holds the fallback whose device texture the encoder's tracker
+        // has on its channel (LLTexUnit::getCurrRHITexture). It compares the texture only, with no MAG_FILTER check,
         // because the facade's sampling of a texture is private to llrender.
-        U32 white_name = 0;
-        U32 flat_name = 0;
         for (S32 i = 0; i < SLOTS; ++i)
         {
             channels[i] = shader->getTextureChannel(slot_maps[i].first);
@@ -3706,7 +3697,6 @@ namespace
                 LLTexUnit* unit = gGL.getTexUnit(channels[i]);
                 unit->unbind(LLTexUnit::TT_TEXTURE);
                 unit->bindTexture(LLTexUnit::TT_TEXTURE, (i == NORMAL_SLOT ? white : flat)->getGLTexture());
-                (i == NORMAL_SLOT ? white_name : flat_name) = unit->getCurrTexture();
             }
         }
         LL::GLTFSceneManager& manager = LL::GLTFSceneManager::instance();
@@ -3715,8 +3705,6 @@ namespace
             last = -2; // as render does after binding the shader
         }
         manager.bind(*asset, asset->mMaterials[0]);
-        LL::RHI::SamplerDesc linear;
-        linear.magFilter = LL::RHI::MagFilter::Linear;
         for (S32 i = 0; i < SLOTS; ++i)
         {
             LLSD slot = llsd::map("slot", slot_maps[i].second, "channel", channels[i]);
@@ -3724,22 +3712,10 @@ namespace
             {
                 gGL.getTexUnit(channels[i] == 0 ? 1 : 0)->activate();
                 gGL.getTexUnit(channels[i])->activate();
-                const LL::RHI::Device* device = LL::RHI::viewerDevice();
-                if (!device || device->backend() == LL::RHI::BackendType::GL)
-                {
-                    slot["holds"] = white_name && gl_check_sampling(LLTexUnit::TT_TEXTURE, white_name, linear, 4)
-                                        ? "white"
-                                    : flat_name && gl_check_sampling(LLTexUnit::TT_TEXTURE, flat_name, linear, 4)
-                                        ? "flat_normal"
-                                        : "other";
-                }
-                else
-                {
-                    const LL::RHI::Texture* held = gGL.getTexUnit(channels[i])->getCurrRHITexture();
-                    slot["holds"] = held && held == white->getGLTexture()->getRHITexture()  ? "white"
-                                    : held && held == flat->getGLTexture()->getRHITexture() ? "flat_normal"
-                                                                                            : "other";
-                }
+                const LL::RHI::Texture* held = gGL.getTexUnit(channels[i])->getCurrRHITexture();
+                slot["holds"] = held && held == white->getGLTexture()->getRHITexture()  ? "white"
+                                : held && held == flat->getGLTexture()->getRHITexture() ? "flat_normal"
+                                                                                        : "other";
             }
             slots.append(slot);
         }
@@ -3917,12 +3893,12 @@ namespace
         if (LL::RHI::Device* device = LL::RHI::viewerDevice(); device && device->surface())
         {
             const LL::RHI::TextureDesc& back = device->surface()->backBuffer()->desc();
-            measured["rhi"] = llsd::map("backend", device->backend() == LL::RHI::BackendType::GL ? "GL" : "Metal",
+            measured["rhi"] = llsd::map("backend", "Metal",
                                         "device_frames", (S32)(device->frameNumber() - sState.deviceFrameAtWarmup),
                                         "viewer_frames", (S32)(LLFrameTimer::getFrameCount() - sState.viewerFrameAtWarmup),
                                         "surface", pair((S32)back.width, (S32)back.height));
             // On Metal the native depth bias changes over the warm-up, which level2.py
-            // floors per frame (the glow pool draws at -1/-1); not written on GL.
+            // floors per frame (the glow pool draws at -1/-1).
             if (device->backend() == LL::RHI::BackendType::Metal)
             {
                 measured["rhi"]["depth_bias_changes"] = (S32)(metalDepthBiasChanges() - sState.depthBiasChangesAtWarmup);
@@ -3930,7 +3906,7 @@ namespace
             }
             // The uniform blocks: the declared ones by name, the sweeps of
             // the mapped programs since the process began, and the ReflectionProbes block's buffer once updateUniforms
-            // has allocated it. level2.py fails a world run, on GL and on Metal, unless
+            // has allocated it. level2.py fails a world run unless
             // ReflectionProbes is declared, nothing was swept and the buffer is dynamic at the size of
             // LLReflectionMapManager::ReflectionProbeData.
             LLSD& blocks = measured["rhi"]["uniform_blocks"];
@@ -4052,7 +4028,7 @@ namespace
             textures["in_use"]["filter"] = (S32)unknown_filter;
             textures["in_use"]["address"] = (S32)unknown_address;
             // On Metal, the sampler reads over the warm-up of a
-            // type slot that was not the channel's current texture; information only, and not written on GL.
+            // type slot that was not the channel's current texture; information only.
             if (device && device->backend() == LL::RHI::BackendType::Metal)
             {
                 textures["type_slot_reads"] = (S32)(metalTypeSlotReads() - sState.typeSlotReadsAtWarmup);
@@ -4211,8 +4187,8 @@ namespace
         if (sState.phase == Phase::MetalLogin)
         {
             // The Metal login hook's profile only; the login screen run's profile does not have these. The back
-            // buffer is the surface's on Metal and the raw window on GL; LLImageGL's swaps show the login page's media
-            // texture reaching the frame through a deferred swap; geometry_shaders explains the GL-only programs.
+            // buffer is the surface's (the window's size without one); LLImageGL's swaps show the login page's media
+            // texture reaching the frame through a deferred swap; geometry_shaders is the device's capability.
             LL::RHI::Device* device = LL::RHI::viewerDevice();
             if (device && device->backend() == LL::RHI::BackendType::Metal && device->surface())
             {
@@ -4308,8 +4284,8 @@ namespace
         return true;
     }
 
-    /// The back buffer copy's check (back_buffer_copy_check): the copy's pixels on GL, which no unit test fixture has
-    /// a window for. In the snapshot's frame, after saveFrame, while the back buffer still holds the presented frame:
+    /// The back buffer copy's check (back_buffer_copy_check): the copy's pixels, which no unit test fixture has a
+    /// window for. In the snapshot's frame, after saveFrame, while the back buffer still holds the presented frame:
     /// a capture target of the window's size, made as LLSceneMonitor::getCaptureTarget makes its captures (GL_RGB, no
     /// depth), gets the back buffer through copyFromBackBuffer while a scratch target cleared to (1, 0, 1, 1) is bound, so
     /// a copy that reads the bound framebuffer instead of the window's shows magenta. The copy is read back through the
@@ -4452,7 +4428,7 @@ namespace
     }
 
     /// readBackRaw of up to MAX_READBACK_TEXTURES textures in use, as the readiness check enumerates them: 2D with a
-    /// texture on the current backend (LLImageGL::hasTexture: off GL it has no GL name), 1 to 4 components and at most
+    /// texture on the device (LLImageGL::hasTexture), 1 to 4 components and at most
     /// MAX_READBACK_SIZE on a side at the current discard, sorted by id.
     LLSD textureChecks(LLSD& result, std::vector<std::string>& failures)
     {
@@ -4563,8 +4539,7 @@ namespace
         result["result"] = baked;
         LLImageGL* image = tex->getGLTexture();
         // The last level of the device texture, its description's: the device texture has exactly the
-        // levels LLImageGL describes, at most MAX_DISCARD_LEVEL below level 0, on both backends (GL's
-        // GL_TEXTURE_MAX_LEVEL stops glGenerateMipmap there), so log2(dim) is no level on either;
+        // levels LLImageGL describes, at most MAX_DISCARD_LEVEL below level 0, so log2(dim) is no level;
         // without a device texture, log2(dim)
         const LL::RHI::Texture* device_texture = image ? image->getRHITexture() : nullptr;
         const U32 device_levels = device_texture ? device_texture->desc().mipLevels : 0;
@@ -4591,7 +4566,7 @@ namespace
 
     // [Viewer Lab] Golden's own-avatar GPU times (avatar_gpu): after the snapshot and the checks,
     // so no compared pixel changes, LLPipeline::profileAvatar times the own avatar as auto-tune and the Performance
-    // floater do, on whichever backend runs; tests/golden/level2/avatar-times.py sets GL's and Metal's side by side.
+    // floater do; tests/golden/level2/avatar-times.py sets runs side by side.
 
     const U32 AVATAR_PROFILES = 8;         ///< the whole-avatar profiles, each after the last one's result
     const U32 AVATAR_WAIT_IDLES = 300;     ///< the most idles one result may take before the run fails
@@ -4646,8 +4621,7 @@ namespace
     /// the cost the whole-avatar times carry besides the avatar's draws. On Metal that is the G-buffer's clear load and
     /// store, which open and close the pass's one encoder inside the span (the clear is a load action, so the first
     /// draw, or here the pass's end, opens it), and the stamps' own cost; ending the query before the flush
-    /// would measure the stamps alone. On GL the flush only unbinds the framebuffer; what the driver
-    /// does there is its own, and GL's times are information.
+    /// would measure the stamps alone.
     void beginEmptySpan()
     {
         sState.avatarEmptySpan = LLGPUQuery::create(GL_TIME_ELAPSED);
@@ -5705,8 +5679,8 @@ namespace
         const F64 seconds = window["seconds"].asReal();
         sState.mediaResult["media"] = window;
         sState.mediaResult["deferred_swaps"] = (S32)(LLImageGL::syncCounts().deferredSwaps - sState.mediaDeferredSwapsAt);
-        // [Viewer Lab] The window's main-thread updates made in place: on Metal all of window.main_updates,
-        // on GL none (level2.py's media_failures)
+        // [Viewer Lab] The window's main-thread updates made in place: all of window.main_updates
+        // (level2.py's media_failures)
         sState.mediaResult["in_place_updates"] =
             (S32)(LLImageGL::syncCounts().inPlaceUpdates - sState.mediaInPlaceUpdatesAt);
         sState.mediaResult["upload_thread"] = LLImageGLThread::sEnabledMedia;
@@ -5855,7 +5829,7 @@ static void showLoginPage()
 
 #if LL_RHI_METAL
 // The Metal login hook (metal_login): the scenes at the login screen of the Metal UI dev
-// mode, on Metal under the armed raw-GL trap, and their GL counterpart in the dev mode's injected refusal. Window
+// mode, on Metal under the armed raw-GL trap. Window
 // changes go through the idle callbacks, outside display(), as the window system's own do; the checks run here, while
 // the back buffer holds the frame about to be presented.
 namespace
@@ -5887,7 +5861,6 @@ namespace
     {
         bool started = false;
         bool done = false;
-        bool metal = false;      ///< the viewer's device is Metal's (else the dev mode's GL)
         U32 frame = 0;           ///< login-screen frames since the start; the first is 1
         U64 baseFrames = 0;      ///< the device's frame number at the start,
         U64 basePresents = 0;    ///< the surface's presents
@@ -5930,23 +5903,20 @@ namespace
         std::ostringstream text;
         text << "frames " << device.frameNumber() - sMetal.baseFrames << ", presents " << stats.presents - sMetal.basePresents
              << ", swaps " << display_window_swaps() - sMetal.baseSwaps << " since the start";
-        if (sMetal.metal)
+        text << "; presents " << stats.presents << ", drawables presented " << stats.drawablesPresented
+             << ", presents without a drawable " << stats.presentsSkippedZero << ", drawable timeouts "
+             << stats.drawableTimeouts << ", drawable waits " << stats.drawableWaits << ", drawable signals "
+             << stats.drawableSignals << " since the device began";
+        if (stats.presentsPaced > 0)
         {
-            text << "; presents " << stats.presents << ", drawables presented " << stats.drawablesPresented
-                 << ", presents without a drawable " << stats.presentsSkippedZero << ", drawable timeouts "
-                 << stats.drawableTimeouts << ", drawable waits " << stats.drawableWaits << ", drawable signals "
-                 << stats.drawableSignals << " since the device began";
-            if (stats.presentsPaced > 0)
-            {
-                // Only with displaySync off, so the vsync-on scenes' lines do not change
-                text << ", presents left in the back buffer for the window server " << stats.presentsPaced;
-            }
-            if (stats.finishedFlips + stats.finishedSkipped > 0)
-            {
-                // <Luminous> VSync off's finished path likewise
-                text << ", finished frames flipped " << stats.finishedFlips << ", skipped " << stats.finishedSkipped
-                     << ", presented " << stats.finishedPresented << ", held " << stats.finishedHeld;
-            }
+            // Only with displaySync off, so the vsync-on scenes' lines do not change
+            text << ", presents left in the back buffer for the window server " << stats.presentsPaced;
+        }
+        if (stats.finishedFlips + stats.finishedSkipped > 0)
+        {
+            // <Luminous> VSync off's finished path likewise
+            text << ", finished frames flipped " << stats.finishedFlips << ", skipped " << stats.finishedSkipped
+                 << ", presented " << stats.finishedPresented << ", held " << stats.finishedHeld;
         }
         return text.str();
     }
@@ -5963,16 +5933,14 @@ namespace
         const U64 frames = device.frameNumber() - sMetal.baseFrames;
         const U64 presents = stats.presents - sMetal.basePresents;
         const U64 swaps = display_window_swaps() - sMetal.baseSwaps;
-        const bool ok = frames == swaps
-                        && (!sMetal.metal
-                            || (presents == swaps && stats.drawableTimeouts == 0
-                                && stats.presents == (stats.drawablesPresented - stats.finishedPresented)
-                                                         + stats.presentsSkippedZero + stats.presentsPaced
-                                                         + (stats.drawableTimeouts - stats.finishedTimeouts)
-                                                         + stats.finishedFlips + stats.finishedSkipped
-                                && stats.drawableWaits == stats.drawablesPresented
-                                && stats.drawableSignals == stats.drawablesPresented
-                                && (sMetal.scene == "zero" || stats.presentsSkippedZero == sMetal.skippedZero)));
+        const bool ok = frames == swaps && presents == swaps && stats.drawableTimeouts == 0
+                        && stats.presents == (stats.drawablesPresented - stats.finishedPresented)
+                                                 + stats.presentsSkippedZero + stats.presentsPaced
+                                                 + (stats.drawableTimeouts - stats.finishedTimeouts)
+                                                 + stats.finishedFlips + stats.finishedSkipped
+                        && stats.drawableWaits == stats.drawablesPresented
+                        && stats.drawableSignals == stats.drawablesPresented
+                        && (sMetal.scene == "zero" || stats.presentsSkippedZero == sMetal.skippedZero);
         return ok ? std::string() : "the counters are off: " + metalCounts(device);
     }
 
@@ -6037,47 +6005,14 @@ namespace
         return text.str();
     }
 
-    /// The GL counterpart of metalSizesWhy, for the resize scene on GL, whose device has no drawable or layer: what
-    /// keeps getSize and the window from being the view's bounds (width x height points) x s, or empty.
-    std::string sizesOnGLWhy(LLWindow* window, F32 s, F32 width, F32 height)
-    {
-        const CGSize bounds = metalBounds(window);
-        LLCoordWindow size;
-        window->getSize(&size);
-        const S32 w = S32(bounds.width * s);
-        const S32 h = S32(bounds.height * s);
-        const bool ok = F32(bounds.width) == width && F32(bounds.height) == height && size.mX == w && size.mY == h
-                        && gViewerWindow->getWindowWidthRaw() == w && gViewerWindow->getWindowHeightRaw() == h;
-        if (ok)
-        {
-            return {};
-        }
-        std::ostringstream why;
-        why << "bounds " << bounds.width << "x" << bounds.height << " points (wanted " << width << "x" << height
-            << "), s " << s << ": getSize " << size.mX << "x" << size.mY << ", window " << gViewerWindow->getWindowWidthRaw()
-            << "x" << gViewerWindow->getWindowHeightRaw();
-        return why.str();
-    }
-
-    std::string sizesOnGL(LLWindow* window)
-    {
-        const CGSize bounds = metalBounds(window);
-        LLCoordWindow size;
-        window->getSize(&size);
-        std::ostringstream text;
-        text << "bounds " << bounds.width << "x" << bounds.height << " points, getSize " << size.mX << "x" << size.mY
-             << ", window " << gViewerWindow->getWindowWidthRaw() << "x" << gViewerWindow->getWindowHeightRaw();
-        return text.str();
-    }
-
     void metalStep(U32 step)
     {
         sMetal.step = step;
         sMetal.stepFrame = sMetal.frame;
     }
 
-    /// True once the step has had METAL_SETTLE_FRAMES and the sizes agree with s and the bounds (on GL without the
-    /// drawable and the layer); fails after METAL_SETTLE_LIMIT frames.
+    /// True once the step has had METAL_SETTLE_FRAMES and the sizes agree with s and the bounds; fails
+    /// after METAL_SETTLE_LIMIT frames.
     bool metalSettled(LL::RHI::Device& device, LLWindow* window, F32 s, F32 width, F32 height)
     {
         const U32 frames = sMetal.frame - sMetal.stepFrame;
@@ -6085,8 +6020,7 @@ namespace
         {
             return false;
         }
-        const std::string why = sMetal.metal ? metalSizesWhy(device, window, s, width, height)
-                                             : sizesOnGLWhy(window, s, width, height);
+        const std::string why = metalSizesWhy(device, window, s, width, height);
         if (why.empty())
         {
             return true;
@@ -6242,18 +6176,17 @@ namespace
         return sMetal.pageNudged < 0.f ? std::string("no nudge") : llformat("nudged to repaint at %.1f s", sMetal.pageNudged);
     }
 
-    /// The resize scene's last step, on GL and on Metal: the login page painted again at the size the window is back
+    /// The resize scene's last step: the login page painted again at the size the window is back
     /// to. Each window size gives the login panel's browser a new size, and each size change of its media a new texture
     /// (LLViewerMediaImpl::updateMediaImage) and a new segment for its pixels, which LLPluginClassMedia::idle zeroes
     /// (llpluginclassmedia.cpp:240-247). When a paint of the old size reaches the CEF plugin after the change, the
     /// plugin marks the new segment dirty without copying into it (media_plugin_cef.cpp:196-209), so the texture first
     /// gets the zeros, and the page's paint at the new size comes later, on wall-clock time: about 2 s after the size
-    /// change in the runs, on GL and on Metal, so a GL run (faster frames) took its snapshot frame before it and a
-    /// Metal run after it, and the GL snapshot had the zeros where the page belongs. Done once the plugin's size change
+    /// change in the runs, so a snapshot frame taken sooner has the zeros where the page belongs. Done once the plugin's size change
     /// is through, its pixels are not all 0, a media texture update has come since they last changed (metalTrackPage),
     /// and they have stayed so for METAL_PAGE_STEADY_SECONDS; fails METAL_PAGE_SECONDS after the window was asked back.
     /// The viewer's own refresh for this (LLPanelLogin::draw calls LLPluginClassMedia::forceRenderRefresh 2 s after the
-    /// media's size change, "the black screen issue"), which matches the paints that came 2.1 s after it; once in 11 GL
+    /// media's size change, "the black screen issue"), which matches the paints that came 2.1 s after it; once in 11
     /// waits no paint at the new size came within 15 s. So when the page is not back METAL_PAGE_NUDGE_SECONDS after the
     /// window was asked back, the wait makes that call once more, logs it, and waits for the rest of the time.
     /// metalLoginFrame does not count these frames.
@@ -6412,8 +6345,7 @@ namespace
 
     /// The glyphs scene, one frame; true when it is done. New glyphs in the username field are first rasterized when
     /// the field draws them, inside the UI's pass, and their atlas upload breaks the pass on Metal. Step 1 waits
-    /// METAL_GLYPH_STEADY_FRAMES frames, on Metal without an upload inside a pass; then the text is set (on GL that is
-    /// all); step 2 wants an upload pass break within METAL_GLYPH_FRAMES frames: an upload inside a pass that closed
+    /// METAL_GLYPH_STEADY_FRAMES frames, on Metal without an upload inside a pass; then the text is set; step 2 wants an upload pass break within METAL_GLYPH_FRAMES frames: an upload inside a pass that closed
     /// the pass's open segment (MetalEncoderStats::uploadPassBreaks), which the steady frames had none of. The upload
     /// and pass breaks are logged too; a pass break alone can come from other splits (the present's flip).
     bool metalGlyphs(LL::RHI::Device& device)
@@ -6430,7 +6362,7 @@ namespace
         }
         if (sMetal.step == 1)
         {
-            if (sMetal.metal && stats.uploadBreaks != sMetal.uploadBreaks)
+            if (stats.uploadBreaks != sMetal.uploadBreaks)
             {
                 fail(llformat("metal login: glyphs: %llu upload breaks inside a pass by frame %u of the %u frames before the new "
                               "glyphs (hook frame %u): the login screen is not steady",
@@ -6458,11 +6390,6 @@ namespace
                 return false;
             }
             editor->setText(LLStringExplicit(METAL_GLYPH_TEXT));
-            if (!sMetal.metal)
-            {
-                metalLog("glyphs: set on GL");
-                return true;
-            }
             const LL::RHI::MetalEncoderStats set = LL::RHI::metalEncoderStats(device);
             sMetal.uploadBreaks = set.uploadBreaks;
             sMetal.passBreaks = set.passBreaks;
@@ -6495,12 +6422,6 @@ namespace
     bool metalScene(LL::RHI::Device& device, LLWindow* window)
     {
         const std::string& scene = sMetal.scene;
-        const bool metal_only = scene != "drawn" && scene != "glyphs" && scene != "resize"; // these three run on GL too
-        if (metal_only && !sMetal.metal)
-        {
-            metalLog(scene + ": skipped on GL (the Metal part of the hook)");
-            return true;
-        }
         if (scene == "pending_program")
         {
             // One program outside setShaders, a copy of the UI program under a new name; the checks run every
@@ -6524,22 +6445,19 @@ namespace
             std::string why;
             if (sMetal.step == 0)
             {
-                if (sMetal.metal)
+                // The live layer is opaque, has no colorspace, so its frames are not colour matched,
+                // and is BGRA8Unorm (CAMetalLayer.h:46-47, 77, 118-122).
+                const LL::RHI::MetalSurfaceStats layer = LL::RHI::metalSurfaceStats(device);
+                if (!layer.opaque || layer.colorspace || layer.pixelFormat != METAL_LAYER_PIXEL_FORMAT)
                 {
-                    // The live layer is opaque, has no colorspace, so its frames are not colour matched,
-                    // and is BGRA8Unorm (CAMetalLayer.h:46-47, 77, 118-122).
-                    const LL::RHI::MetalSurfaceStats layer = LL::RHI::metalSurfaceStats(device);
-                    if (!layer.opaque || layer.colorspace || layer.pixelFormat != METAL_LAYER_PIXEL_FORMAT)
-                    {
-                        fail(llformat("metal login: drawn: layer: opaque %d, colorspace %s, pixel format %u; wanted opaque, no "
-                                      "colorspace (no colour matching), BGRA8Unorm (%u)",
-                                      layer.opaque, layer.colorspace ? "set" : "nil", layer.pixelFormat,
-                                      METAL_LAYER_PIXEL_FORMAT));
-                        return false;
-                    }
-                    metalLog("drawn: layer: opaque, no colorspace (no colour matching), BGRA8Unorm");
-                    LL::RHI::setMetalDrawableReadback(device, true); // a copy of this frame's drawable at its present
+                    fail(llformat("metal login: drawn: layer: opaque %d, colorspace %s, pixel format %u; wanted opaque, no "
+                                  "colorspace (no colour matching), BGRA8Unorm (%u)",
+                                  layer.opaque, layer.colorspace ? "set" : "nil", layer.pixelFormat,
+                                  METAL_LAYER_PIXEL_FORMAT));
+                    return false;
                 }
+                metalLog("drawn: layer: opaque, no colorspace (no colour matching), BGRA8Unorm");
+                LL::RHI::setMetalDrawableReadback(device, true); // a copy of this frame's drawable at its present
                 std::ostringstream info;
                 if (!metalReadBackBuffer(device, why) || !(why = metalDrawnWhy(info)).empty())
                 {
@@ -6551,11 +6469,6 @@ namespace
                 {
                     fail("metal login: drawn: " + why);
                     return false;
-                }
-                if (!sMetal.metal)
-                {
-                    metalLog("drawn: passed on GL, without the drawable");
-                    return true;
                 }
                 metalStep(1);
                 return false;
@@ -6591,8 +6504,7 @@ namespace
                 {
                     return false;
                 }
-                metalLog(sMetal.metal ? "resize: 64 points larger: " + metalSizes(device, window) + "; " + metalCounts(device)
-                                      : "resize: 64 points larger (GL): " + sizesOnGL(window));
+                metalLog("resize: 64 points larger: " + metalSizes(device, window) + "; " + metalCounts(device));
                 metalSetWindowSize(window, sMetal.windowFrame[2], sMetal.windowFrame[3]);
                 metalStep(2);
                 // The login page's media from here on (metalTrackPage, metalLoginPageBack)
@@ -6611,8 +6523,7 @@ namespace
                 {
                     return false;
                 }
-                metalLog(sMetal.metal ? "resize: back: " + metalSizes(device, window) + "; " + metalCounts(device)
-                                      : "resize: back (GL): " + sizesOnGL(window));
+                metalLog("resize: back: " + metalSizes(device, window) + "; " + metalCounts(device));
                 // Both runs of a pair take their snapshot with the login page painted at this size (metalLoginPageBack)
                 metalStep(3);
                 return false;
@@ -6787,9 +6698,9 @@ namespace
         sMetal.program.reset();
     }
 
-    /// The LLGLManager fields the viewer reads outside llgl.cpp, as one line for the comparison of the Metal runs with the
-    /// GL run (the hook's own list, independent of the CGL store's). Not the raw strings, which only the CGL query
-    /// sets; the extensions as their count and digest.
+    /// The LLGLManager fields the viewer reads outside llgl.cpp, as one line for the comparison of the runs (the
+    /// hook's own list). Not the raw strings, which only the Metal path sets (initFromDevice); the
+    /// extensions as their count and digest.
     void metalLogGLManager()
     {
         const LLGLManager& gl = gGLManager;
@@ -6823,7 +6734,6 @@ namespace
     {
         const LL::RHI::MetalSurfaceStats stats = LL::RHI::metalSurfaceStats(device);
         sMetal.started = true;
-        sMetal.metal = device.backend() == LL::RHI::BackendType::Metal;
         sMetal.baseFrames = device.frameNumber();
         sMetal.basePresents = stats.presents;
         sMetal.baseSwaps = display_window_swaps();
@@ -6836,31 +6746,25 @@ namespace
         std::stable_sort(sMetal.scenes.begin(), sMetal.scenes.end(),
                          [](const auto& a, const auto& b) { return a.first < b.first; });
         std::ostringstream line;
-        line << "start on " << (sMetal.metal ? "Metal" : "GL") << " at RenderHiDPI " << (gHiDPISupport ? 1 : 0)
+        line << "start on Metal at RenderHiDPI " << (gHiDPISupport ? 1 : 0)
              << ", window " << gViewerWindow->getWindowWidthRaw() << "x" << gViewerWindow->getWindowHeightRaw()
              << ", system UI size " << sMetal.uiSize;
-        if (sMetal.metal)
-        {
-            line << ", " << metalSizes(device, window) << ", displaySync " << stats.displaySync;
-        }
+        line << ", " << metalSizes(device, window) << ", displaySync " << stats.displaySync;
         line << ", " << sMetal.scenes.size() << " scenes in " << sState.config["metal_login"]["frames"].asInteger()
              << " frames";
         metalLog(line.str());
         metalLogGLManager();
         // No present has found a 0 before the zero scene, and s is 1 at RenderHiDPI 0.
-        if (sMetal.metal && (sMetal.skippedZero != 0 || (!gHiDPISupport && sMetal.uiSize != 1.f)))
+        if (sMetal.skippedZero != 0 || (!gHiDPISupport && sMetal.uiSize != 1.f))
         {
             fail("metal login: at the start " + metalSizes(device, window) + "; " + metalCounts(device));
             return;
         }
-        if (sMetal.metal)
+        const std::string why = metalSizesWhy(device, window, metalScale(false), F32(metalBounds(window).width),
+                                              F32(metalBounds(window).height));
+        if (!why.empty())
         {
-            const std::string why = metalSizesWhy(device, window, metalScale(false), F32(metalBounds(window).width),
-                                                  F32(metalBounds(window).height));
-            if (!why.empty())
-            {
-                fail("metal login: at the start " + why);
-            }
+            fail("metal login: at the start " + why);
         }
     }
 

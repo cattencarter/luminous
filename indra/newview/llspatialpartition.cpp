@@ -2606,26 +2606,12 @@ void renderPhysicsShape(LLDrawable* drawable, LLVOVolume* volume, bool wireframe
 
             llassert(LLGLSLShader::sCurBoundShader != 0);
             LLVertexBuffer::unbind();
-            // [Viewer Lab] Client arrays only when OpenGL is the renderer chosen at startup; otherwise through the
-            // vertex buffer's draw, as Linden's renderPhysicsShape draws the hull
-            const bool gl = LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
-            if (gl)
-            {
-                glVertexPointer(3, GL_FLOAT, 16, phys_volume->mHullPoints);
-            }
-
             gGL.diffuseColor4fv(color.mV);
 
             gGL.syncMatrices();
-            if (gl)
-            {
-                glDrawElements(GL_TRIANGLES, phys_volume->mNumHullIndices, GL_UNSIGNED_SHORT, phys_volume->mHullIndices);
-            }
-            else
-            {
-                LLVertexBuffer::drawElements(LLRender::TRIANGLES, phys_volume->mHullPoints, nullptr, phys_volume->mNumHullIndices,
-                                             phys_volume->mHullIndices);
-            }
+            // [Viewer Lab] Through the vertex buffer's draw, as Linden's renderPhysicsShape draws the hull
+            LLVertexBuffer::drawElements(LLRender::TRIANGLES, phys_volume->mHullPoints, nullptr, phys_volume->mNumHullIndices,
+                                         phys_volume->mHullIndices);
         }
         else
         {

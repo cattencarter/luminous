@@ -1035,15 +1035,12 @@ void LLDrawPoolAlpha::renderAlphaGroups(U32 mask, bool depth_only, bool rigged, 
                         const U64 key = (U64)(uintptr_t)params.mVertexBuffer.get() * 2654435761ULL
                                         ^ ((U64)params.mStart << 20) ^ (U64)params.mOffset;
                         current_shader->uniform1f(s_alpha_seed, (F32)(key % 10007ULL) / 10007.f);
-                        if (LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal)
-                        {
-                            // the hashed coverage on Metal takes the frame's sub-pixel shift back
-                            static LLStaticHashedString s_alpha_jitter("luminous_alpha_jitter");
-                            F32 jitter_x = 0.f;
-                            F32 jitter_y = 0.f;
-                            LuminousPhotoMode::snapshotJitter(jitter_x, jitter_y);
-                            current_shader->uniform2f(s_alpha_jitter, jitter_x, jitter_y);
-                        }
+                        // the hashed coverage takes the frame's sub-pixel shift back
+                        static LLStaticHashedString s_alpha_jitter("luminous_alpha_jitter");
+                        F32 jitter_x = 0.f;
+                        F32 jitter_y = 0.f;
+                        LuminousPhotoMode::snapshotJitter(jitter_x, jitter_y);
+                        current_shader->uniform2f(s_alpha_jitter, jitter_x, jitter_y);
                     }
                 }
                 // </Luminous>

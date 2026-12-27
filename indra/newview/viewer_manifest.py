@@ -1702,6 +1702,19 @@ class Darwin_x86_64_Manifest(ViewerManifest):
                                 ):
                     dylibs += path_optional(os.path.join(relpkgdir, libfile), libfile)
 
+                # <Luminous> GLOD without OpenGL: the copy in the app no longer loads OpenGL.framework and
+                # GLUT.framework, which nothing in it uses (scripts/glod-without-opengl.sh says how and why).
+                # A build that fails here has a libGLOD.dylib that does use them.
+                glod = os.path.join(libfile_parent, "libGLOD.dylib")
+                if "copy" in self.args['actions']:
+                    if os.path.isfile(glod) and not os.path.islink(glod):
+                        self.run_command(
+                            [os.path.join(self.args['source'], os.pardir, os.pardir, "scripts", "glod-without-opengl.sh"),
+                             glod])
+                    else:
+                        print("GLOD without OpenGL: no file of its own at %s; nothing done" % glod)
+                # </Luminous>
+
                 # <FS:TJ> Keep Vivox only for OpenSim viewers
                 if self.luminous_ships_vivox(): # <Luminous/>
                     # SLVoice executable

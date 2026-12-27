@@ -68,7 +68,7 @@ namespace LuminousHDRSnapshot
 
     /// Called from LLPipeline::renderFinalize just before tonemapping. Does
     /// nothing unless a snapshot is being taken.
-    void capture(LLRenderTarget* hdr_screen, LLRenderTarget* exposure_map);
+    void capture(LLRenderTarget* hdr_screen);
 
     /// Takes the snapshot at the Render tab's size (chosenSize) and writes it
     /// to path. Returns false, with the reason in error, if it could not.
@@ -156,7 +156,7 @@ namespace LuminousHDRSnapshot
     /// or what the custom size comes to.
     F32 chosenScale();
     /// The longest side a render can have: the GPU's largest texture, which
-    /// its render targets share (16384 on Apple silicon, Metal and OpenGL).
+    /// its render targets share (16384 on Apple silicon).
     U32 largestSide();
     /// The shortest long side Custom takes.
     constexpr U32 SMALLEST_LONG_SIDE = 256;
@@ -182,7 +182,7 @@ namespace LuminousHDRSnapshot
     /// capture() reads, every frame but the last when the frames are averaged
     /// as light, and every frame of a render in pieces, the exposure's
     /// included, whose picture is read once after them. rawSnapshot then
-    /// waits for the frame instead of reading it. Always false on OpenGL.
+    /// waits for the frame instead of reading it.
     bool frameReadSkipped();
 
     /// Registers the commit callbacks Luminous.SaveHDRSnapshot (EXR),
@@ -236,8 +236,9 @@ namespace LuminousHDRSnapshot
     /// saying memory is low, so LLViewerTexture::updateClass counts this as
     /// low system memory -- the discard bias rising past the 1.9 at which
     /// textures on screen give way too. Room again with a gigabyte to spare;
-    /// measured twice a second, not while a render waits or renders. After
-    /// 20 s short, objects are drawn with half the user's detail
+    /// measured twice a second, not while a render waits or renders. With
+    /// LuminousMemoryStepDownObjects (off as Luminous ships), after 20 s
+    /// short, objects are drawn with half the user's detail
     /// (RenderVolumeLODFactor, not saved) until there has been room for a
     /// minute with 3 GB to spare.
     bool sceneShort();

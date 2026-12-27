@@ -44,7 +44,7 @@ uniform float max_cof;
 uniform float luminous_lens_share;
 uniform float luminous_lens_fill;
 // The lens distortion the picture has had when Second Life's blur runs on it,
-// 0 if none, and a render's margin (luminousDistortionF.glsl).
+// 0 if none, and a render's margin (lens/finish.metal).
 uniform float luminous_depth_distortion;
 uniform float luminous_frame_scale;
 // </Luminous>
@@ -74,7 +74,7 @@ void main()
     vec2 tc = vary_fragcoord.xy;
 
     // <Luminous> Each pixel's depth from where the lens distortion took the
-    // pixel from, as luminousDistortionF.glsl maps it: read in place, the
+    // pixel from, as the lens's distortion pass maps it: read in place, the
     // depth's outline would lie beside the picture's, and the background
     // along an edge would stay as sharp as what stands in front of it.
     vec2 depth_tc = tc;

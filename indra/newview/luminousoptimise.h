@@ -68,8 +68,8 @@ namespace LuminousOptimise
     /// chose there becomes what the set-up chooses now, Standard unless the Mac needs fewer pixels; the user's own
     /// choice stays.
     void checkStandardLiveScale();
-    /// Once, on a Mac that ran Luminous before (from setUpForThisMac): with the live view's full-size shadow maps the
-    /// default, a base chip that never changed LuminousPhotoLowQualityLiveShadows keeps the smaller maps.
+    /// Once, on a Mac that ran Luminous before (from setUpForThisMac): marks LuminousPhotoLowQualityLiveShadows as
+    /// looked at; its default, the smaller live maps, holds on every chip.
     void checkLiveShadowMaps();
     /// The Luminous settings that follow the Mac, as the set-up chooses them (the live view's resolution, the live
     /// shadow maps, and on a base chip volumetric light and projector beams in renders only), set again without a

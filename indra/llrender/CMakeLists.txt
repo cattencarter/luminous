@@ -3,7 +3,9 @@
 project(llrender)
 
 include(00-Common)
-include(OpenGL)
+if (NOT DARWIN)
+  include(OpenGL) # [Viewer Lab] llrender links OpenGL on Windows and Linux only
+endif ()
 include(FreeType)
 include(LLCommon)
 include(LLImage)
@@ -30,7 +32,6 @@ set(llrender_SOURCE_FILES
     llrendertarget.cpp
     llnativeprogram.cpp
     llrhi.cpp
-    llrhigl.cpp
     llshadermgr.cpp
     lltexture.cpp
     lltexturemanagerbridge.cpp
@@ -65,7 +66,7 @@ set(llrender_HEADER_FILES
     llmslinclude.h
     llnativeprogram.h
     llrhi.h
-    llrhigl.h
+    llrhiglnames.h
     llshadermgr.h
     lltexture.h
     lltexturemanagerbridge.h
@@ -105,6 +106,7 @@ if (DARWIN)
        llrhimetalencoder-objc.mm llrhimetalpipeline-objc.mm llrhimetalsurface-objc.mm
        llrhimetalbinding-objc.mm llrhimetalnative-objc.mm llrhimetalbc7-objc.mm
        llrhimetalraytrace-objc.mm)
+  list(APPEND llrender_SOURCE_FILES llglmanagermetal.cpp) # <Luminous/> LLGLManager's values from the Metal device
   list(APPEND llrender_HEADER_FILES llrhimsl.h llrhimetal.h llrhimetal-objc.h llrhimetalbc7.metal.inc
        llrhiraytrace.h)
   ll_metal_sources(llrhimetaldevice-objc.mm llrhimetalresource-objc.mm llrhimetalencoder-objc.mm
@@ -128,9 +130,11 @@ target_link_libraries(llrender
         llxml
         llwindow
         ll::freetype
-        OpenGL::GL
-        OpenGL::GLU
         )
+# [Viewer Lab] The macOS viewer draws with Metal and does not link OpenGL
+if (NOT DARWIN)
+  target_link_libraries(llrender OpenGL::GL OpenGL::GLU)
+endif ()
 
 if (DARWIN)
   target_link_libraries(llrender ll::glslang ll::spirv_cross ll::metal) # [Viewer Lab]
@@ -143,10 +147,9 @@ if (LL_TESTS)
   set(llrender_TEST_SOURCE_FILES
     llrhi.cpp
     )
-  # The GL backend's tests make their own GL context with CGL, so they run on macOS.
+  # The shader tool chain's tests run on macOS.
   if (DARWIN)
-    list(APPEND llrender_TEST_SOURCE_FILES llrhigl.cpp llrhimsl.cpp)
-    set_property(SOURCE llrhigl.cpp PROPERTY LL_TEST_ADDITIONAL_LIBRARIES llrender llimage)
+    list(APPEND llrender_TEST_SOURCE_FILES llrhimsl.cpp)
     set_property(SOURCE llrhimsl.cpp PROPERTY LL_TEST_ADDITIONAL_SOURCE_FILES tests/llshadertoolchain_metal.mm)
     set_property(SOURCE llrhimsl.cpp PROPERTY LL_TEST_ADDITIONAL_LIBRARIES
       ll::glslang ll::spirv_cross "-framework Metal" "-framework Foundation")

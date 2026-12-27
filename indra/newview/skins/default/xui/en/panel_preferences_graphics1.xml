@@ -9,8 +9,8 @@
  width="540"
  label="Graphics"
  name="Display panel">
-  <!-- <Luminous> the "texture compression" checkbox's tool tip on Metal (luminous_bind_texture_compression); on OpenGL the
-       checkbox keeps its own tool tip (each language's: the driver's compression) -->
+  <!-- <Luminous> the "texture compression" checkbox's tool tip on Metal, in every shipped language
+       (luminous_bind_texture_compression) -->
   <string name="texture_compression_metal_tip">Metal: textures are kept as high-quality BC7 (normal maps of PBR materials as BC5) and take about a quarter of the texture memory. Textures that would show it stay uncompressed.</string>
   <!-- </Luminous> -->
   <tab_container
@@ -980,7 +980,7 @@
          left="10"
          top_pad="5"
          name="texture compression"
-         tool_tip="OpenGL: the graphics driver compresses textures in video memory: less memory, at some cost in colour quality."
+         tool_tip="Metal: textures are kept as high-quality BC7 (normal maps of PBR materials as BC5) and take about a quarter of the texture memory. Textures that would show it stay uncompressed."
          width="315" />
         <check_box
          control_name="RenderHiDPI"
@@ -991,7 +991,7 @@
          left="10"
          top_pad="5"
          name="use HiDPI"
-         tool_tip="Enable OpenGL for High-Resolution Drawing."
+         tool_tip="Draws with every pixel of a Retina (high-resolution) screen."
          width="315" />
         <text
          type="string"
@@ -1240,52 +1240,6 @@ If you do not understand the distinction then leave this control alone."
             Second(s)
         </text>
 
-        <!-- The graphics backend switch: no control_name, so graphics presets never change the backend; shown only where
-             Metal can run (LLPanelPreferenceGraphics::refreshBackendSwitch). -->
-        <text
-         type="string"
-         length="1"
-         follows="left|top"
-         height="16"
-         layout="topleft"
-         left="10"
-         name="graphics_backend_label"
-         top_pad="20"
-         visible="false"
-         width="115">
-            Graphics backend:
-        </text>
-        <combo_box
-         follows="left|top"
-         height="23"
-         layout="topleft"
-         left_pad="5"
-         name="graphics_backend"
-         top_delta="-4"
-         visible="false"
-         width="90">
-            <combo_box.item
-             label="OpenGL"
-             name="OpenGL"
-             value="OpenGL"/>
-            <combo_box.item
-             label="Metal"
-             name="Metal"
-             value="Metal"/>
-        </combo_box>
-        <text
-         type="string"
-         length="1"
-         follows="left|top"
-         height="16"
-         layout="topleft"
-         left_pad="10"
-         name="graphics_backend_note"
-         top_delta="4"
-         visible="false"
-         width="250">
-            (takes effect at the next start)
-        </text>
         <!-- <Luminous> Preview resolution (LuminousPhotoLiveScale), the menu of the Luminous sidebar's Settings tab; greyed
              while FXAA keeps the live view at full size (LLPanelPreferenceGraphics::draw) -->
         <text
@@ -1296,7 +1250,7 @@ If you do not understand the distinction then leave this control alone."
          layout="topleft"
          left="10"
          name="luminous_live_view_label"
-         top_pad="12"
+         top_pad="20"
          width="115">
             Preview resolution:
         </text>
@@ -1327,8 +1281,7 @@ If you do not understand the distinction then leave this control alone."
              name="live_view_half"
              value="0.5" />
         </combo_box>
-        <!-- MetalFX upscaling (MetalFX temporal) under the backend switch, shown with it, greyed unless Metal runs
-             (LLPanelPreferenceGraphics::refreshBackendSwitch) -->
+        <!-- MetalFX upscaling (MetalFX temporal) -->
         <check_box
          control_name="LuminousMetalFXTemporal"
          follows="left|top"
@@ -1339,7 +1292,6 @@ If you do not understand the distinction then leave this control alone."
          name="luminous_metalfx_temporal"
          tool_tip="Builds the 3D view up to every pixel of the screen from a smaller picture and several frames, with Apple's MetalFX: sharper than Standard on a Retina screen, and faster where the view would otherwise draw every pixel. Made for a Retina screen with HiDPI on: on other screens what moves can look grainy, and Luminous asks before switching it on. Anti-aliasing is left out while it runs. Finished pictures are not affected."
          top_pad="8"
-         visible="false"
          width="250" />
         <!-- grey under it while it rests or is held at full size: why, one line or two (LLPanelPreferenceGraphics::draw) -->
         <text

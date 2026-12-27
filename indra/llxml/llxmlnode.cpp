@@ -219,7 +219,9 @@ bool LLXMLNode::removeChild(LLXMLNode *target_child)
     }
     else if (mChildren.notNull())
     {
-        LLXMLChildList::iterator children_itr = mChildren->map.find(target_child->mName);
+        // <Luminous/> lower_bound(), not find(): on a multimap find() gives any entry with that key, and the
+        // walk below needs the first one.
+        LLXMLChildList::iterator children_itr = mChildren->map.lower_bound(target_child->mName);
         while (children_itr != mChildren->map.end())
         {
             if (target_child == children_itr->second)
@@ -1178,8 +1180,9 @@ bool LLXMLNode::getChild(const LLStringTableEntry* name, LLXMLNodePtr& node, boo
 {
     if (mChildren.notNull())
     {
-        LLXMLChildList::const_iterator child_itr = mChildren->map.find(name);
-        if (child_itr != mChildren->map.end())
+        // <Luminous/> The first child of that name: on a multimap find() gives any of them.
+        LLXMLChildList::const_iterator child_itr = mChildren->map.lower_bound(name);
+        if (child_itr != mChildren->map.end() && child_itr->first == name)
         {
             node = (*child_itr).second;
             return true;
@@ -1202,7 +1205,9 @@ void LLXMLNode::getChildren(const LLStringTableEntry* name, LLXMLNodeList &child
 {
     if (mChildren.notNull())
     {
-        LLXMLChildList::const_iterator child_itr = mChildren->map.find(name);
+        // <Luminous/> lower_bound(), not find(): on a multimap find() gives any entry with that key, and the
+        // walk below needs the first one.
+        LLXMLChildList::const_iterator child_itr = mChildren->map.lower_bound(name);
         if (child_itr != mChildren->map.end())
         {
             LLXMLChildList::const_iterator children_end = mChildren->map.end();

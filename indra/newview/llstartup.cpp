@@ -132,6 +132,8 @@
 #include "llinventorymodel.h"
 #include "llinventorymodelbackgroundfetch.h"
 #include "lumenfolders.h"
+#include "lumenaictl.h"   // <Lumen> the directory-reply hooks
+#include "luminousai.h"   // <Luminous>
 #include "llkeyboard.h"
 #include "llloginhandler.h"         // gLoginHandler, SLURL support
 #include "lllogininstance.h" // Host the login module.
@@ -835,11 +837,11 @@ bool idle_startup()
         {
             LLNotificationsUtil::add(gViewerWindow->getInitAlert());
         }
-        // [Viewer Lab] The normal backend choice: this start is GL because the last Metal
-        // session did not end normally, which the start says once. A GL start never sets the flag.
-        if (gMetalFellBack)
+        // [Viewer Lab] A safe start (llappviewer.cpp) has come this far: its notice, once. MetalSafeStartOpen goes
+        // with MetalStartOpen, once the GPU has finished the start's first frame.
+        if (gMetalSafeStart)
         {
-            LLNotificationsUtil::add("MetalFellBackToOpenGL");
+            LLNotificationsUtil::add("MetalSafeStart");
         }
 
         //-------------------------------------------------
@@ -2116,7 +2118,7 @@ bool idle_startup()
 
         // Since we connected, save off the settings so the user doesn't have to
         // type the name/password again if we crash.
-        save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+        save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
         LLUIColorTable::instance().saveUserSettings();
 
         do_startup_frame();
@@ -3056,7 +3058,7 @@ bool idle_startup()
             gSavedSettings.setString( "NextLoginLocation", "" );
 
             // and make sure it's saved
-            save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+            save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
             LLUIColorTable::instance().saveUserSettings();
         };
         // </FS:Ansariel> [FS Login Panel]
@@ -3595,7 +3597,7 @@ void login_callback(S32 option, void *userdata)
         if (!gSavedSettings.getBOOL("RememberPassword"))
         {
             // turn off the setting and write out to disk
-            save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+            save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
             LLUIColorTable::instance().saveUserSettings();
         }
 
@@ -4033,9 +4035,14 @@ void register_viewer_callbacks(LLMessageSystem* msg)
 
     msg->setHandlerFunc("AvatarPickerReply", LLFloaterAvatarPicker::processAvatarPickerReply);
 
-    msg->setHandlerFunc("DirPlacesReply", LLPanelDirBrowser::processDirPlacesReply);
+    // <Lumen> Chain the directory replies so the assistant can search the world too.
+    // One handler per message name, so ours calls upstream's first rather than
+    // replacing it -- which is how Firestorm already attaches their own search.
+    // Only while the assistant is on; otherwise upstream's handlers as they are.
+    msg->setHandlerFunc("DirPlacesReply", LuminousAI::on() ? LumenAIControl::onDirPlacesReply : LLPanelDirBrowser::processDirPlacesReply);
+    // </Lumen>
     msg->setHandlerFunc("DirPeopleReply", LLPanelDirBrowser::processDirPeopleReply);
-    msg->setHandlerFunc("DirEventsReply", LLPanelDirBrowser::processDirEventsReply);
+    msg->setHandlerFunc("DirEventsReply", LuminousAI::on() ? LumenAIControl::onDirEventsReply : LLPanelDirBrowser::processDirEventsReply);  // <Lumen>
     msg->setHandlerFunc("DirGroupsReply", LLPanelDirBrowser::processDirGroupsReply);
     msg->setHandlerFunc("DirClassifiedReply", LLPanelDirBrowser::processDirClassifiedReply);
     msg->setHandlerFunc("DirLandReply", LLPanelDirBrowser::processDirLandReply);

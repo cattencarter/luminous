@@ -34,7 +34,6 @@
 #include "lltimer.h"
 
 #include <ApplicationServices/ApplicationServices.h>
-#include <OpenGL/OpenGL.h>
 
 // AssertMacros.h does bad things.
 #include "fix_macros.h"
@@ -144,13 +143,6 @@ public:
 
     bool allowsLanguageInput() { return mLanguageTextInputAllowed; }
 
-    // [Viewer Lab] Makes the window's GL context on its view when the GL backend creates the device.
-    bool createGLContext() override;
-
-    // [Viewer Lab] Before the Metal backend's device: fills gGLManager from GL on a temporary CGL context,
-    // with no view and no drawable, releases and destroys that context, and leaves mInited false. A query that gets no
-    // context, or leaves one current, ends the run with LL_ERRS.
-    void queryGLManager();
     // [Viewer Lab] Makes the view's CAMetalLayer exist now rather than in AppKit's next display cycle, so getSize
     // already follows the layer's scale when the Metal device is made.
     void makeViewLayer();
@@ -165,9 +157,6 @@ public:
     void destroySharedContext(void* context) override;
 
     void toggleVSync(bool enable_vsync) override;
-
-    // enable or disable multithreaded GL
-    static void setUseMultGL(bool use_mult_gl);
 
 protected:
     LLWindowMacOSX(LLWindowCallbacks* callbacks,
@@ -195,20 +184,14 @@ protected:
 
     bool    shouldPostQuit() { return mPostQuit; }
 
-private:
-    void restoreGLContext();
-
 protected:
     //
     // Platform specific methods
     //
 
-    // [Viewer Lab] createView gets the window and makes the view (the constructor). createContext makes the window's
-    // GL context when the GL backend creates the device (createGLContext).
+    // [Viewer Lab] createView gets the window and makes the view (the constructor).
     bool createView(bool fullscreen, bool enable_vsync);
-    bool createContext(bool enable_vsync);
     void destroyContext();
-    void destroyGLContext(); // [Viewer Lab] destroyContext's GL part
     void setupFailure(const std::string& text, const std::string& caption, U32 type);
     void adjustCursorDecouple(bool warpingMouse = false);
     static MASK modifiersToMask(S16 modifiers);
@@ -228,11 +211,6 @@ protected:
     // Use generic pointers here.  This lets us do some funky Obj-C interop using Obj-C objects without having to worry about any compilation problems that may arise.
     NSWindowRef         mWindow;
     GLViewRef           mGLView;
-    // [Viewer Lab] The GL context (a CGLContextObj) and the shared contexts' pixel format (a CGLPixelFormatObj), as
-    // generic pointers like mWindow and mGLView, so this header names no GL type; only the GL backend functions in
-    // llwindowmacosx.cpp use them.
-    void*               mContext;
-    void*               mPixelFormat;
     CGDirectDisplayID   mDisplay;
 
     LLRect      mOldMouseClip;  // Screen rect to which the mouse cursor was globally constrained before we changed it in clipMouse()
@@ -253,8 +231,6 @@ protected:
     bool        mMinimized;
     U32         mFSAASamples;
     bool        mForceRebuild;
-    // [Viewer Lab] createWindow's enable_vsync, for the GL context made when the device is created
-    bool        mEnableVSync = false;
 
     S32 mDragOverrideCursor;
 
@@ -263,8 +239,6 @@ protected:
     LLPreeditor*    mPreeditor;
 
 public:
-    static bool sUseMultGL;
-
     friend class LLWindowManager;
 
 public:

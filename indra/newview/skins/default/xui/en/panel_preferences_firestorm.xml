@@ -44,11 +44,37 @@
      follows="all"
      label="Extras"
      name="tab-extras" >
+        <!-- <Luminous> The AI assistant's switch. Not tied to its setting: the dialog it opens
+             changes the setting, so Preferences' Cancel does not undo a choice made there. -->
+        <check_box
+         layout="topleft"
+         follows="left|top"
+         top_pad="6"
+         left="10"
+         width="290"
+         height="16"
+         name="checkLuminousAI"
+         label="Allow an AI assistant"
+         tool_tip="Off: Luminous has no AI anywhere. Ticking it first shows what the assistant does and what it sends where.">
+            <check_box.commit_callback
+             function="Luminous.AISwitch" />
+        </check_box>
+        <text
+         layout="topleft"
+         follows="left|top"
+         left_pad="5"
+         height="16"
+         width="150"
+         name="textLuminousAIRestart"
+         text_color="White_25">
+            (requires restart)
+        </text>
+        <!-- </Luminous> -->
         <check_box
          control_name="RestrainedLove"
          layout="topleft"
          follows="left|top"
-         top_pad="6"
+         top_pad="3"
          left="10"
          width="290"
          height="20"

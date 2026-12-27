@@ -1359,10 +1359,6 @@ namespace LuminousObjectMotion
         static LLCachedControl<bool> on(gSavedSettings, "LuminousMetalFXObjectMotion", true);
         static LLCachedControl<bool> timing(gSavedSettings, "LuminousMetalPassTimes", false);
         static LLCachedControl<F32> reactive_strength(gSavedSettings, "LuminousMetalFXObjectReactive", 0.5f);
-        if (!LuminousMetal::metal())
-        {
-            return;
-        }
         if (!timing() && sTiming.passes > 0)
         {
             sayTiming();

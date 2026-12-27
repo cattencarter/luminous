@@ -16,6 +16,8 @@
 //   reads it through the lens's mapping, Glitch reads it where its pattern says (common/glitch.h), and the light
 //   leak, grain and Worn photo follow in the tonemap's order (wornleak.h). A frame drawn for the scaler that the
 //   scaler gave no frame for is scaled with Catmull-Rom and given the same.
+//   Where Second Life's depth of field is drawn after the scaler (LuminousMetalFXDoFAfter, dofafter.h), the frame is
+//   mixed with its blur first, wherever the present reads it.
 // - Motion view (a developer tool): this frame's motion texture, where the object motion was taken, or the reactive
 //   mask the scaler was given, in place of the scaled frame.
 // - Hold: per block of 32 x 32 texels, the largest difference between this frame and the one the hold began with,
@@ -25,6 +27,7 @@
 #include "luminous/common/distortion.h"
 #include "luminous/common/fullscreen.h"
 #include "luminous/common/glitch.h"
+#include "luminous/tone/dofafter.h"
 #include "luminous/tone/toneshared.h"
 #include "luminous/tone/wornleak.h"
 
@@ -131,36 +134,70 @@ inline float4 scaledAt(texture2d<float> frame, float2 uv, constant LuminousTempo
     return frame.read(uint2(texel));
 }
 
+// What the present reads of a frame at a place: its colour, and, where Second Life's depth of field is drawn after the
+// scaler (dof), that colour mixed with the blur by the circle of confusion there (dofafter.h). Without dof the two
+// maps are the frame itself and are not read.
+struct PresentRead
+{
+    texture2d<float> frame;
+    texture2d<float> cofMap;  // the circle of confusion pass: colour, and the circle in alpha
+    texture2d<float> blurMap; // the gather, in its lower left
+    texture2d<float> weightMap; // the mix weight averaged over the frames (LuminousDoFAfterConstants::averagedWeight)
+    bool dof;
+    LuminousDoFAfterConstants d;
+};
+
+// The frame alone.
+inline PresentRead plainRead(texture2d<float> frame)
+{
+    return PresentRead{ frame, frame, frame, frame, false, LuminousDoFAfterConstants{} };
+}
+
+// The frame with the depth of field after the scaler.
+inline PresentRead dofRead(texture2d<float> frame, texture2d<float> cofMap, texture2d<float> blurMap,
+                           texture2d<float> weightMap, constant LuminousDoFAfterConstants& d)
+{
+    return PresentRead{ frame, cofMap, blurMap, weightMap, true, d };
+}
+
+// sharp, read of the frame at the place at (0 to 1 over the world view, through live lens distortion), with the
+// depth of field's blur where it is drawn after the scaler.
+inline float4 withBlur(thread const PresentRead& r, float2 at, float4 sharp, constant LuminousTemporalScreenConstants& s)
+{
+    return r.dof ? luminous_dof_after::mixed(r.frame, r.cofMap, r.blurMap, r.weightMap, at, sharp, s.outputSize, r.d)
+                 : sharp;
+}
+
 // The picture Glitch reads at uv, in linear light: the scaled frame through live lens distortion, as the lens's passes
-// read it, bilinearly, or with Catmull-Rom for a frame the scaler gave no frame for. Glitch draws on the HDR frame
-// before the tonemap; here its colours are mixed in the display's linear light, which measured closer to that than
-// light lifted back toward the scene's.
-inline float3 glitchRead(texture2d<float> frame, float2 uv, constant LuminousTemporalScreenConstants& s, bool catmull)
+// read it, bilinearly, or with Catmull-Rom for a frame the scaler gave no frame for, with the depth of field's blur
+// where it is drawn after the scaler. Glitch draws on the HDR frame before the tonemap; here its colours are mixed in
+// the display's linear light, which measured closer to that than light lifted back toward the scene's.
+inline float3 glitchRead(thread const PresentRead& r, float2 uv, constant LuminousTemporalScreenConstants& s, bool catmull)
 {
     constexpr sampler linearClamp(filter::linear, address::clamp_to_edge);
     const float2 at = s.distortion != 0.0 ? distorted(uv, s) : uv;
-    const float3 c = catmull ? luminous_present::catmullRom(frame, at).rgb : frame.sample(linearClamp, at, level(0.0)).rgb;
-    return toLinear(saturate(c));
+    const float4 c = catmull ? luminous_present::catmullRom(r.frame, at) : r.frame.sample(linearClamp, at, level(0.0));
+    return toLinear(saturate(withBlur(r, at, c, s).rgb));
 }
 
 // Glitch on the scaled frame at the world view's uv, display-referred; the alpha is the pixel's own.
-inline float4 glitched(texture2d<float> frame, float2 uv, float alpha, constant LuminousTemporalScreenConstants& s,
+inline float4 glitched(thread const PresentRead& r, float2 uv, float alpha, constant LuminousTemporalScreenConstants& s,
                        bool catmull)
 {
     const LuminousGlitch g = luminousGlitchAt(uv, s.outputSize.x / max(s.outputSize.y, 1.0), s.outputSize.y,
                                               s.frameScale > 0.0 ? s.frameScale : 1.0, s.pictureAspect, s.glitch,
                                               s.glitchParts, s.glitchSeed);
     float3 colour;
-    colour.r = glitchRead(frame, luminousGlitchUV(g, g.at + g.offset), s, catmull).r;
-    colour.gb = glitchRead(frame, luminousGlitchUV(g, g.at - g.offset), s, catmull).gb;
+    colour.r = glitchRead(r, luminousGlitchUV(g, g.at + g.offset), s, catmull).r;
+    colour.gb = glitchRead(r, luminousGlitchUV(g, g.at - g.offset), s, catmull).gb;
     if (g.vhs > 0.0)
     {
-        const float3 left = glitchRead(frame, luminousGlitchSideUV(g, -1.0), s, catmull);
-        const float3 right = glitchRead(frame, luminousGlitchSideUV(g, 1.0), s, catmull);
+        const float3 left = glitchRead(r, luminousGlitchSideUV(g, -1.0), s, catmull);
+        const float3 right = glitchRead(r, luminousGlitchSideUV(g, 1.0), s, catmull);
         float3 chroma = float3(0.0);
         for (int k = 1; k <= 4; ++k)
         {
-            chroma += luminousGlitchChroma(glitchRead(frame, luminousGlitchBehindUV(g, k), s, catmull));
+            chroma += luminousGlitchChroma(glitchRead(r, luminousGlitchBehindUV(g, k), s, catmull));
         }
         colour = luminousGlitchTape(g, colour, left, right, chroma);
     }
@@ -189,28 +226,30 @@ inline float4 afterUpscale(float4 c, float2 uv, float2 window, constant Luminous
     return c;
 }
 
-// The scaled frame, what was left out of it, then the present's noise and clamp.
-inline float4 scaled(texture2d<float> frame, float2 uv, float2 window, constant LuminousTemporalConstants& k,
+// The scaled frame, with the depth of field's blur where it is drawn after the scaler, what was left out of it, then
+// the present's noise and clamp.
+inline float4 scaled(thread const PresentRead& r, float2 uv, float2 window, constant LuminousTemporalConstants& k,
                      constant LuminousTemporalScreenConstants& s)
 {
-    float4 c = scaledAt(frame, uv, s);
+    float4 c = withBlur(r, s.distortion != 0.0 ? distorted(uv, s) : uv, scaledAt(r.frame, uv, s), s);
     if (s.glitch > 0.0)
     {
-        c = glitched(frame, uv, c.a, s, false);
+        c = glitched(r, uv, c.a, s, false);
     }
     return luminous_present::finish(afterUpscale(c, uv, window, k, s), window);
 }
 
 // A frame drawn for the scaler that the scaler gave no frame for, scaled with Catmull-Rom (through live lens
-// distortion), what was left out of it, then the present's noise and clamp.
-inline float4 screenScaled(texture2d<float> frame, float2 uv, float2 window, constant LuminousTemporalConstants& k,
+// distortion), with the depth of field's blur where it is drawn after the scaler, what was left out of it, then the
+// present's noise and clamp.
+inline float4 screenScaled(thread const PresentRead& r, float2 uv, float2 window, constant LuminousTemporalConstants& k,
                            constant LuminousTemporalScreenConstants& s)
 {
     const float2 at = s.distortion != 0.0 ? distorted(uv, s) : uv;
-    float4 c = luminous_present::catmullRom(frame, at);
+    float4 c = withBlur(r, at, luminous_present::catmullRom(r.frame, at), s);
     if (s.glitch > 0.0)
     {
-        c = glitched(frame, uv, c.a, s, true);
+        c = glitched(r, uv, c.a, s, true);
     }
     return luminous_present::finish(afterUpscale(c, uv, window, k, s), window);
 }
@@ -419,7 +458,43 @@ inline float4 settled(float4 c, uint2 texel, float2 lastUV, float moved, constan
     float4 h = last.sample(linear, lastTexel / k.lastSize);
     h = clamp(select(h, c, isnan(h)), -65504.0, 65504.0);
     float share = mix(k.share, 1.0, saturate(moved / max(k.motionFull, 1e-3)));
-    if (k.react > 1.5)
+    // react 3: the last average's colour is first kept within this frame's layer over the 3 x 3 texels round the place,
+    // then the change is told as with 1. Where something in focus moved off a place the layer there now holds what lay
+    // behind it, and the last average's colour of it lies outside that range, whatever its brightness. The layer is a
+    // blur, so what the jitter's sub-texel step changes at a texel lies within what its neighbours hold, and stays
+    // averaged; at a focus edge the range holds both sides. The alpha keeps its average: it is not seen.
+    // react 4: the change is first told by the weight as with 2, then the last average's colour and weight are both
+    // kept within that range, each channel within its own: the layer's colour is premultiplied by its weight, and the
+    // weight is seen (the frame keeps 1 - it where the layer is added), so a weight left outside would darken the place
+    // or let it show through. Near focus the weight changes too little for 2 to tell, and the colour kept within the
+    // range is what leaves nothing of the old there.
+    const bool clamped = k.react > 2.5;
+    const bool weighed = k.react > 3.5;
+    if (clamped)
+    {
+        float4 lo = c;
+        float4 hi = c;
+        const int2 edge = int2(k.region) - 1;
+        for (int y = -1; y <= 1; ++y)
+        {
+            for (int x = -1; x <= 1; ++x)
+            {
+                const float4 n = settleNow(now, uint2(clamp(int2(texel) + int2(x, y), int2(0), edge)));
+                lo = min(lo, n);
+                hi = max(hi, n);
+            }
+        }
+        if (weighed)
+        {
+            share = max(share, smoothstep(0.25, 0.6, max(max(h.a - hi.a, lo.a - h.a), 0.0)));
+            h = clamp(h, lo, hi);
+        }
+        else
+        {
+            h.rgb = clamp(h.rgb, lo.rgb, hi.rgb);
+        }
+    }
+    if (k.react > 1.5 && !clamped)
     {
         float lo = c.a;
         float hi = c.a;
@@ -435,7 +510,7 @@ inline float4 settled(float4 c, uint2 texel, float2 lastUV, float moved, constan
         }
         share = max(share, smoothstep(0.25, 0.6, max(max(h.a - hi, lo - h.a), 0.0)));
     }
-    else if (k.react > 0.5)
+    else if (k.react > 0.5 && !weighed)
     {
         const float a = luminous_temporal::luma(max(c.rgb, float3(0.0)));
         const float b = luminous_temporal::luma(max(h.rgb, float3(0.0)));
@@ -451,7 +526,9 @@ inline float4 settled(float4 c, uint2 texel, float2 lastUV, float moved, constan
 // moved the place further or, with react, as the layer changed there (something moved in it). With react 2 that is
 // told by the layer's weight (alpha) alone: the last average's weight lying outside what this frame's layer holds round
 // the place (something in focus moved over the blur or off it); what the jitter changes at a focus edge lies within
-// that range, so it stays averaged.
+// that range, so it stays averaged. With react 3 the last average's colour is first kept within this frame's layer's
+// range round the place, and the change is then told as with 1; with react 4 the change is told as with 2, and the last
+// average's colour and weight are then kept within that range.
 fragment float4 luminous_temporal_settle_fs(LuminousFullscreenOut in [[stage_in]],
                                             constant LuminousTemporalSettleConstants& k [[buffer(LUMINOUS_TONE_BUFFER_TEMPORAL)]],
                                             texture2d<float> now [[texture(LUMINOUS_TONE_TEXTURE_FRAME)]],
@@ -523,7 +600,7 @@ fragment LuminousPresentOut luminous_present_temporal_fs(LuminousFullscreenOut i
                                                          depth2d<float> depthMap [[texture(LUMINOUS_TONE_TEXTURE_DEPTH)]])
 {
     LuminousPresentOut out;
-    out.colour = luminous_temporal::scaled(frame, in.uv, in.position.xy, k, s);
+    out.colour = luminous_temporal::scaled(luminous_temporal::plainRead(frame), in.uv, in.position.xy, k, s);
     out.depth = luminous_present::nearestDepth(depthMap, in.uv);
     return out;
 }
@@ -534,7 +611,7 @@ fragment float4 luminous_present_temporal_nodepth_fs(LuminousFullscreenOut in [[
                                                      constant LuminousTemporalScreenConstants& s [[buffer(LUMINOUS_TONE_BUFFER_SCREEN)]],
                                                      texture2d<float> frame [[texture(LUMINOUS_TONE_TEXTURE_FRAME)]])
 {
-    return luminous_temporal::scaled(frame, in.uv, in.position.xy, k, s);
+    return luminous_temporal::scaled(luminous_temporal::plainRead(frame), in.uv, in.position.xy, k, s);
 }
 
 namespace luminous_temporal
@@ -615,7 +692,7 @@ fragment LuminousPresentOut luminous_present_screen_fs(LuminousFullscreenOut in 
                                                        depth2d<float> depthMap [[texture(LUMINOUS_TONE_TEXTURE_DEPTH)]])
 {
     LuminousPresentOut out;
-    out.colour = luminous_temporal::screenScaled(frame, in.uv, in.position.xy, k, s);
+    out.colour = luminous_temporal::screenScaled(luminous_temporal::plainRead(frame), in.uv, in.position.xy, k, s);
     out.depth = luminous_present::nearestDepth(depthMap, in.uv);
     return out;
 }
@@ -626,7 +703,66 @@ fragment float4 luminous_present_screen_nodepth_fs(LuminousFullscreenOut in [[st
                                                    constant LuminousTemporalScreenConstants& s [[buffer(LUMINOUS_TONE_BUFFER_SCREEN)]],
                                                    texture2d<float> frame [[texture(LUMINOUS_TONE_TEXTURE_FRAME)]])
 {
-    return luminous_temporal::screenScaled(frame, in.uv, in.position.xy, k, s);
+    return luminous_temporal::screenScaled(luminous_temporal::plainRead(frame), in.uv, in.position.xy, k, s);
+}
+
+// The presents above with Second Life's depth of field drawn after the scaler (dofafter.h): the scaled frame, or the
+// Catmull-Rom scaled one, mixed with the gather by the circle of confusion pass's circle, or by the averaged mix weight
+// (weightMap, bound in any case), before what was left out of the frame is drawn on it; the depth as above.
+fragment LuminousPresentOut luminous_present_temporal_dof_fs(LuminousFullscreenOut in [[stage_in]],
+                                                             constant LuminousTemporalConstants& k [[buffer(LUMINOUS_TONE_BUFFER_TEMPORAL)]],
+                                                             constant LuminousTemporalScreenConstants& s [[buffer(LUMINOUS_TONE_BUFFER_SCREEN)]],
+                                                             constant LuminousDoFAfterConstants& d [[buffer(LUMINOUS_TONE_BUFFER_DOF)]],
+                                                             texture2d<float> frame [[texture(LUMINOUS_TONE_TEXTURE_FRAME)]],
+                                                             depth2d<float> depthMap [[texture(LUMINOUS_TONE_TEXTURE_DEPTH)]],
+                                                             texture2d<float> cofMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_COF)]],
+                                                             texture2d<float> blurMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_BLUR)]],
+                                                             texture2d<float> weightMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_AVERAGE)]])
+{
+    LuminousPresentOut out;
+    out.colour = luminous_temporal::scaled(luminous_temporal::dofRead(frame, cofMap, blurMap, weightMap, d), in.uv, in.position.xy, k, s);
+    out.depth = luminous_present::nearestDepth(depthMap, in.uv);
+    return out;
+}
+
+fragment float4 luminous_present_temporal_dof_nodepth_fs(LuminousFullscreenOut in [[stage_in]],
+                                                         constant LuminousTemporalConstants& k [[buffer(LUMINOUS_TONE_BUFFER_TEMPORAL)]],
+                                                         constant LuminousTemporalScreenConstants& s [[buffer(LUMINOUS_TONE_BUFFER_SCREEN)]],
+                                                         constant LuminousDoFAfterConstants& d [[buffer(LUMINOUS_TONE_BUFFER_DOF)]],
+                                                         texture2d<float> frame [[texture(LUMINOUS_TONE_TEXTURE_FRAME)]],
+                                                         texture2d<float> cofMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_COF)]],
+                                                         texture2d<float> blurMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_BLUR)]],
+                                                         texture2d<float> weightMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_AVERAGE)]])
+{
+    return luminous_temporal::scaled(luminous_temporal::dofRead(frame, cofMap, blurMap, weightMap, d), in.uv, in.position.xy, k, s);
+}
+
+fragment LuminousPresentOut luminous_present_screen_dof_fs(LuminousFullscreenOut in [[stage_in]],
+                                                           constant LuminousTemporalConstants& k [[buffer(LUMINOUS_TONE_BUFFER_TEMPORAL)]],
+                                                           constant LuminousTemporalScreenConstants& s [[buffer(LUMINOUS_TONE_BUFFER_SCREEN)]],
+                                                           constant LuminousDoFAfterConstants& d [[buffer(LUMINOUS_TONE_BUFFER_DOF)]],
+                                                           texture2d<float> frame [[texture(LUMINOUS_TONE_TEXTURE_FRAME)]],
+                                                           depth2d<float> depthMap [[texture(LUMINOUS_TONE_TEXTURE_DEPTH)]],
+                                                           texture2d<float> cofMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_COF)]],
+                                                           texture2d<float> blurMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_BLUR)]],
+                                                           texture2d<float> weightMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_AVERAGE)]])
+{
+    LuminousPresentOut out;
+    out.colour = luminous_temporal::screenScaled(luminous_temporal::dofRead(frame, cofMap, blurMap, weightMap, d), in.uv, in.position.xy, k, s);
+    out.depth = luminous_present::nearestDepth(depthMap, in.uv);
+    return out;
+}
+
+fragment float4 luminous_present_screen_dof_nodepth_fs(LuminousFullscreenOut in [[stage_in]],
+                                                       constant LuminousTemporalConstants& k [[buffer(LUMINOUS_TONE_BUFFER_TEMPORAL)]],
+                                                       constant LuminousTemporalScreenConstants& s [[buffer(LUMINOUS_TONE_BUFFER_SCREEN)]],
+                                                       constant LuminousDoFAfterConstants& d [[buffer(LUMINOUS_TONE_BUFFER_DOF)]],
+                                                       texture2d<float> frame [[texture(LUMINOUS_TONE_TEXTURE_FRAME)]],
+                                                       texture2d<float> cofMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_COF)]],
+                                                       texture2d<float> blurMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_BLUR)]],
+                                                       texture2d<float> weightMap [[texture(LUMINOUS_TONE_TEXTURE_DOF_AVERAGE)]])
+{
+    return luminous_temporal::screenScaled(luminous_temporal::dofRead(frame, cofMap, blurMap, weightMap, d), in.uv, in.position.xy, k, s);
 }
 
 // The largest difference of any channel between the frame and the reference within this texel's tile of

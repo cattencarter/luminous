@@ -55,20 +55,17 @@ namespace LL::RHI
 class LLImageGL;
 class LLImageGLHandle;
 class LLVertexBuffer; // [Viewer Lab] scaleDown's screen triangle
-// [Viewer Lab] The GL backend's name accessor (llrhigl.h), the one way to LLImageGL's GL name outside the class;
-// also the GL name an LLImageGLHandle stands for, and the handle of a raw name
+// [Viewer Lab] The name accessor (llrhiglnames.h), the one way to LLImageGL's GL name outside the class
 namespace LL::RHI::GLNames
 {
     U32 of(const LLImageGL* image);
-    U32 of(const LLImageGLHandle& handle);
-    LLImageGLHandle handle(U32 name);
 }
 
 // [Viewer Lab] The texture createGLTexture made for its caller (tex_name, with defer_copy the new texture of the caller's
 // later swap), as the caller gives it back to setSubImage, syncToMainThread and syncTexName (doMediaTexUpdate): an opaque
-// handle that only LLImageGL and the GL backend's accessor (LL::RHI::GLNames) open. Inside llrender it is the texture's GL
-// name, 1:1, the GL backend's state, so the GL calls are as before; off GL that name is 0, as for defer_copy's
-// parked texture, which has none. The default handle is the name 0: none, the image's own texture.
+// handle that only LLImageGL opens. Inside llrender it is the texture's GL name, 1:1, which is 0 for a texture of the
+// device, as for defer_copy's parked texture, which has none. The default handle is the name 0: none, the image's own
+// texture.
 class LLImageGLHandle
 {
 public:
@@ -77,8 +74,6 @@ public:
 
 private:
     friend class LLImageGL;
-    friend U32 LL::RHI::GLNames::of(const LLImageGLHandle& handle);
-    friend LLImageGLHandle LL::RHI::GLNames::handle(U32 name);
     explicit LLImageGLHandle(U32 name) : mName(name) {}
 
     U32 mName = 0;
@@ -391,13 +386,12 @@ public:
     // from the pool; without it the raw name and setManualImage. Unit 0 is unbound after it. Main thread.
     static LLPointer<LLImageGL> createFloatImage(S32 width, S32 height, const F32* rgba);
 
-    // [Viewer Lab] This image's name as a texture of the viewer's render device that the image owns: the one name
-    // from LLImageGL's pool and no other GL call, so the caller makes the storage, the uploads and the options as before.
-    // Described with the type, these facade formats, the usage and mip_levels at the image's full size; a
-    // TT_CUBE_MAP_ARRAY texture is a cube map array of `layers` cubes. True when the texture is made. False, with a raw
-    // name from the pool set as setTexName sets it, as before, without the viewer's device, off the main thread, for an
-    // empty TT_CUBE_MAP_ARRAY (no layers), and for a description the table or the device refuses. For LLCubeMap and
-    // LLCubeMapArray; main thread.
+    // [Viewer Lab] A texture of the viewer's render device that the image owns, made with no GL call, so the caller
+    // makes the storage, the uploads and the options as before. Described with the type, these facade formats, the usage
+    // and mip_levels at the image's full size; a TT_CUBE_MAP_ARRAY texture is a cube map array of `layers` cubes. True
+    // when the texture is made. False, with one WARN that names the format and no texture, without the viewer's device,
+    // off the main thread, for an empty TT_CUBE_MAP_ARRAY (no layers), and for a description the table or the device
+    // refuses. For LLCubeMap and LLCubeMapArray; main thread.
     bool createOwnTexture(LLTexUnit::eTextureType type, S32 intformat, U32 pixformat, U32 pixtype, U8 usage, U32 mip_levels,
                           U32 layers = 1, bool allow_compression = true);
     // [Viewer Lab] The GL name of `first`, and its texture of the viewer's render device when `first` owns the name, for an
@@ -418,28 +412,13 @@ public:
     // the viewer's backend.
     static void setLevelRange(LLTexUnit::eTextureType type, S32 max_level);
 
-    // [Viewer Lab] For the render interface's GL backend (llrhigl.cpp): LLImageGL's own textures on the viewer's
-    // device
-    /// True on this thread while LLImageGL creates its texture through the device: the main thread, or the upload
-    /// thread for createGLTexture. The GL backend then takes only a name. Per thread (thread_local); the scope covers
-    /// create_rhi_texture's one createTexture call, which never comes back into it, so it clears on exit instead of
-    /// nesting. A GL backend switch, its contract with llrender (llrhigl.cpp).
-    static bool makesOwnGLStorage();
-    /// A name from generateTextures, recorded with the texture's id for the accounting.
-    static U32 allocateRHITextureName(U64 id);
-    /// The name of the texture setImage re-specifies with another description, for the new texture made on this thread
-    /// to replace it; the registry and the accounting move to the new id. 0 when no such adoption is pending.
-    static U32 adoptRHITextureName(U64 id);
-    /// Hands the name to the deletion lists, unless they have it already.
-    static void freeRHITextureName(U32 name, U64 id);
-
     // [Viewer Lab] LLImageGL's uploads and mipmaps through the viewer's render device: the encoder on the main thread, the
     // upload context on any other
     /// True on this thread while LLImageGL sends its own upload or mipmaps to the device; the GL backend then only tracks
     /// the call, because LLImageGL makes its GL calls itself.
     static bool makesOwnGLUploads();
     /// That scope, for LLImageGL's own calls and the tests. It puts the previous value back, so it nests; per thread
-    /// (thread_local), for the upload thread too. A GL backend switch, its contract with llrender (llrhigl.cpp).
+    /// (thread_local), for the upload thread too. Nothing reads it without a GL backend.
     struct OwnGLUploads
     {
         OwnGLUploads();
@@ -455,7 +434,7 @@ public:
     /// GL backend then only tracks it.
     static bool makesOwnGLTransfers();
     /// That scope, for LLGPUReadback's and LLGPUCopy's own calls and the tests. It puts the previous value back, so it
-    /// nests; per thread (thread_local). A GL backend switch, its contract with llrender (llrhigl.cpp).
+    /// nests; per thread (thread_local). Nothing reads it without a GL backend.
     struct OwnGLTransfers
     {
         OwnGLTransfers();
@@ -506,14 +485,13 @@ public:
 
     bool createGLTexture() ;
     // [Viewer Lab] createGLTexture()'s empty texture as a texture of the viewer's render device that the image owns: the
-    // same steps (GL disabled: a WARN and false; the previous name released as releaseTexName releases it), with the name
-    // taken from one device texture described from the image as it is now (its formats, getWidth(0) x getHeight(0),
+    // same steps (GL disabled: a WARN and false; the previous name released as releaseTexName releases it), with one
+    // device texture described from the image as it is now (its formats, getWidth(0) x getHeight(0),
     // allow_compression && the image's own setting, which is what the caller then gives specifyOwnLevel) with the
-    // caller's usage and mip_levels, through the one generateTextures(1). No other GL call: the caller binds the
-    // image and specifies its levels with specifyOwnLevel. A description the table or the device refuses, an image that
-    // is not a 2D texture, or no device: the raw name from the pool (true, getRHITexture() null), as
-    // createOwnTexture's fallback. Off GL the image owns its texture without a GL name, and that counts as made. False
-    // when neither a name nor an owned texture results. Main thread.
+    // caller's usage and mip_levels. No GL call: the caller binds the image and specifies its levels with
+    // specifyOwnLevel. True when the device texture is made; the image owns it without a GL name. A description the
+    // table or the device refuses, an image that is not a 2D texture, or no device: no texture and no name, a WARN
+    // and false. Main thread.
     // <Luminous/> The texture has TEXTURE_SCENE_LOD_BIAS besides the caller's usage, as createGLTexture's.
     bool createEmptyOwnTexture(U8 usage, U32 mip_levels, bool allow_compression);
     // [Viewer Lab] One level of the image createEmptyOwnTexture made, on the image the caller has bound on the active
@@ -678,7 +656,7 @@ public:
     mutable F32  mLastBindTime; // last time this was bound, by discard level
 
 private:
-    // [Viewer Lab] The GL name is GL-backend state inside llrender, read outside the class through GLNames::of
+    // [Viewer Lab] The GL name, read outside the class through GLNames::of (llrhiglnames.h)
     friend U32 LL::RHI::GLNames::of(const LLImageGL* image);
     LLGLuint getTexName() const { return mTexName; }
 

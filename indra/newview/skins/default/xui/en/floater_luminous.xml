@@ -34,7 +34,6 @@
 	<string name="portrait_subject_animesh">Animesh</string>
 	<string name="portrait_subject_animesh_on">Animesh on [NAME]</string>
 	<string name="rt_reflections_needs_m3">Requires M3 or newer</string>
-	<string name="rt_reflections_needs_metal">Requires M3 or newer and the Metal graphics backend</string>
 	<panel
 	 background_visible="true"
 	 bg_alpha_image="Window_NoTitle_Background"
@@ -1656,7 +1655,7 @@
 						<layout_panel
 						 auto_resize="false"
 						 follows="left|top|right"
-						 height="152"
+						 height="176"
 						 layout="topleft"
 						 name="look_tone_lp"
 						 user_resize="false"
@@ -1679,6 +1678,17 @@
 							 tool_tip="Brighter or darker: +1 twice as bright, -1 half."
 							 top="4"
 							 width="284" />
+							<check_box
+							 control_name="LuminousExposureLock"
+							 follows="left|top"
+							 height="16"
+							 label="Exposure lock"
+							 layout="topleft"
+							 left="22"
+							 name="look_exposure_lock"
+							 tool_tip="Holds the automatic exposure where it is now, for the view and for every render in any shape. The Exposure slider still works on top. Off, a render meters its own frame. Off at each start."
+							 top="26"
+							 width="284" />
 							<slider
 							 control_name="LuminousPhotoContrast"
 							 decimal_digits="2"
@@ -1695,7 +1705,7 @@
 							 name="look_contrast"
 							 text_width="44"
 							 tool_tip="Higher for more contrast, lower for a flatter picture."
-							 top="28"
+							 top="52"
 							 width="284" />
 							<slider
 							 control_name="LuminousPhotoHighlights"
@@ -1713,7 +1723,7 @@
 							 name="look_highlights"
 							 text_width="44"
 							 tool_tip="Left darkens bright areas, such as a washed-out sky; right brightens them."
-							 top="52"
+							 top="76"
 							 width="284" />
 							<slider
 							 control_name="LuminousPhotoShadows"
@@ -1731,7 +1741,7 @@
 							 name="look_shadows"
 							 text_width="44"
 							 tool_tip="Right brightens dark areas, such as a face in shade; left deepens them."
-							 top="76"
+							 top="100"
 							 width="284" />
 							<slider
 							 control_name="LuminousPhotoWhites"
@@ -1749,7 +1759,7 @@
 							 name="look_whites"
 							 text_width="44"
 							 tool_tip="The brightest parts only: left keeps a white dress or sky from burning out."
-							 top="100"
+							 top="124"
 							 width="284" />
 							<slider
 							 control_name="LuminousPhotoBlacks"
@@ -1767,7 +1777,7 @@
 							 name="look_blacks"
 							 text_width="44"
 							 tool_tip="The deepest shadows only: left deeper, right lifted for a faded look."
-							 top="124"
+							 top="148"
 							 width="284" />
 						</layout_panel>
 						<layout_panel
@@ -6266,7 +6276,7 @@
 				<panel
 				 background_visible="false"
 				 follows="left|top"
-				 height="558"
+				 height="582"
 				 layout="topleft"
 				 left="0"
 				 name="luminous_graphics_content"
@@ -6276,7 +6286,7 @@
 					 animate="false"
 					 border_size="0"
 					 follows="left|top|right"
-					 height="558"
+					 height="582"
 					 layout="topleft"
 					 left="0"
 					 name="luminous_graphics_stack"
@@ -6334,6 +6344,26 @@
 								 function="Floater.Show"
 								 parameter="luminous_optimise" />
 							</button>
+						</layout_panel>
+						<layout_panel
+						 auto_resize="false"
+						 follows="left|top|right"
+						 height="24"
+						 layout="topleft"
+						 name="quiet_fan_lp"
+						 user_resize="false"
+						 width="316">
+							<check_box
+							 control_name="LuminousQuietFan"
+							 follows="left|top"
+							 height="16"
+							 label="Quiet fan"
+							 layout="topleft"
+							 left="22"
+							 name="quiet_fan"
+							 tool_tip="Tick this when your Mac runs hot or its fan is loud. The live view keeps its frame rate and gets a little lighter, so the Mac rests in every frame. Untick it to get your own settings back. Renders are not affected."
+							 top="4"
+							 width="284" />
 						</layout_panel>
 						<layout_panel
 						 auto_resize="false"

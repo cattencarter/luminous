@@ -30,6 +30,9 @@
 #include "luminousbenchmark.h" // <Luminous/>
 #include "luminousbugreport.h" // <Luminous/>
 #include "luminousoptimise.h" // <Luminous/>
+#include "luminousquietfan.h" // <Luminous/>
+#include <cerrno> // <Luminous/>
+#include <time.h> // <Luminous/>
 
 // Viewer includes
 #include "llversioninfo.h"
@@ -139,6 +142,7 @@
 #include "llgoldentest.h"
 #include "llrhi.h"
 #include "llrhimetal.h" // [Viewer Lab] metalTestFault
+#include "llmetalcrashmarker.h" // [Viewer Lab] the record of a crash in Metal's code
 
 // Linden library includes
 #include "llavatarnamecache.h"
@@ -210,6 +214,7 @@
 #include "llviewermenu.h"
 #include "llselectmgr.h"
 #include "lltrans.h"
+#include "llpresetsmanager.h" // [Viewer Lab] the safe start's graphics preset
 #include "lltransutil.h"
 #include "lltracker.h"
 #include "llviewerparcelmgr.h"
@@ -310,6 +315,8 @@ using namespace LL;
 
 #include "aoengine.h"
 #include "fsradar.h"
+#include "lumenaictl.h"  // <Lumen>
+#include "luminousai.h"  // <Luminous> the AI assistant's switch
 #include "fsassetblacklist.h"
 #include "bugsplatattributes.h"
 
@@ -418,7 +425,7 @@ bool gDoDisconnect = false;
 
 bool gMetalUIDev = false; // [Viewer Lab] latched in LLAppViewer::init
 std::string gMetalGPUName;  // [Viewer Lab] the startup check's Metal device name
-bool gMetalFellBack = false; // [Viewer Lab] this start is GL because the last Metal session did not end normally
+bool gMetalSafeStart = false; // [Viewer Lab] this start lowers the graphics: Metal failed in the last session
 
 // We don't want anyone, especially threads working on the graphics pipeline,
 // to have to block due to this WorkQueue being full.
@@ -661,7 +668,6 @@ static void settings_to_globals()
     LLWorldMapView::setScaleSetting(gSavedSettings.getF32("MapScale"));
 
 #if LL_DARWIN
-    LLWindowMacOSX::sUseMultGL = gSavedSettings.getBOOL("RenderAppleUseMultGL");
     gHiDPISupport = gSavedSettings.getBOOL("RenderHiDPI");
 #endif
 }
@@ -892,26 +898,56 @@ static void latch_metal_ui_dev()
     gSavedSettings.getControl("SkipBenchmark")->setValue(true, false);
 }
 
-// [Viewer Lab] MetalSessionOpen was set by this session; cleanup clears it while the session still runs on
-// Metal.
+// [Viewer Lab] This session reads and writes the Metal start's settings (METAL_SESSION_SETTINGS): it is no second
+// instance, Metal UI dev mode or golden run, and Metal was not refused.
 static bool sMetalSessionMarked = false;
+// [Viewer Lab] MetalStartOpen was set by this session and is still set: the GPU has not finished its first frame
+// (end_metal_start clears it).
+static bool sMetalStartOpen = false;
 static bool sCompressionLineAtQuit = false; // <Luminous/> the texture compression line written at the main loop's end
 
-// A process that did not set MetalSessionOpen takes the value the file has now, so it never writes back the value it
-// read at its start, which a Metal session that ended since may have cleared. Only a second instance can hold such a
-// value: a first instance that did not set the marker runs while no other session can change it.
+// [Viewer Lab] The settings that make the next start a safe start, and the safe start's own two. A start is a safe
+// start only after a Metal failure:
+//   MetalStartOpen  the last start set it before its Metal device was made, and the GPU never finished that start's
+//                   first frame (the frame that holds the whole start-up), nor did the viewer quit normally before it;
+//   MetalFailed     Metal's own fatal paths set it: the device failed after the window, the GPU stopped responding
+//                   (also when the quit finds the device lost), or Metal's shaders failed
+//                   (stop_for_metal_device_failure, end_metal_session_normally);
+//   the file METAL_CRASH_MARKER_FILE_NAME in the logs folder: the process's first fatal signal came in Metal's or the
+//                   GPU driver's code, or in code they called that is not the viewer's own (llmetalcrashmarker.cpp).
+// Any other end of a session whose first frame the GPU finished (a crash in the viewer's own code, also in a handler
+// Metal calls, an LL_ERRS, a freeze, a forced quit, a kill, power loss, a quit that hangs) sets none of them, and the
+// next start is a normal start.
+static const char* const METAL_SESSION_SETTINGS[] = { "MetalStartOpen", "MetalFailed", "MetalSafeStartOpen",
+                                                      "MetalSafeStartApplied" };
+// [Viewer Lab] The two of them the end of the Metal start clears (end_metal_start). MetalFailed is cleared by the
+// start that reads it; MetalSafeStartApplied by a start that finds the graphics level no longer a safe start's
+// (choose_render_backend).
+static const char* const METAL_SESSION_OPEN_SETTINGS[] = { "MetalStartOpen", "MetalSafeStartOpen" };
+// [Viewer Lab] The crash marker's file, in the logs folder.
+static const std::string METAL_CRASH_MARKER_FILE_NAME = SAFE_FILE_NAME_PREFIX + ".metal_crash_marker";
+// [Viewer Lab] The graphics preset a safe start saves the user's graphics settings to; MetalSafeStart names it.
+static const std::string METAL_SAFE_START_PRESET = "Before safe start";
+
+// A process that does not write METAL_SESSION_SETTINGS takes the values the file has now, so it never writes back the
+// values it read at its start, which a Metal session that started, failed or ended since may have changed. Only a
+// second instance can hold such values: a first instance that does not write them runs while no other session can
+// change them.
 static void keep_stored_metal_session_marker()
 {
     if (sMetalSessionMarked || !LLAppViewer::instance()->isSecondInstance())
     {
         return;
     }
-    // Saved with nondefault_only, so a file without the key holds false; a file that cannot be read leaves the value.
+    // Saved with nondefault_only, so a file without a key holds false; a file that cannot be read leaves the values.
     llifstream file(gSavedSettings.getString("ClientSettingsFile").c_str(), std::ios::binary);
     LLSD stored;
     if (file.is_open() && LLSDParser::PARSE_FAILURE != LLSDSerialize::fromXML(stored, file))
     {
-        gSavedSettings.setBOOL("MetalSessionOpen", stored["MetalSessionOpen"]["Value"].asBoolean());
+        for (const char* name : METAL_SESSION_SETTINGS)
+        {
+            gSavedSettings.setBOOL(name, stored[name]["Value"].asBoolean());
+        }
     }
 }
 
@@ -921,93 +957,317 @@ void save_user_settings()
     gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
 }
 
-// [Viewer Lab] The normal backend choice, before the window: --backend for this start
-// (GraphicsBackendThisStart, never saved), else GraphicsBackend. A saved Metal whose last session did not end
-// normally (MetalSessionOpen still set) gives GL, sets GraphicsBackend to OpenGL and has STATE_FIRST say so once.
-// Asked for Metal, the start sets and saves the marker before the startup check makes its Metal device,
-// so a crash from there on is recorded; a refusing check clears it again. A refusal that needs no device sets none.
-// The Metal UI dev mode and a second instance neither read nor write the marker. On GL with no marker nothing is saved, logged or checked.
-static void choose_render_backend()
+LLSD metal_session_settings()
 {
-    LL::RHI::BackendRequestFacts facts;
-    facts.saved            = gSavedSettings.getString("GraphicsBackend");
-    facts.commandLine      = gSavedSettings.getString("GraphicsBackendThisStart");
-    facts.markerApplies    = !gMetalUIDev && !LLAppViewer::instance()->isSecondInstance();
-    facts.metalSessionOpen = facts.markerApplies && gSavedSettings.getBOOL("MetalSessionOpen");
-    const LL::RHI::BackendRequest request = LL::RHI::resolveBackendRequest(facts);
-    // <Luminous> OpenGL without a Metal attempt: photo mode's HDR switches on, before the settings are saved below
-    if (request.type != LL::RHI::BackendType::Metal)
+    keep_stored_metal_session_marker(); // a second instance: the values the file has now
+    LLSD values = LLSD::emptyMap();
+    for (const char* name : METAL_SESSION_SETTINGS)
     {
-        settings_force_photo_mode_hdr();
+        values[name] = gSavedSettings.getBOOL(name);
     }
-    // </Luminous>
-    if (request.fellBack)
+    return values;
+}
+
+void set_metal_session_settings(const LLSD& values)
+{
+    for (const char* name : METAL_SESSION_SETTINGS)
     {
-        gMetalFellBack = true;
-        gSavedSettings.setString("GraphicsBackend", "OpenGL");
-        // The Metal session's own mark of a crash in its initialization must not drop GL to level 0
-        // (LLViewerWindow's DisplaySettingsNoShaders).
-        gSavedSettings.setBOOL("RenderInitError", false);
+        gSavedSettings.setBOOL(name, values[name].asBoolean());
     }
-    if (request.clearMarker)
+}
+
+// [Viewer Lab] The user's settings file alone, every other entry as the file has it: without MetalStartOpen and
+// MetalSafeStartOpen (clear_start; false, since the file holds only values that differ from the defaults), or with
+// MetalFailed set as a save writes a setting (set_failed). A file that cannot be read is left as it is.
+static void edit_metal_settings_in_file(bool clear_start, bool set_failed)
+{
+    const std::string file_name = gSavedSettings.getString("ClientSettingsFile");
+    LLSD stored;
     {
-        gSavedSettings.setBOOL("MetalSessionOpen", false);
-        save_user_settings();
-    }
-    if (request.type != LL::RHI::BackendType::Metal)
-    {
-        if (gMetalUIDev)
+        llifstream file(file_name.c_str(), std::ios::binary);
+        if (!file.is_open() || LLSDParser::PARSE_FAILURE == LLSDSerialize::fromXML(stored, file) || !stored.isMap())
         {
-            LL_INFOS("AppInit") << "Metal UI dev mode: backend GL (Metal not asked for)" << LL_ENDL;
+            LL_WARNS("AppInit") << "Metal start: " << file_name << " could not be read; left as it is" << LL_ENDL;
+            return;
         }
+    }
+    bool changed = false;
+    if (clear_start)
+    {
+        for (const char* name : METAL_SESSION_OPEN_SETTINGS)
+        {
+            if (stored.has(name))
+            {
+                stored.erase(name);
+                changed = true;
+            }
+        }
+    }
+    if (set_failed)
+    {
+        LLControlVariablePtr control = gSavedSettings.getControl("MetalFailed");
+        LLSD entry = LLSD::emptyMap();
+        entry["Type"]    = "Boolean";
+        entry["Comment"] = control->getComment();
+        entry["Value"]   = true;
+        entry["Backup"]  = control->isBackupable();
+        stored["MetalFailed"] = entry;
+        changed = true;
+    }
+    if (changed)
+    {
+        llofstream file(file_name.c_str());
+        if (file.is_open())
+        {
+            LLSDSerialize::toPrettyXML(stored, file);
+        }
+        LL_INFOS("AppInit") << "Metal start: " << (set_failed ? "MetalFailed set" : "the start's settings cleared")
+                            << " in " << file_name << " only" << LL_ENDL;
+    }
+}
+
+// [Viewer Lab] The Metal start is over: MetalStartOpen and MetalSafeStartOpen go, so an end of the session from here
+// on gives a safe start only when Metal fails. With save_settings they are cleared and the settings saved; without (a
+// quit after a settings restore or import, whose files must stay as written) they are cleared in the settings file
+// alone. Only the session that set MetalStartOpen clears it; a refused start puts the values back itself
+// (choose_render_backend).
+static void end_metal_start(bool save_settings)
+{
+    if (!sMetalStartOpen)
+    {
         return;
     }
-
-    // A refusal that needs no Metal device (a build without Metal, which also covers an x86_64 or Rosetta process, or
-    // macOS older than 26) is known now, so no marker is set or saved for it; the startup check below writes its WARN
-    // line.
-    if (request.setMarker && LL::RHI::metalSelectable(LLOSInfo::instance().mMajorVer))
+    sMetalStartOpen = false;
+    if (!save_settings)
     {
-        gSavedSettings.setBOOL("MetalSessionOpen", true);
-        save_user_settings();
-        sMetalSessionMarked = true;
+        edit_metal_settings_in_file(true, false);
+        return;
     }
-    LL::RHI::BackendChoice choice;
-    if (gMetalUIDev && gSavedSettings.getU32("RenderMetalUIDevInjectRefusal") == 1)
+    for (const char* name : METAL_SESSION_OPEN_SETTINGS)
     {
-        // Test only: the dev mode's injected refusal, with the check's WARN line.
-        choice.reason = "injected refusal (test)";
-        LL_WARNS("RHI") << "Render backend: GL, because " << choice.reason << LL_ENDL;
+        gSavedSettings.setBOOL(name, false);
+    }
+    save_user_settings();
+}
+
+// [Viewer Lab] Metal has failed in this session: MetalFailed is set, here and in the settings file alone, so the
+// next start is a safe start. The other settings are not saved for it: the file keeps what the session last saved,
+// which is what the safe start then keeps as the preset, and a file a settings restore or import has written stays as
+// written. Once a session. Nothing in a session that does not write the Metal start's settings (the Metal UI dev mode,
+// a second instance, a golden run).
+static void record_metal_failure(const std::string& what)
+{
+    static bool recorded = false;
+    if (!sMetalSessionMarked || recorded)
+    {
+        return;
+    }
+    recorded = true;
+    gSavedSettings.setBOOL("MetalFailed", true);
+    edit_metal_settings_in_file(false, true);
+    LL_WARNS("AppInit") << "Metal failure (" << what << "): the next start is a safe start" << LL_ENDL;
+}
+
+// [Viewer Lab] Each frame of the main loop, after its device frame has ended: once the GPU has finished the start's
+// first frame, which holds the whole start-up from the device on and the main loop's first picture, the Metal start
+// is over (end_metal_start).
+static void end_metal_start_after_first_frame()
+{
+    const LL::RHI::Device* device = LL::RHI::viewerDevice();
+    if (sMetalStartOpen && device && !device->deviceLost() && device->completedFrame() > 0)
+    {
+        LL_INFOS("AppInit") << "Metal start: the GPU has finished the first frame; from here only a Metal failure "
+                            << "makes the next start a safe start" << LL_ENDL;
+        end_metal_start(true);
+    }
+}
+
+// [Viewer Lab] The viewer quits normally: a Metal start still open (a quit before the GPU finished the first frame) is
+// over (end_metal_start). It runs where the main loop ends (LLAppViewer::doFrame, the frame that finds the viewer
+// exiting), before voice's shutdown, which can hang until the process ends itself, and again at the start of
+// LLAppViewer::cleanup() for a quit set between frames, which runs no further frame; the second call finds nothing
+// left to clear. A device lost at the quit is a Metal failure (record_metal_failure); MetalStartOpen then stays as
+// it is.
+static void end_metal_session_normally(bool save_settings)
+{
+    const LL::RHI::Device* device = LL::RHI::viewerDevice();
+    if (device && device->deviceLost())
+    {
+        record_metal_failure("the device was lost at the quit");
+        return;
+    }
+    end_metal_start(save_settings);
+}
+
+// [Viewer Lab] A golden run: GoldenTestConfig set (--golden).
+static bool is_golden_run()
+{
+    return gSavedSettings.controlExists("GoldenTestConfig") && !gSavedSettings.getString("GoldenTestConfig").empty();
+}
+
+// [Viewer Lab] The viewer stops for Metal: the text in the log (after what) and in a dialog, then the viewer closes as
+// a window that could not be created closes it (fastQuit(1)). With an injected test fault (MetalTestFault, or the
+// Metal UI dev mode's RenderMetalUIDevInjectRefusal: injected) no one is there to answer, so the dialog is only logged;
+// in a golden run too (GoldenTestConfig set), whose scripts wait for the viewer and would otherwise wait for a box no
+// one closes until their timeout. Before the window as after it. Main thread; does not return.
+static void stop_for_metal(const std::string& what, const std::string& text, bool injected)
+{
+#if LL_RHI_METAL
+    const std::string fault = LL::RHI::metalTestFault();
+#else
+    const std::string fault;
+#endif
+    const bool golden = is_golden_run();
+    LL_WARNS("RHI") << what << ": " << text
+                    << (!fault.empty() ? " (test fault " + fault + ": the dialog is not shown)"
+                        : injected     ? std::string(" (injected: the dialog is not shown)")
+                        : golden       ? std::string(" (golden run: the dialog is not shown)")
+                                       : std::string())
+                    << LL_ENDL;
+    if (fault.empty() && !injected && !golden)
+    {
+        LLAppViewer::instance()->pauseMainloopTimeout();
+        OSMessageBox(text, LLStringUtil::null, OSMB_OK);
+    }
+    LLAppViewer::instance()->fastQuit(1);
+}
+
+// [Viewer Lab] Metal cannot start: MetalRefusedAtStart with the reason, before any window, and the viewer closes.
+static void stop_for_metal_refusal(const std::string& reason, bool injected)
+{
+    LLStringUtil::format_map_t args;
+    args["[VERSION]"] = LUMEN_VERSION;
+    args["[REASON]"]  = reason;
+    stop_for_metal("Metal refused at start, the viewer closes", LLTrans::getString("MetalRefusedAtStart", args),
+                   injected);
+}
+
+// [Viewer Lab] The safe start, after a Metal failure (reason: what the start found, METAL_SESSION_SETTINGS). The
+// user's graphics settings are saved first as the graphics preset METAL_SAFE_START_PRESET, unless they are still a
+// safe start's (MetalSafeStartApplied set, which the caller has cleared already when RenderQualityPerformance is no
+// longer 0), so the preset keeps the settings from before the first. LLViewerWindow then lowers the graphics to level
+// 0 (gMetalSafeStart), STATE_FIRST shows MetalSafeStart, and the end of the Metal start clears MetalSafeStartOpen,
+// which until then says that a safe start is under way. The caller saves the settings.
+static void begin_metal_safe_start(const std::string& reason)
+{
+    LL_WARNS("AppInit") << "Safe start: " << reason << "; graphics level 0" << LL_ENDL;
+    if (gSavedSettings.getBOOL("MetalSafeStartApplied"))
+    {
+        LL_INFOS("AppInit") << "Safe start: the graphics settings are a safe start's already; the preset '"
+                            << METAL_SAFE_START_PRESET << "' stays as it is" << LL_ENDL;
+    }
+    else if (LLPresetsManager::getInstance()->savePreset(PRESETS_GRAPHIC, METAL_SAFE_START_PRESET))
+    {
+        LL_INFOS("AppInit") << "Safe start: the graphics settings are saved as the preset '" << METAL_SAFE_START_PRESET
+                            << "'" << LL_ENDL;
     }
     else
     {
-        choice = LL::RHI::chooseBackend(LL::RHI::BackendType::Metal);
+        LL_WARNS("AppInit") << "Safe start: the preset '" << METAL_SAFE_START_PRESET << "' could not be saved" << LL_ENDL;
     }
-    // <Luminous> Metal refused, so OpenGL: photo mode's HDR switches on, before the settings are saved below
-    if (choice.type != LL::RHI::BackendType::Metal)
+    gSavedSettings.setBOOL("MetalSafeStartApplied", true);
+    gSavedSettings.setBOOL("MetalSafeStartOpen", true);
+    gMetalSafeStart = true;
+}
+
+// [Viewer Lab] The backend choice, before the window: Metal, the viewer's only backend, or the dialog
+// MetalRefusedAtStart and the end of the viewer when the startup check refuses it. --backend (GraphicsBackendThisStart,
+// never saved) and GraphicsBackend are only logged. A start that finds MetalStartOpen or MetalFailed set, or the crash
+// marker's file, is a safe start (begin_metal_safe_start, with what it found as the reason); one that finds
+// MetalStartOpen and MetalSafeStartOpen set (the GPU never finished the first frame of the safe start before it) stops
+// with the dialog MetalSafeStartDidNotFinish and clears MetalSafeStartOpen, so the next start is a safe start again.
+// The start sets and saves MetalStartOpen before the startup check makes its Metal device, so a start that dies from
+// there on is recorded, and clears MetalFailed and then removes the crash marker's file, which it has read; from then
+// on a fatal signal in Metal's code writes the file again (metal_crash_marker_watch). A refusing check puts the settings back as
+// the start found them, a crash marker read as MetalFailed. A refusal that needs no device (a build without Metal,
+// which also covers an x86_64 or Rosetta process, or macOS older than 26) is known now, so nothing is set, saved or
+// removed for it. MetalSafeStartApplied found set while RenderQualityPerformance is not 0 any more (a preset loaded or
+// another level chosen since the safe start) is cleared, so the next safe start saves the preset again.
+// The Metal UI dev mode, a second instance and a golden run neither read nor write these settings or the file.
+static void choose_render_backend()
+{
+    const bool marker_applies = !gMetalUIDev && !LLAppViewer::instance()->isSecondInstance() && !is_golden_run();
+    const bool session_open   = marker_applies && gSavedSettings.getBOOL("MetalStartOpen");
+    if (session_open && gSavedSettings.getBOOL("MetalSafeStartOpen"))
     {
-        settings_force_photo_mode_hdr();
-    }
-    // </Luminous>
-    if (choice.type != LL::RHI::BackendType::Metal && sMetalSessionMarked)
-    {
-        gSavedSettings.setBOOL("MetalSessionOpen", false);
+        gSavedSettings.setBOOL("MetalSafeStartOpen", false);
         save_user_settings();
-        sMetalSessionMarked = false;
+        stop_for_metal("The last two starts did not finish, the viewer closes",
+                       LLTrans::getString("MetalSafeStartDidNotFinish"), false);
     }
-    LL::RHI::setViewerBackend(choice.type);
-    // <Luminous> Metal: photo mode's HDR switches on while photo mode runs on Metal (isOn() reads the backend just set)
-    if (choice.type == LL::RHI::BackendType::Metal)
+    LL::RHI::logBackendRequest(gSavedSettings.getString("GraphicsBackendThisStart"),
+                               gSavedSettings.getString("GraphicsBackend"));
+
+    bool safe_start_applied = false;
+    bool failed             = false;
+    if (marker_applies && LL::RHI::metalSelectable(LLOSInfo::instance().mMajorVer))
     {
-        settings_force_photo_mode_hdr();
+        const std::string crash_file = gDirUtilp->getExpandedFilename(LL_PATH_LOGS, METAL_CRASH_MARKER_FILE_NAME);
+        const std::string crash      = metal_crash_marker_read(crash_file);
+        failed                       = gSavedSettings.getBOOL("MetalFailed") || !crash.empty();
+        safe_start_applied = gSavedSettings.getBOOL("MetalSafeStartApplied");
+        if (safe_start_applied && gSavedSettings.getU32("RenderQualityPerformance") != 0)
+        {
+            LL_INFOS("AppInit") << "Safe start: the graphics level is no longer a safe start's; the next safe start "
+                                << "saves the preset '" << METAL_SAFE_START_PRESET << "' again" << LL_ENDL;
+            gSavedSettings.setBOOL("MetalSafeStartApplied", false);
+        }
+        if (session_open)
+        {
+            begin_metal_safe_start("the GPU never finished the last start's first frame");
+        }
+        else if (!crash.empty())
+        {
+            begin_metal_safe_start("the last session crashed in Metal's code (" + crash + ")");
+        }
+        else if (failed)
+        {
+            begin_metal_safe_start("Metal failed in the last session");
+        }
+        gSavedSettings.setBOOL("MetalFailed", false);
+        gSavedSettings.setBOOL("MetalStartOpen", true);
+        save_user_settings();
+        metal_crash_marker_remove(crash_file); // read above; MetalStartOpen is saved, so nothing is lost between
+        sMetalSessionMarked = true;
+        sMetalStartOpen     = true;
+#if LL_RHI_METAL
+        // A test run's injected fault (LL_METAL_TEST_FAULT) ends the process after the marker, with no crash report.
+        metal_crash_marker_watch(crash_file, !LL::RHI::metalTestFault().empty());
+#endif
     }
+    const bool injected = gMetalUIDev && gSavedSettings.getU32("RenderMetalUIDevInjectRefusal") == 1;
+    LL::RHI::BackendChoice choice;
+    if (injected)
+    {
+        // Test only: the dev mode's injected refusal, with the check's WARN line.
+        choice.reason = "injected refusal (test)";
+        LL_WARNS("RHI") << "Render backend: none, because " << choice.reason << LL_ENDL;
+    }
+    else
+    {
+        choice = LL::RHI::chooseBackend();
+    }
+    if (!choice.reason.empty())
+    {
+        if (sMetalSessionMarked)
+        {
+            gSavedSettings.setBOOL("MetalStartOpen", session_open);
+            gSavedSettings.setBOOL("MetalFailed", failed);
+            gSavedSettings.setBOOL("MetalSafeStartOpen", false);
+            gSavedSettings.setBOOL("MetalSafeStartApplied", safe_start_applied);
+            save_user_settings();
+            sMetalSessionMarked = false;
+            sMetalStartOpen     = false;
+        }
+        stop_for_metal_refusal(choice.reason, injected);
+    }
+    // <Luminous> photo mode's HDR switches on while photo mode runs
+    settings_force_photo_mode_hdr();
     // </Luminous>
     gMetalGPUName = choice.gpuName;
     if (gMetalUIDev)
     {
-        LL_INFOS("AppInit") << "Metal UI dev mode: backend " << (choice.type == LL::RHI::BackendType::Metal ? "Metal" : "GL")
-                            << " (" << (choice.reason.empty() ? std::string("the startup check passed") : choice.reason)
-                            << ")" << LL_ENDL;
+        LL_INFOS("AppInit") << "Metal UI dev mode: backend Metal (the startup check passed)" << LL_ENDL;
     }
 }
 
@@ -1140,6 +1400,10 @@ bool LLAppViewer::init()
     }
 
     LL_INFOS("InitInfo") << "Configuration initialized." << LL_ENDL ;
+    // <Luminous> Read the AI assistant's switch once, before anything it gates is set up
+    // (the toolbar commands, the windows, the menus). A change takes effect at the next start.
+    LuminousAI::init();
+    // </Luminous>
     luminous_log_changed_settings("at startup", true, false); // <Luminous/> for the log a bug report sends
     //set the max heap size.
     initMaxHeapSize() ;
@@ -1358,17 +1622,13 @@ bool LLAppViewer::init()
 
     latch_metal_ui_dev(); // [Viewer Lab] before the window and the first settings save
     choose_render_backend(); // [Viewer Lab] the normal choice, before the window
-    // <Luminous> Texture compression: one checkbox, a setting per renderer. Metal: LuminousMetalTextureCompression (the
-    // device encodes BC7 and BC5 itself); GL's generic compressed formats mean nothing there (formatFromGL widens them),
-    // so RenderCompressTextures is not used on Metal. OpenGL: RenderCompressTextures as before (the driver compresses).
-    if (LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal)
-    {
-        LLImageGL::sCompressTextures = false;
-        LLImageGL::sTextureBC7 = gSavedSettings.getBOOL("LuminousMetalTextureCompression");
-        // The PBR shaders' Z rebuild and BC5 normal maps for the whole session: set here only (a live change of the
-        // setting changes sTextureBC7 alone, llviewercontrol.cpp)
-        LLImageGL::sNormalZRebuild = LLImageGL::sTextureBC7;
-    }
+    // <Luminous> Texture compression: LuminousMetalTextureCompression (the device encodes BC7 and BC5 itself); GL's
+    // generic compressed formats mean nothing on Metal (formatFromGL widens them), so RenderCompressTextures is not used.
+    LLImageGL::sCompressTextures = false;
+    LLImageGL::sTextureBC7 = gSavedSettings.getBOOL("LuminousMetalTextureCompression");
+    // The PBR shaders' Z rebuild and BC5 normal maps for the whole session: set here only (a live change of the
+    // setting changes sTextureBC7 alone, llviewercontrol.cpp)
+    LLImageGL::sNormalZRebuild = LLImageGL::sTextureBC7;
     LLImageGL::sTextureCheck = gSavedSettings.getBOOL("LuminousTextureCompressionCheck");
     LLImageGL::sTextureBC5LegacyTest = gSavedSettings.getBOOL("LuminousTextureBC5LegacyNormalsTest");
     LLImageGL::sTextureBC7FailTest = gSavedSettings.getU32("LuminousTextureBC7FailTest");
@@ -1627,6 +1887,17 @@ bool LLAppViewer::init()
     // Create IO Pump to use for HTTP Requests.
     gServicePump = new LLPumpIO(gAPRPoolp);
 
+    // <Lumen> The AI assistant: its login watcher, chat and IM streams, inventory undo and,
+    // for the providers that need it, the local endpoint. Here because it needs the service
+    // pump, which has just been created, and the settings, which are already loaded. It
+    // reports rather than throws when the port is unavailable, so this call cannot prevent
+    // the viewer from starting. Nothing of it starts while the AI switch is off.
+    if (LuminousAI::on())
+    {
+        LumenAIControl::instance().start();
+    }
+    // </Lumen>
+
     // Note: this is where gLocalSpeakerMgr and gActiveSpeakerMgr used to be instantiated.
 
     LLVoiceChannel::initClass();
@@ -1752,40 +2023,24 @@ bool LLAppViewer::frame()
     {
         stop_for_metal_device_failure("MetalGPUStoppedResponding");
     }
+    end_metal_start_after_first_frame(); // [Viewer Lab]
 
     return ret;
 }
 
-// [Viewer Lab] The text in the log and a dialog, then the viewer closes as a
-// window that could not be created closes it (fastQuit). With an injected test fault no one is there to answer, so the
-// dialog is only logged; in a golden run too (GoldenTestConfig set), whose scripts wait for the
-// viewer and would otherwise wait for a box no one closes until their timeout. MetalSessionOpen is not cleared, so the next start is GL with MetalFellBackToOpenGL. Only a
-// session that set the marker can promise that: the Metal UI dev mode and a second instance neither read nor write it,
-// so they get the same text without the promise ("<name>NoFallback").
-void stop_for_metal_device_failure(const std::string& string_name)
+// [Viewer Lab] A Metal device that cannot start or go on, or Metal's shaders: MetalFailed is set in the settings
+// file, so the next start is a safe start (record_metal_failure), then the string's text, and the viewer closes
+// (stop_for_metal).
+void stop_for_metal_device_failure(const std::string& string_name, bool injected)
 {
-    const std::string text = LLTrans::getString(sMetalSessionMarked ? string_name : string_name + "NoFallback");
+    record_metal_failure(string_name);
 #if LL_RHI_METAL
-    const std::string fault = LL::RHI::metalTestFault();
     if (LL::RHI::Device* device = LL::RHI::viewerDevice())
     {
         LL::RHI::metalWriteFailureLines(*device); // [Viewer Lab] the device's held failure lines first
     }
-#else
-    const std::string fault;
 #endif
-    const bool golden =
-        gSavedSettings.controlExists("GoldenTestConfig") && !gSavedSettings.getString("GoldenTestConfig").empty();
-    LL_WARNS("RHI") << "Metal device failure, the viewer closes: " << text
-                    << (!fault.empty() ? " (test fault " + fault + ": the dialog is not shown)"
-                                       : golden ? std::string(" (golden run: the dialog is not shown)") : std::string())
-                    << LL_ENDL;
-    if (fault.empty() && !golden)
-    {
-        LLAppViewer::instance()->pauseMainloopTimeout();
-        OSMessageBox(text, LLStringUtil::null, OSMB_OK);
-    }
-    LLAppViewer::instance()->fastQuit(1);
+    stop_for_metal("Metal device failure, the viewer closes", LLTrans::getString(string_name), injected);
 }
 
 bool LLAppViewer::doFrame()
@@ -2169,18 +2424,55 @@ bool LLAppViewer::doFrame()
             // <FS:Ansariel> FIRE-22297: FPS limiter not working properly on Mac/Linux
             static LLCachedControl<U32> max_fps(gSavedSettings, "FramePerSecondLimit");
             static LLCachedControl<bool> fsLimitFramerate(gSavedSettings, "FSLimitFramerate");
-            if (fsLimitFramerate && !LuminousBenchmark::running() && !LuminousOptimise::running() && !LLFilePicker::panelShowing() /* <Luminous/> */ && LLStartUp::getStartupState() == STATE_STARTED && !gTeleportDisplay && !logoutRequestSent() && max_fps > F_APPROXIMATELY_ZERO)
+            // <Luminous> The login, loading, teleport and logout screens are held too: to the cap where it is on and
+            // higher, else to screen_fps. Nothing else holds them (VSync is off as Luminous ships), and their frames
+            // cost so little that they would run thousands a second.
+            constexpr F32 screen_fps = 60.f;
+            const F32 cap = (fsLimitFramerate && max_fps > F_APPROXIMATELY_ZERO) ? (F32)max_fps : 0.f;
+            const bool in_world = LLStartUp::getStartupState() == STATE_STARTED && !gTeleportDisplay && !logoutRequestSent();
+            F32 fps_limit = in_world ? cap : llmax(cap, screen_fps);
+            // Quiet fan holds its own limit in the world, where it is at or under the user's.
+            F32 quiet_limit = in_world ? LuminousQuietFan::frameLimit() : 0.f;
+            if (LuminousBenchmark::running() || LuminousOptimise::running() || LLFilePicker::panelShowing())
+            {
+                fps_limit = 0.f;
+                quiet_limit = 0.f;
+            }
+            if (quiet_limit > 0.f && (fps_limit <= 0.f || quiet_limit <= fps_limit))
+            {
+                fps_limit = quiet_limit;
+            }
+            // The limit is held to an even beat on the clock, so that a sleep that ran long is made up by the next
+            // one, and not on this function's own time: the frame's wait for the GPU is outside it, and a sleep
+            // counted from this function's time alone would come on top of that wait.
+            const F64 before_sleep = LLTimer::getTotalSeconds();
+            static F64 next_frame = 0.0;
+            if (fps_limit > 0.f)
             {
                 // Sleep a while to limit frame rate.
                 LLPerfStats::RecordSceneTime T ( LLPerfStats::StatType_t::RENDER_FPSLIMIT );
-                F32 min_frame_time = 1.f / (F32)max_fps;
-                S32 milliseconds_to_sleep = llclamp((S32)((min_frame_time - frameTimer.getElapsedTimeF64()) * 1000.f), 0, 1000);
-                if (milliseconds_to_sleep > 0)
+                const F64 interval = 1.0 / fps_limit;
+                // The beat begins again after a frame that ran over it, or when no limit was held last frame.
+                next_frame = (next_frame <= 0.0 || before_sleep > next_frame + interval) ? before_sleep
+                                                                                         : next_frame + interval;
+                const F64 wait = llmin(next_frame - before_sleep, 1.0);
+                if (wait > 0.0)
                 {
                     LL_PROFILE_ZONE_NAMED_CATEGORY_APP("sleep2");
-                    ms_sleep(milliseconds_to_sleep);
+                    struct timespec left;
+                    left.tv_sec = (time_t)wait;
+                    left.tv_nsec = (long)((wait - (F64)left.tv_sec) * 1.0e9);
+                    while (nanosleep(&left, &left) == -1 && errno == EINTR)
+                    {
+                    }
                 }
             }
+            else
+            {
+                next_frame = 0.0;
+            }
+            // </Luminous>
+            LuminousQuietFan::frameEnded(LLTimer::getTotalSeconds() - before_sleep); // <Luminous/>
             frameTimer.reset();
             // </FS:Ansariel>
             {
@@ -2200,24 +2492,12 @@ bool LLAppViewer::doFrame()
             saveFinalSnapshot();
         }
 
-        // <Luminous> The main loop ends with this frame, so a Metal session
-        // whose device is still well has ended normally here: the marker
-        // goes, and the settings are saved, before voice's shutdown below,
-        // which can hang until the process ends itself. The next start then
-        // stays on Metal instead of falling back to OpenGL as after a Metal
-        // failure. A device already lost keeps the marker (frame() stops the
-        // viewer for it). Cleanup saves the settings again as usual; a quit
-        // that must not save them (a restored settings backup) saves nothing
-        // here either.
-        LL::RHI::Device* quit_device = LL::RHI::viewerDevice();
-        if (mSaveSettingsOnExit
-            && LL::RHI::clearsMetalSessionAtQuit(sMetalSessionMarked, LL::RHI::viewerBackend())
-            && !(quit_device && quit_device->deviceLost())
-            && gSavedSettings.getBOOL("MetalSessionOpen"))
-        {
-            gSavedSettings.setBOOL("MetalSessionOpen", false);
-            save_user_settings();
-        }
+        // <Luminous> The main loop ends with this frame: a Metal start still
+        // open is over here (end_metal_session_normally), before voice's
+        // shutdown below. Cleanup saves the settings again as usual; a quit
+        // that must not save them (a settings restore or import) clears
+        // MetalStartOpen in the settings file alone.
+        end_metal_session_normally(mSaveSettingsOnExit);
         // </Luminous>
 
         // <Luminous> From here a quit never hangs for good: if the process
@@ -2309,6 +2589,17 @@ void LLAppViewer::flushLFSIO()
 
 bool LLAppViewer::cleanup()
 {
+    // [Viewer Lab] A quit set between frames (the Quit item, Cmd-Q, a signal) ran no further frame: a Metal start
+    // still open is over here; after the main loop's end there is nothing left to clear.
+    end_metal_session_normally(mSaveSettingsOnExit);
+    // <Lumen> Refuse further requests before anything it might
+    // touch is torn down. The pump owns the socket itself.
+    if (LuminousAI::on())
+    {
+        LumenAIControl::instance().stop();
+    }
+    // </Lumen>
+
 #if LL_VELOPACK
     // Apply any pending Velopack update before shutdown
     if (velopack_is_update_pending())
@@ -2423,7 +2714,7 @@ bool LLAppViewer::cleanup()
         LL_INFOS() << "First time: Saved per-account settings to " <<
                 per_account_settings_file << LL_ENDL;
     }
-    save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+    save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
     // /FIRE-4871
     // <FS:Zi> Backup Settings
     }
@@ -2620,18 +2911,11 @@ bool LLAppViewer::cleanup()
 
     AOEngine::deleteSingleton();
 
-    // [Viewer Lab] The Metal session ends normally here: the marker it set goes with this save. After the
-    // in-process GL fallback the viewer runs on GL, so the marker stays and the next start is GL with the notice.
-    if (LL::RHI::clearsMetalSessionAtQuit(sMetalSessionMarked, LL::RHI::viewerBackend()))
-    {
-        gSavedSettings.setBOOL("MetalSessionOpen", false);
-    }
-
     // Must do this after all panels have been deleted because panels that have persistent rects
     // save their rects on delete.
     if(mSaveSettingsOnExit)     // <FS:Zi> Backup Settings
     {
-        save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+        save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
 
     LLUIColorTable::instance().saveUserSettings();
 
@@ -4155,11 +4439,11 @@ bool LLAppViewer::initWindow()
 
 #if LL_DARWIN
     // [Viewer Lab] The title names the backend the viewer runs on, e.g.
-    // "Second Life (Metal)": the constructor has made the device, and the dev mode's GL fallback there has set the
-    // backend to GL. The headless window keeps its title. The 255 above is Windows' limit; macOS has none.
+    // "Second Life (Metal)", once the constructor has made the device. The headless window keeps its title. The 255
+    // above is Windows' limit; macOS has none.
     if (LLWindowMacOSX* mac_window = dynamic_cast<LLWindowMacOSX*>(gViewerWindow->getWindow()))
     {
-        gWindowTitle = LL::RHI::windowTitleWithBackend(gWindowTitle, LL::RHI::viewerBackend());
+        gWindowTitle = LL::RHI::windowTitleWithBackend(gWindowTitle);
         mac_window->setNativeTitle(gWindowTitle);
         LL_INFOS("AppInit") << "Window title: " << gWindowTitle << LL_ENDL;
     }
@@ -4265,14 +4549,13 @@ bool LLAppViewer::initWindow()
 
     // Set this flag in case we crash while initializing GL
     gSavedSettings.setBOOL("RenderInitError", true);
-    save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+    save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
 
     // [Viewer Lab] Test only: RenderMetalUIDevInjectRefusal 3 crashes the Metal UI dev mode on Metal
     // here, with RenderInitError saved (to the dev mode's own file), as a driver crash in GL's initialization would:
     // a SIGSEGV with no alert (LL_ERRS would first show a modal message box). gMetalUIDev comes first, so a normal
     // start makes no settings lookup.
-    if (gMetalUIDev && LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal &&
-        gSavedSettings.getU32("RenderMetalUIDevInjectRefusal") == 3)
+    if (gMetalUIDev && gSavedSettings.getU32("RenderMetalUIDevInjectRefusal") == 3)
     {
         LL_WARNS("RHI") << "Metal UI dev mode: injected crash (test)" << LL_ENDL;
         LLAppViewer::instance()->forceErrorBadMemoryAccess();
@@ -4285,7 +4568,7 @@ bool LLAppViewer::initWindow()
     gViewerWindow->initGLDefaults();
 
     gSavedSettings.setBOOL("RenderInitError", false);
-    save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+    save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
 
     // If we have a startup crash, it's usually near GL initialization, so simulate that.
     if (gCrashOnStartup)
@@ -4499,7 +4782,7 @@ LLSD LLAppViewer::getViewerInfo() const
     info["CONCURRENCY"] = LLSD::Integer(std::thread::hardware_concurrency());    // <FS:Beq> Add hardware concurrency to info
     // Moved hack adjustment to Windows memory size into llsys.cpp
     info["OS_VERSION"] = LLOSInfo::instance().getOSString();
-    info["GRAPHICS_CARD_VENDOR"] = gGLManager.getGLString(GL_VENDOR); // [Viewer Lab] GL's string, from llrender
+    info["GRAPHICS_CARD_VENDOR"] = gGLManager.getGLString(GL_VENDOR); // [Viewer Lab] the GPU's vendor (Metal: the device's)
     info["GRAPHICS_CARD"] = gGLManager.getGLString(GL_RENDERER);
     info["GRAPHICS_CARD_MEMORY"] = LLSD::Integer(gGLManager.mVRAM);
     info["GRAPHICS_CARD_MEMORY_DETECTED"] = gGLManager.mVRAMDetected; // <FS:Beq/> allow detected hardware to be overridden.
@@ -4545,7 +4828,7 @@ LLSD LLAppViewer::getViewerInfo() const
 // [RLVa:KB] - Checked: 2010-04-18 (RLVa-1.2.0)
     info["RLV_VERSION"] = (rlv_handler_t::isEnabled()) ? RlvStrings::getVersionAbout() : LLTrans::getString("RLVaStatusDisabled");
 // [/RLVa:KB]
-    info["OPENGL_VERSION"] = gGLManager.getGLString(GL_VERSION); // [Viewer Lab] GL's string, from llrender
+    info["OPENGL_VERSION"] = gGLManager.getGLString(GL_VERSION); // [Viewer Lab] GL's version (Metal: the graphics API text)
     info["LIBCURL_VERSION"] = LLCore::LLHttp::getCURLVersion();
     // Settings
     // <FS:Beq> gViewerWindow can be null on shutdown. Crashes if bugsplatt uses the info
@@ -4792,12 +5075,16 @@ std::string LLAppViewer::getViewerInfoString(bool default_string) const
     {
         support << "\n" << LLTrans::getString("AboutDriver", args, default_string);
     }
-    support << "\n" << LLTrans::getString("AboutOGL", args, default_string);
-    if (LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal)
+    // [Viewer Lab] The backend that draws: Metal (no new info key leaves the viewer)
+    support << "\n" << LLTrans::getString("AboutGraphicsMetal", args, default_string);
+    // <Luminous> Whether the AI assistant is on, and with which provider; nothing while it is off.
+    if (LuminousAI::on())
     {
-        // Which backend runs, also after a silent fallback to GL; no new info key leaves the viewer
-        support << "\n" << LLTrans::getString("AboutGraphicsMetal", args, default_string);
+        LLStringUtil::format_map_t ai_args(args);
+        ai_args["PROVIDER"] = gSavedSettings.getString("LumenAIProvider");
+        support << "\n" << LLTrans::getString("AboutLuminousAI", ai_args, default_string);
     }
+    // </Luminous>
     //support << "\n\n" << LLTrans::getString("AboutSettings", args, default_string); // <FS> Custom sysinfo
 #if LL_DARWIN
     support << "\n" << LLTrans::getString("AboutOSXHiDPI", args, default_string);
@@ -7384,7 +7671,7 @@ void LLAppViewer::forceErrorOSSpecificException()
 void LLAppViewer::forceErrorDriverCrash()
 {
     LL_WARNS() << "Forcing a deliberate driver crash" << LL_ENDL;
-    force_gl_driver_crash(); // [Viewer Lab] the GL call is in llrender
+    forceErrorBadMemoryAccess(); // [Viewer Lab] the bad memory access's crash: there is no GL driver to crash in
 }
 
 // <FS:Ansariel> Wrongly merged back in by LL

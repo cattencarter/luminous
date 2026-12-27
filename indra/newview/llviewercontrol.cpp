@@ -127,6 +127,7 @@
 #include "luminoushdrsnapshot.h" // <Luminous/>
 #include "luminousbenchmark.h" // <Luminous/>
 #include "luminousoptimise.h" // <Luminous/>
+#include "luminousquietfan.h" // <Luminous/>
 #include "luminousmetal.h" // <Luminous/>
 #include "llcallbacklist.h" // <Luminous/> doOnIdleOneTime
 
@@ -624,17 +625,6 @@ static bool handleReflectionProbeCountChanged(const LLSD& newvalue)
     return true;
 }
 
-#if LL_DARWIN
-static bool handleAppleUseMultGLChanged(const LLSD& newvalue)
-{
-    if (gGLManager.mInited)
-    {
-        LLWindowMacOSX::setUseMultGL(newvalue.asBoolean());
-    }
-    return true;
-}
-#endif
-
 static bool handleHeroProbeResolutionChanged(const LLSD &newvalue)
 {
     if (gPipeline.isInit())
@@ -678,12 +668,12 @@ static bool handleLuminousMetalChanged(const LLSD& newvalue)
 // The Metal pass timer: switched on, the GPU time of every render and compute pass over the next frames goes to
 // the log and to luminous-pass-times.txt in the logs folder, and the setting switches itself off. Switched off
 // before that, the timer stops without a table. OpenGL has none: one line, and the setting goes off again.
-// <Luminous> LuminousMetalTextureCompression: textures made from now on, while Metal runs (OpenGL keeps
-// RenderCompressTextures; LLImageGL::wantsBC7 asks the device too). The PBR shaders' Z rebuild, and with it BC5 for
-// PBR normal maps, stays as the session started (LLImageGL::sNormalZRebuild, llappviewer.cpp)
+// <Luminous> LuminousMetalTextureCompression: textures made from now on (LLImageGL::wantsBC7 asks the device too). The
+// PBR shaders' Z rebuild, and with it BC5 for PBR normal maps, stays as the session started (LLImageGL::sNormalZRebuild,
+// llappviewer.cpp)
 static bool handleLuminousMetalTextureCompressionChanged(const LLSD& newvalue)
 {
-    LLImageGL::sTextureBC7 = newvalue.asBoolean() && LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
+    LLImageGL::sTextureBC7 = newvalue.asBoolean();
     return true;
 }
 
@@ -713,7 +703,7 @@ static bool handleLuminousMetalPassTimesChanged(const LLSD& newvalue)
     }
     if (!device || device->backend() != LL::RHI::BackendType::Metal)
     {
-        LL_INFOS("LuminousPassTimes") << "LuminousMetalPassTimes does nothing on OpenGL" << LL_ENDL;
+        LL_INFOS("LuminousPassTimes") << "LuminousMetalPassTimes does nothing without the Metal device" << LL_ENDL;
     }
     doOnIdleOneTime(switch_off); // not from inside this setting's own signal
     return true;
@@ -1468,6 +1458,13 @@ void settings_setup_listeners()
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoSSR", handleSetShaderChanged);
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoShadowMapSize", handleReleaseGLBufferChanged);
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoLowQualityLiveShadows", handleReleaseGLBufferChanged);
+    // The live view's shadow maps follow whether soft shadows or volumetric light is drawn there
+    // (LuminousPhotoMode::shadowMapSize).
+    for (const char* live : { "LuminousPhotoVolumetricLight", "LuminousPhotoVolumetricLightRenderOnly",
+                              "LuminousPhotoSoftShadowsRenderOnly" })
+    {
+        setting_setup_signal_listener(gSavedSettings, live, handleShadowsResized);
+    }
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoLiveScale", handleRenderResolutionDivisorChanged);
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoChromaticAberration", handleSetShaderChanged);
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoSoftShadows", handleReleaseGLBufferChanged);
@@ -1478,6 +1475,7 @@ void settings_setup_listeners()
     LuminousHDRSnapshot::init();
     LuminousBenchmark::init();
     LuminousOptimise::init(); // <Luminous/> the Mac's settings and the Optimise window
+    LuminousQuietFan::init(); // <Luminous/> Quiet fan
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoSunShafts", handleReleaseGLBufferChanged);
     setting_setup_signal_listener(gSavedSettings, "LuminousPhotoSunShafts", handleSetShaderChanged);
     // On Metal, every effect's switch: those in Second Life's programs change
@@ -1530,9 +1528,6 @@ void settings_setup_listeners()
     setting_setup_signal_listener(gSavedSettings, "RenderReflectionProbeDetail", handleReflectionProbeDetailChanged);
     setting_setup_signal_listener(gSavedSettings, "RenderReflectionProbeCount", handleReflectionProbeCountChanged);
     setting_setup_signal_listener(gSavedSettings, "RenderReflectionsEnabled", handleReflectionProbeDetailChanged);
-#if LL_DARWIN
-    setting_setup_signal_listener(gSavedSettings, "RenderAppleUseMultGL", handleAppleUseMultGLChanged);
-#endif
     setting_setup_signal_listener(gSavedSettings, "RenderScreenSpaceReflections", handleReflectionProbeDetailChanged);
     setting_setup_signal_listener(gSavedSettings, "RenderMirrors", handleReflectionProbeDetailChanged);
     setting_setup_signal_listener(gSavedSettings, "RenderHeroProbeResolution", handleHeroProbeResolutionChanged);

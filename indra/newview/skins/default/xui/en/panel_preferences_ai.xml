@@ -1,0 +1,652 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<panel
+ border="true"
+ follows="all"
+ height="480"
+ layout="topleft"
+ left="1"
+ top="1"
+ width="540"
+ label="AI"
+ name="ai">
+
+  <!-- Two tabs, because one flat panel stopped fitting once answering=while=away
+       arrived. Structure copied from panel_preferences_privacy.xml rather than
+       invented: Decisions 42 records that a widget dropped carelessly into a
+       nested tab_container is how the login screen broke once already.
+       The C++ side is unaffected — getChild and findChild search descendants,
+       so every control is still found by the same name. -->
+
+  <tab_container
+   label="AI"
+   layout="topleft"
+   follows="all"
+   top="5"
+   bottom="-1"
+   left="1"
+   right="-1"
+   name="tabs"
+   tab_min_width="70"
+   tab_position="top" >
+
+    <!-- ============================ Providers ============================ -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Providers"
+     name="tab-providers" >
+
+      <!-- The choice first, then only what that choice needs. Everything below
+           lives in three panels at the same position; refresh() shows one. -->
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="14" width="480" height="14" font="SansSerifBold">
+          Use
+      </text>
+
+      <!-- <Lumen> ONE Test button, beside the list rather than three
+           differently named ones buried in three panels: "Check again" for
+           Codex, "Check again" for Claude Code, "Test and warm up" for a local
+           model, and nothing at all for the two that take an API key   which
+           were the two where a wrong value is likeliest and silent.
+           Hidden only for None, which has nothing to test. -->
+      <button follows="left|top" layout="topleft" name="test_btn"
+       left="332" top="32" width="80" height="22" label="Test" />
+
+      <combo_box control_name="LumenAIProvider" follows="left|top" layout="topleft"
+       left="20" top="32" width="300" height="22" name="provider">
+          <combo_box.item label="None" name="none" value="none" />
+          <combo_box.item label="Anthropic (API key)" name="anthropic" value="anthropic" />
+          <combo_box.item label="OpenAI (API key)"    name="openai"    value="openai" />
+          <combo_box.item label="Mistral (API key)"   name="mistral"   value="mistral" />
+          <combo_box.item label="Codex (your ChatGPT subscription)" name="codex" value="codex" />
+          <combo_box.item label="Claude Code (your Claude subscription)" name="claudecode" value="claudecode" />
+          <combo_box.item label="Mistral Vibe (your Mistral account)" name="vibe" value="vibe" />
+          <combo_box.item label="Local model" name="local" value="local" />
+      </combo_box>
+
+      <panel follows="left|top" layout="topleft" name="p_none"
+       left="0" top="64" width="520" height="300" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="60" word_wrap="true">
+            No provider is chosen, so the assistant sends nothing anywhere, and the Assistant window will tell you to come back here rather than trying to answer.
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="72" width="480" height="76" word_wrap="true">
+            Pick one above when you want it. Codex and Claude Code use a subscription you may already pay for; Anthropic and OpenAI want an API key and bill you per message; a local model runs on this computer and sends nothing anywhere.
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="156" width="480" height="40" word_wrap="true">
+            To take the assistant out of Luminous altogether, untick Allow an AI assistant in Preferences &gt; Extras.
+        </text>
+
+      </panel>
+
+      <!-- ============================ Anthropic ============================ -->
+      <panel follows="left|top" layout="topleft" name="p_anthropic"
+       left="0" top="64" width="520" height="300" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="26" word_wrap="true">
+            Get a key from Anthropic's own website and paste it here.
+        </text>
+
+        <line_editor follows="left|top" layout="topleft"
+         left="20" top="36" width="330" height="22"
+         name="key_anthropic" is_password="true" max_length_bytes="255" />
+
+        <button follows="left|top" layout="topleft"
+         left="358" top="36" width="70" height="22"
+         label="Clear" name="clear_anthropic" />
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="62" width="480" height="26" word_wrap="true"
+         name="status_anthropic">
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="96" width="52" height="16">
+            Model
+        </text>
+
+        <combo_box control_name="LumenAIAnthropicModel" follows="left|top" layout="topleft"
+         left="76" top="92" width="274" height="22"
+         name="model_anthropic" allow_text_entry="true" max_chars="80">
+            <combo_box.item label="claude-sonnet-5-5 (recommended)"   name="s55" value="claude-sonnet-5-5" />
+            <combo_box.item label="claude-sonnet-5-6 (newest)"        name="s56" value="claude-sonnet-5-6" />
+            <combo_box.item label="claude-opus-5-5"                   name="o55" value="claude-opus-5-5" />
+            <combo_box.item label="claude-opus-5-6 (newest)"          name="o56" value="claude-opus-5-6" />
+            <combo_box.item label="claude-haiku-5-5 (fastest, cheapest)" name="h55" value="claude-haiku-5-5" />
+        </combo_box>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="124" width="480" height="26" word_wrap="true">
+            You can type a model name that is not in the list. The list is a starting point, not a limit.
+        </text>
+
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="254" width="480" height="26" word_wrap="true">
+            Keys are stored the same way as your Second Life password, and are no safer than one.
+        </text>
+      </panel>
+
+      <!-- ============================= OpenAI ============================= -->
+      <panel follows="left|top" layout="topleft" name="p_openai"
+       left="0" top="64" width="520" height="300" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="26" word_wrap="true">
+            Get a key from OpenAI's own website and paste it here.
+        </text>
+
+        <line_editor follows="left|top" layout="topleft"
+         left="20" top="36" width="330" height="22"
+         name="key_openai" is_password="true" max_length_bytes="255" />
+
+        <button follows="left|top" layout="topleft"
+         left="358" top="36" width="70" height="22"
+         label="Clear" name="clear_openai" />
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="62" width="480" height="26" word_wrap="true"
+         name="status_openai">
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="96" width="52" height="16">
+            Model
+        </text>
+
+        <combo_box control_name="LumenAIOpenAIModel" follows="left|top" layout="topleft"
+         left="76" top="92" width="274" height="22"
+         name="model_openai" allow_text_entry="true" max_chars="80">
+            <combo_box.item label="gpt-6-luna"    name="g6l"  value="gpt-6-luna" />
+            <combo_box.item label="gpt-6-sol (recommended)" name="g6s" value="gpt-6-sol" />
+            <combo_box.item label="gpt-5.6-luna"  name="g56l" value="gpt-5.6-luna" />
+            <combo_box.item label="gpt-5.6-sol"   name="g56s" value="gpt-5.6-sol" />
+            <combo_box.item label="gpt-5.6-terra" name="g56t" value="gpt-5.6-terra" />
+            <combo_box.item label="gpt-5.1"       name="g51"  value="gpt-5.1" />
+            <combo_box.item label="gpt-5"         name="g5"   value="gpt-5" />
+        </combo_box>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="124" width="480" height="26" word_wrap="true">
+            You can type a model name that is not in the list. The list is a starting point, not a limit.
+        </text>
+
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="254" width="480" height="26" word_wrap="true">
+            Keys are stored the same way as your Second Life password, and are no safer than one.
+        </text>
+      </panel>
+
+      <panel follows="left|top" layout="topleft" name="p_mistral"
+       left="0" top="64" width="520" height="300" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="26" word_wrap="true">
+            Get a key from Mistral's own website (console.mistral.ai, API Keys) and paste it here.
+        </text>
+
+        <line_editor follows="left|top" layout="topleft"
+         left="20" top="36" width="330" height="22"
+         name="key_mistral" is_password="true" max_length_bytes="255" />
+
+        <button follows="left|top" layout="topleft"
+         left="358" top="36" width="70" height="22"
+         label="Clear" name="clear_mistral" />
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="62" width="480" height="26" word_wrap="true"
+         name="status_mistral">
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="96" width="52" height="16">
+            Model
+        </text>
+
+        <combo_box control_name="LumenAIMistralModel" follows="left|top" layout="topleft"
+         left="76" top="92" width="274" height="22"
+         name="model_mistral" allow_text_entry="true" max_chars="80">
+            <combo_box.item label="mistral-medium-latest (recommended)" name="mm" value="mistral-medium-latest" />
+            <combo_box.item label="mistral-small-2603 (Small 4: faster, cheaper)" name="ms" value="mistral-small-2603" />
+            <combo_box.item label="mistral-large-latest"  name="ml" value="mistral-large-latest" />
+            <combo_box.item label="mistral-large-4 (preview)" name="ml4" value="mistral-large-4" />
+        </combo_box>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="124" width="480" height="26" word_wrap="true">
+            You can type a model name that is not in the list. The list is a starting point, not a limit.
+        </text>
+
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="254" width="480" height="26" word_wrap="true">
+            Keys are stored the same way as your Second Life password, and are no safer than one.
+        </text>
+      </panel>
+
+      <panel follows="left|top" layout="topleft" name="p_claudecode"
+       left="0" top="64" width="520" height="330" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="40" word_wrap="true">
+            Claude Code is Anthropic&apos;s own command-line tool. It signs in with your Claude account, so there is no API key and no separate bill.
+        </text>
+
+        <button follows="left|top" layout="topleft" name="claude_setup"
+         left="165" top="206" width="190" height="24"
+         label="Set it up for me..." />
+
+        <text type="string" follows="left|top" layout="topleft" name="claude_status"
+         left="20" top="80" width="480" height="92" word_wrap="true">
+        </text>
+
+
+        <!-- <Lumen> Claude Code needs installing too, and its old advice was
+             the WORSE of the two: `npm install -g`, which needs Node.js. The
+             author asked the obvious question   "doesn't claude code require
+             any kind of installation" and it does. Same guided window, and
+             the native installer rather than npm. -->
+
+
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="214" width="52" height="16" name="claude_lbl_model">
+            Model
+        </text>
+
+        <combo_box control_name="LumenAIClaudeCodeModel" follows="left|top" layout="topleft"
+         left="76" top="210" width="274" height="22"
+         name="model_claude" allow_text_entry="true" max_chars="80">
+            <combo_box.item label="claude-sonnet-5-5 (recommended)"     name="ks55" value="claude-sonnet-5-5" />
+            <combo_box.item label="claude-sonnet-5-6 (newest)"          name="ks56" value="claude-sonnet-5-6" />
+            <combo_box.item label="claude-opus-5-5"                     name="ko55" value="claude-opus-5-5" />
+            <combo_box.item label="claude-opus-5-6 (newest)"            name="ko56" value="claude-opus-5-6" />
+            <combo_box.item label="claude-haiku-5-5 (fastest, cheapest)" name="kh55" value="claude-haiku-5-5" />
+        </combo_box>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="242" width="480" height="54" word_wrap="true" name="claude_models_note">
+            The same models the Anthropic key offers. Changing the model starts a new conversation.
+        </text>
+      </panel>
+
+      <!-- <Lumen> Mistral Vibe: Mistral's own command-line tool, driven as Claude Code is,
+           and set up by the same guided window. -->
+      <panel follows="left|top" layout="topleft" name="p_vibe"
+       left="0" top="64" width="520" height="330" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="66" word_wrap="true">
+            Mistral Vibe is Mistral&apos;s own command-line tool. It signs in with your Mistral account, and a free Mistral plan works too. It can&apos;t see what you see yet, so for help that looks at your build, use Claude or ChatGPT.
+        </text>
+
+        <button follows="left|top" layout="topleft" name="vibe_setup"
+         left="165" top="206" width="190" height="24"
+         label="Set it up for me..." />
+
+        <text type="string" follows="left|top" layout="topleft" name="vibe_status"
+         left="20" top="80" width="480" height="92" word_wrap="true">
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="214" width="52" height="16" name="vibe_lbl_model">
+            Model
+        </text>
+
+        <combo_box control_name="LumenAIVibeModel" follows="left|top" layout="topleft"
+         left="76" top="210" width="274" height="22"
+         name="model_vibe" allow_text_entry="true" max_chars="80">
+            <combo_box.item label="mistral-medium-3.5 (recommended)" name="vm35" value="mistral-medium-3.5" />
+            <combo_box.item label="mistral-small-4 (faster, cheaper)" name="vs4" value="mistral-small-4" />
+            <combo_box.item label="mistral-large-4 (preview)" name="vl4" value="mistral-large-4" />
+        </combo_box>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="242" width="480" height="54" word_wrap="true" name="vibe_models_note">
+            Vibe&apos;s own names for the models. Changing the model starts a new conversation. Vibe cannot see pictures yet, so the building help that looks around needs Claude, ChatGPT or a Mistral API key.
+        </text>
+      </panel>
+
+      <panel follows="left|top" layout="topleft" name="p_local"
+       left="0" top="64" width="520" height="330" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="54" word_wrap="true">
+            A model running on this computer. No key, no bill, and nothing leaves the machine. Start Ollama or LM Studio first; this is the address it serves on.
+        </text>
+
+        <line_editor follows="left|top" layout="topleft" control_name="LumenAILocalURL"
+         left="20" top="64" width="480" height="22" name="url_local" max_length_bytes="255" />
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="90" width="480" height="26" word_wrap="true">
+            Ollama is http://localhost:11434/v1/chat/completions and LM Studio is http://localhost:1234/v1/chat/completions.
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="126" width="52" height="16">
+            Model
+        </text>
+
+        <line_editor follows="left|top" layout="topleft" control_name="LumenAILocalModel"
+         left="76" top="122" width="274" height="22" name="model_local" max_length_bytes="120" />
+
+        <!-- <Lumen> What a local model needs, from testing through the Assistant on
+             2026-09-29 (qwen3-vl-8b, qwen3-vl-32b, qwen3.8-27b on a 36 GB Mac
+             Studio). Stated as what was measured, not as a promise. -->
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="150" width="480" height="16" word_wrap="true">
+            Whatever name that server knows the model by.
+        </text>
+
+        <text type="string" follows="left|top" layout="topleft" name="local_requirements"
+         left="20" top="172" width="480" height="54" word_wrap="true">
+            Needs a model that can use tools, loaded with a context of at least 32,000 tokens (LM Studio's default is too small). A 27B model worked well in our tests; an 8B one gets lost on longer requests. Count on 32 GB of memory or more.
+        </text>
+
+        <check_box control_name="LumenAILocalThinking" follows="left|top" layout="topleft"
+         left="20" top="232" width="480" height="20" name="local_thinking"
+         label="Let the model think before it answers (slower -- some spend minutes on it)"
+         tool_tip="A thinking model writes out its reasoning before every step. Switched off, it answers straight away -- often much faster, and usually good enough for the viewer's tools." />
+
+        <text type="string" follows="left|top" layout="topleft" name="local_status"
+         left="20" top="258" width="480" height="54" word_wrap="true">
+        </text>
+      </panel>
+
+      <!-- ============================== Codex ============================== -->
+      <panel follows="left|top" layout="topleft" name="p_codex"
+       left="0" top="64" width="520" height="330" background_visible="false">
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="4" width="480" height="40" word_wrap="true">
+            Codex is OpenAI's own command-line tool. It signs in with your ChatGPT account, so there is no API key and no separate bill.
+        </text>
+
+        <button follows="left|top" layout="topleft" name="codex_setup"
+         left="165" top="206" width="190" height="24"
+         label="Set it up for me..." />
+
+        <text type="string" follows="left|top" layout="topleft" name="codex_status"
+         left="20" top="80" width="480" height="96" word_wrap="true">
+        </text>
+
+        <!-- The command gets the WHOLE width and the buttons go underneath.
+             Sharing a row with them clipped it: the field showed
+             `curl -fsSL https://chatgpt.com/codex/install.sh |` with the
+             trailing `sh` off the end, so anybody reading rather than clicking
+             Copy would have run half a command and got a pipe waiting for
+             input. Copy was always right; what was on screen was not. -->
+
+
+        <!-- <Lumen> The way in for somebody who has never opened Terminal.
+
+             The copyable command and Check again stay, because they are the
+             right tool for anybody who would rather see what runs. They are no
+             longer the ONLY way, which is what the author objected to: those
+             steps assume a reader who knows what a command line is, and the
+             people this is for have only ever used the ChatGPT app. -->
+
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="214" width="52" height="16" name="codex_lbl_model">
+            Model
+        </text>
+
+        <combo_box control_name="LumenAICodexModel" follows="left|top" layout="topleft"
+         left="76" top="210" width="274" height="22"
+         name="model_codex" allow_text_entry="true" max_chars="80">
+            <combo_box.item label="gpt-5.6-luna" name="cl"  value="gpt-5.6-luna" />
+            <combo_box.item label="gpt-5.6-sol"                     name="cs"  value="gpt-5.6-sol" />
+            <combo_box.item label="gpt-5.6-terra"               name="ct"  value="gpt-5.6-terra" />
+            <combo_box.item label="gpt-6-luna"                      name="c6l" value="gpt-6-luna" />
+            <combo_box.item label="gpt-6-sol"                       name="c6s" value="gpt-6-sol" />
+            <combo_box.item label="gpt-6.1-sol"       name="c61s" value="gpt-6.1-sol" />
+            <combo_box.item label="gpt-6.2-sol (recommended)" name="c62s" value="gpt-6.2-sol" />
+            <combo_box.item label="gpt-6.1-terra" name="c61t" value="gpt-6.1-terra" />
+            <combo_box.item label="gpt-5.5"                         name="c55" value="gpt-5.5" />
+        </combo_box>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="242" width="52" height="16" name="codex_lbl_effort">
+            Thinking
+        </text>
+
+        <combo_box control_name="LumenAICodexEffort" follows="left|top" layout="topleft"
+         left="76" top="238" width="274" height="22" name="effort_codex">
+            <combo_box.item label="low -- fastest, and enough for most questions" name="el" value="low" />
+            <combo_box.item label="medium"                                        name="em" value="medium" />
+            <combo_box.item label="high"                                          name="eh" value="high" />
+            <combo_box.item label="xhigh -- slowest, and the most of your allowance" name="ex" value="xhigh" />
+        </combo_box>
+
+        <text type="string" follows="left|top" layout="topleft"
+         left="20" top="270" width="480" height="40" word_wrap="true" name="codex_models_note">
+            These are the models Codex offered when this list was written. Your ChatGPT plan decides which of them you can actually use, and you can type one that is not here. Changing the model starts a new conversation.
+        </text>
+      </panel>
+
+    </panel>
+
+    <!-- ============================ Assistant ============================ -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Assistant"
+     name="tab-assistant" >
+
+      <!-- <Lumen> There is no switch for the endpoint, here or anywhere.
+           Lumen is a standalone viewer and nothing outside it may drive it.
+           The socket still exists, because Codex and Claude Code are separate
+           programs that reach the tools through it   but it listens only while
+           one of those two is the chosen provider, on a port picked at random,
+           and it is not a feature anybody is offered. -->
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="14" width="330" height="14" font="SansSerifBold">
+          Memory
+      </text>
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="34" width="480" height="16" word_wrap="true">
+          What the assistant should already know about you, without being told each time.
+      </text>
+
+      <button follows="left|top" layout="topleft"
+       left="360" top="10" width="140" height="22"
+       label="Memory..." name="memory_btn" />
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="70" width="480" height="14" font="SansSerifBold">
+          When you log in
+      </text>
+
+      <check_box control_name="LumenAICatchUpAtLogin" follows="left|top" layout="topleft"
+       left="20" top="90" width="480" height="16"
+       name="catch_up_at_login"
+       label="Tell me what I missed the first time I open the Assistant" />
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="110" width="480" height="26" word_wrap="true">
+          A short summary of the notices and instant messages that were waiting, instead of reading them one at a time.
+      </text>
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="156" width="480" height="14" font="SansSerifBold">
+          While you are away
+      </text>
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="176" width="480" height="16" word_wrap="true">
+          Ask the assistant: "answer my IMs until I get back". Tell it when you return and it stops.
+      </text>
+
+      <check_box control_name="LumenAIAutoRespondFriendsOnly" follows="left|top" layout="topleft"
+       left="20" top="198" width="480" height="16"
+       name="auto_respond_friends"
+       label="Only answer people on my friends list" />
+
+      <spinner control_name="LumenAIAutoRespondMinutes" follows="left|top" layout="topleft"
+       left="20" top="222" width="200" height="20"
+       name="auto_respond_minutes"
+       label="Stop after" label_width="60"
+       min_val="0" max_val="1440" increment="15" decimal_digits="0" />
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="226" top="225" width="280" height="16">
+          minutes (0 = no limit)
+      </text>
+
+      <spinner control_name="LumenAIAutoRespondMaxPerPerson" follows="left|top" layout="topleft"
+       left="20" top="248" width="200" height="20"
+       name="auto_respond_per_person"
+       label="At most" label_width="60"
+       min_val="1" max_val="50" increment="1" decimal_digits="0" />
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="226" top="251" width="280" height="16">
+          replies to any one person
+      </text>
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="279" width="120" height="16">
+          Also answer to
+      </text>
+
+      <line_editor control_name="LumenAIAutoRespondNames" follows="left|top" layout="topleft"
+       left="130" top="276" width="260" height="20"
+       name="auto_respond_names" max_length_bytes="255" />
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="300" width="480" height="26" word_wrap="true">
+          Nicknames people use for you in chat, separated by commas. Needed when your display name is not what anyone types.
+      </text>
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="346" width="480" height="14" font="SansSerifBold">
+          Talking instead of typing
+      </text>
+
+      <!-- <Lumen> Filled in C++ from what this computer can listen in
+           (LumenAISpeech::languages), so it never offers a language the
+           Mac or Windows does not have; the first item is the computer's own. -->
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="370" width="70" height="16"
+       name="speech_language_label">
+          Language
+      </text>
+
+      <combo_box control_name="LumenAISpeechLanguage" follows="left|top" layout="topleft"
+       left="90" top="366" width="240" height="22"
+       name="speech_language" />
+
+      <!-- <Lumen> Windows only, in the Language row's place: Whisper hears
+           English only, and its model is a download, so the row says whether
+           it is there and offers to fetch, stop or remove it. Shown in C++. -->
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="364" width="370" height="28" word_wrap="true"
+       name="speech_setup_text" visible="false">
+          Speech recognition
+      </text>
+
+      <button follows="left|top" layout="topleft"
+       left="400" top="366" width="110" height="22"
+       name="speech_setup_btn" label="Download" visible="false" />
+
+      <check_box control_name="LumenAISpeechAutoSend" follows="left|top" layout="topleft"
+       left="20" top="396" width="480" height="16"
+       name="speech_auto_send"
+       label="Send what I say as soon as I stop talking" />
+
+      <check_box control_name="LumenAISpeechKeepListening" follows="left|top" layout="topleft"
+       enabled_control="LumenAISpeechAutoSend"
+       left="20" top="418" width="480" height="16"
+       name="speech_keep_listening"
+       label="Keep listening after each answer, until I click the mic again" />
+
+    </panel>
+
+    <!-- =========================== Permissions =========================== -->
+    <!-- <Lumen> What the viewer does when the assistant wants to do something
+         it asks about: ask, or answer for the user without asking. The rows
+         are built in C++ from the LumenAsk notification templates, so the list
+         cannot fall behind the questions; perm_list is only the place they go.
+         The state is the viewer's own "Always choose this option", the same
+         switch Preferences > Notifications > Alerts flips, so both places
+         always agree. -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Permissions"
+     name="tab-permissions" >
+
+      <!-- <Lumen> Things the assistant cannot do at all until the person
+           ticks them here. Not bound to their settings: each is read when
+           Preferences opens and written on OK, like the questions below, and
+           ticking one shows its warning first (LumenConfirm..., which the
+           assistant may not answer); Leave it off unticks it again. The C++
+           side is a table in lumenaikeys.cpp (OPT_INS). Adding a switch: one
+           check_box here, one line there, and 22 more on every top below. -->
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="14" width="490" height="14" font="SansSerifBold">
+          Off until you turn them on
+      </text>
+
+      <check_box follows="left|top" layout="topleft"
+       left="20" top="34" width="490" height="16"
+       name="allow_bulk_inventory"
+       label="Let the assistant change many items at once and empty the Trash" />
+
+      <check_box follows="left|top" layout="topleft"
+       left="20" top="56" width="490" height="16"
+       name="allow_save_scripts"
+       label="Let the assistant save and run the scripts it writes" />
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="88" width="330" height="14" font="SansSerifBold">
+          What the assistant may do
+      </text>
+
+      <button follows="left|top" layout="topleft" name="perm_ask_all"
+       left="370" top="84" width="140" height="22" label="Ask for everything" />
+
+      <text type="string" follows="left|top" layout="topleft"
+       left="20" top="110" width="490" height="28" word_wrap="true">
+          Before the assistant does any of these, the viewer asks you. Always allow and Always refuse answer for you without asking. Changes take effect when you press OK.
+      </text>
+
+      <!-- Scrolls: nineteen questions no longer fit the panel, and the list
+           grows with every new kind of act. perm_list is sized in C++ to the
+           rows it holds. -->
+      <scroll_container follows="all" layout="topleft" name="perm_scroll"
+       left="10" top="142" right="-10" bottom="-26"
+       border_visible="false" is_opaque="false" reserve_scroll_corner="false">
+        <panel follows="left|top|right" layout="topleft" name="perm_list"
+         left="0" top="0" width="498" height="24" background_visible="false" />
+      </scroll_container>
+
+      <text type="string" follows="left|bottom" layout="topleft"
+       left="20" bottom="-6" width="490" height="16">
+          A script asking for permissions is never here: only you can answer those.
+      </text>
+
+    </panel>
+
+  </tab_container>
+
+</panel>

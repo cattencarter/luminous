@@ -39,6 +39,7 @@
 #endif
 
 #include "llwebrtc.h"
+#include <mutex> // <Luminous/>
 // WebRTC Includes
 #ifdef WEBRTC_WIN
 #pragma warning(push)
@@ -77,8 +78,18 @@ public:
     // Destructor: close the log file
     ~LLWebRTCLogSink() override { mCallback = nullptr; }
 
+    // <Luminous> Stops passing messages to the callback. A message being passed on when this is called
+    // finishes first, so the callback may be destroyed as soon as this returns.
+    void detach()
+    {
+        std::lock_guard<std::mutex> lock(mCallbackMutex);
+        mCallback = nullptr;
+    }
+    // </Luminous>
+
     void OnLogMessage(const std::string& msg, webrtc::LoggingSeverity severity) override
     {
+        std::lock_guard<std::mutex> lock(mCallbackMutex); // <Luminous/>
         if (mCallback)
         {
             // RTC_LOG prefixes each message with its "(file:line): " origin. Use it to demote
@@ -112,6 +123,7 @@ public:
 
     void OnLogMessage(const std::string& message) override
     {
+        std::lock_guard<std::mutex> lock(mCallbackMutex); // <Luminous/>
         if (mCallback)
         {
             mCallback->LogMessage(LLWebRTCLogCallback::LOG_LEVEL_VERBOSE, message);
@@ -120,6 +132,7 @@ public:
 
 private:
     LLWebRTCLogCallback* mCallback;
+    std::mutex mCallbackMutex; // <Luminous/> held while a message is passed on, and by detach()
 };
 
 // -----------------------------------------------------------------------------
@@ -435,6 +448,11 @@ class LLWebRTCImpl : public LLWebRTCDeviceInterface, public webrtc::AudioDeviceO
     // deleted.
     bool terminate();
 
+    // <Luminous> Drops the viewer's log callback and device observers without a call to the webrtc
+    // threads; neither is called again once this returns. For a shutdown that does not run terminate().
+    void detachCallbacks();
+    // </Luminous>
+
     //
     // LLWebRTCDeviceInterface
     //
@@ -561,7 +579,15 @@ class LLWebRTCImpl : public LLWebRTCDeviceInterface, public webrtc::AudioDeviceO
     void deployDevices(bool reset_module);
     std::atomic<int>                                           mDevicesDeploying;
     webrtc::scoped_refptr<LLWebRTCAudioDeviceModule>           mDeviceModule;
+    // <Luminous> Closed by terminate(), under the mutex, before mWorkerThread moves away; OnDevicesUpdated(),
+    // called on a CoreAudio thread, checks it under the same mutex and then does nothing.
+    std::mutex                                                 mDevicesUpdateGateMutex;
+    bool                                                       mDevicesUpdateGateClosed = false;
+    // <Luminous/> Set when terminate() begins: the worker's device functions do nothing from then on.
+    std::atomic<bool>                                          mTerminating{ false };
+    // </Luminous>
     std::vector<LLWebRTCDevicesObserver *>                     mVoiceDevicesObserverList;
+    std::mutex                                                 mVoiceDevicesObserverMutex; // <Luminous/> guards the list above
     std::atomic<bool>                                          mDevicesDeployingNeedsReset{ false };
     // <FS:TJ> Try and help crash on Mac with device changes
     int                                                        mDeployBackoffs{ 0 };

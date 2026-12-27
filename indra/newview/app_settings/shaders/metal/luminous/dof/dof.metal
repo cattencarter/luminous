@@ -177,8 +177,8 @@ namespace luminous_dof
     }
 }
 
-/// One threadgroup per tile, a thread per pixel: the largest blur in the tile (as the translated tile
-/// pass finds it), and its coarse key. The first threadgroup also sets the coarse lists' counts to 0.
+/// One threadgroup per tile, a thread per pixel: the largest blur in the tile, and its coarse
+/// key. The first threadgroup also sets the coarse lists' counts to 0.
 kernel void luminous_dof_tiles(constant LuminousDoFParams& p [[buffer(LUMINOUS_DOF_BUFFER_PARAMS)]],
                                device float2* tiles [[buffer(LUMINOUS_DOF_BUFFER_TILES)]],
                                device atomic_uint* counts [[buffer(LUMINOUS_DOF_BUFFER_COUNTS)]],
@@ -404,7 +404,7 @@ kernel void luminous_dof_coarse(constant LuminousDoFParams& p [[buffer(LUMINOUS_
 }
 
 /// The blur into the HDR frame, colour only: sharp tiles keep the frame, full tiles gather at each
-/// pixel as the translated gather does, coarse tiles are scaled up from their texture.
+/// pixel, coarse tiles are scaled up from their texture.
 fragment float4 luminous_dof_composite_fs(LuminousFullscreenOut in [[stage_in]],
                                           constant LuminousDoFParams& p [[buffer(LUMINOUS_DOF_BUFFER_PARAMS)]],
                                           device const float2* state [[buffer(LUMINOUS_DOF_BUFFER_STATE)]],

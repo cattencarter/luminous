@@ -52,52 +52,13 @@ vec4 applySkyAndWaterFog(vec3 pos, vec3 additive, vec3 atten, vec4 color);
 
 void mirrorClip(vec3 pos);
 
-#if defined(HAS_SKIN) && defined(LUMINOUS_ALPHA_SORT)
+#if defined(HAS_SKIN) && defined(LUMINOUS_ALPHA_SORT_HASH)
 // <Luminous> Alpha sorting in a render's frame of several: worn see-through
 // pixels drawn solid or not at all, with their depth, by a threshold that steps
 // evenly through the frames from an offset of the pixel's own -- so the
 // frames' average is the alpha, and every layer sorts by depth, pixel by
 // pixel (LLDrawPoolAlpha, LuminousPhotoMode::alphaSortStep).
-uniform float luminous_alpha_step; // (frame + 0.5) / frames; 0 or below off (unset is 0)
-// This draw's own number, 0-1, and the triangle's: layers over each other --
-// two worn objects, drawn apart or, sharing a texture, in one draw -- get
-// thresholds of their own. With one threshold for all, a pixel's layers
-// would come or go together and count as one, and two layers of body hair
-// would come out fainter than in Second Life.
-uniform float luminous_alpha_seed;
-// The render's two passes: 0 what covers at least half, by its coverage;
-// 1 the faint parts, blended, behind the first and with no depth of their
-// own (LLDrawPoolAlpha::renderPostDeferred).
-uniform float luminous_alpha_faint;
-float luminousCoverage(float alpha)
-{
-    if (luminous_alpha_step <= 0.0)
-    {
-        return alpha;
-    }
-    if ((alpha < 0.5) != (luminous_alpha_faint > 0.5))
-    {
-        discard; // the other pass's
-    }
-    if (luminous_alpha_faint > 0.5)
-    {
-        return alpha;
-    }
-    float layer = luminous_alpha_seed + float(gl_PrimitiveID & 4095) * 0.000244140625;
-    vec3 p3 = fract(vec3(gl_FragCoord.xyx) * 0.1031 + layer * vec3(17.31, 31.17, 23.71));
-    p3 += dot(p3, p3.yzx + 33.33);
-    float offset = fract((p3.x + p3.y) * p3.z);
-    if (alpha <= fract(offset + luminous_alpha_step))
-    {
-        discard;
-    }
-    return 1.0;
-}
-#endif // </Luminous>
-
-#if defined(HAS_SKIN) && defined(LUMINOUS_ALPHA_SORT_HASH)
-// <Luminous> Alpha sorting as above where the triangle's own number is not
-// used (Metal). A layer's threshold is told apart from another's by where the
+// A layer's threshold is told apart from another's by where the
 // fragment lies on it: its texture coordinate and its depth, each in cells
 // about a pixel across, taken where the pixel lies in the render's unshifted
 // frame -- the frame's sub-pixel shift taken back along the derivatives -- so
@@ -210,9 +171,6 @@ void main()
 
 #endif
 
-#if defined(HAS_SKIN) && defined(LUMINOUS_ALPHA_SORT)
-    color.a = luminousCoverage(color.a); // <Luminous/>
-#endif
 #if defined(HAS_SKIN) && defined(LUMINOUS_ALPHA_SORT_HASH)
     color.a = luminousCoverage(color.a, luminous_layer); // <Luminous/>
 #endif

@@ -10,8 +10,11 @@ avatar, chat, inventory -- with Luminous's own calls where they belong.
 
 Nothing in Luminous listens for it. A LEAP program is started *by the
 viewer*, as its child, and the two talk over the program's own input and
-output. Started without one, Luminous runs no program and opens nothing to
-the network. There is no assistant built into Luminous.
+output. Without one, LEAP runs no program and opens nothing to the network.
+
+The AI assistant built into Luminous is something else: it does not use
+LEAP, and it is off until you turn it on in Preferences > Extras > Allow an
+AI assistant.
 
 > **Only run programs you trust.** A program started this way can do
 > anything you can do in the viewer: change settings, move your avatar,

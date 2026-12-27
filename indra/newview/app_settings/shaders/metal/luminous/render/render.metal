@@ -10,9 +10,9 @@
 // A render in pieces: each piece's light and depth stored at its place in the whole frame (luminous_piece_store_fs).
 //
 // Reading: one compute pass crops the frame to the picture (the margin's cut, and the render's shape) and
-// box-filters it to the picture's size, as the CPU's reduce() does it for OpenGL, into a texture of the
-// picture's size that is read back: half float for OpenEXR, at the render's exposure, 32-bit float for
-// the finished picture of a sixteen-bit TIFF.
+// box-filters it to the picture's size, each picture pixel the average of the frame pixels under it, into a
+// texture of the picture's size that is read back: half float for OpenEXR, at the render's exposure, 32-bit
+// float for the finished picture of a sixteen-bit TIFF.
 
 #include "luminous/common/fullscreen.h"
 #include "luminous/render/rendershared.h"
@@ -70,7 +70,7 @@ static inline bool3 luminous_finite(float3 v)
     return (as_type<uint3>(v) & 0x7f800000u) != 0x7f800000u;
 }
 
-// One picture pixel: its box of frame pixels inside the cut, chosen as reduce() chooses it.
+// One picture pixel: the average of its box of frame pixels inside the cut.
 kernel void luminous_render_resolve(constant LuminousRenderResolve& r [[buffer(LUMINOUS_RENDER_BUFFER_PARAMS)]],
                                     texture2d<float, access::read> source [[texture(LUMINOUS_RENDER_TEXTURE_SOURCE)]],
                                     texture2d<float, access::read> exposure [[texture(LUMINOUS_RENDER_TEXTURE_EXPOSURE)]],

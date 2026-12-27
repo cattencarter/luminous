@@ -47,9 +47,8 @@
 #include <vector>
 
 // The render hardware interface. The llrender facades (LLImageGL, LLVertexBuffer, LLRenderTarget,
-// LLGLSLShader, LLRender) will own these objects and call them. The GL backend is a thin adapter
-// over the GL code where it lies in llrender today; the Metal backend runs on Apple Silicon with
-// macOS 26. The viewer has one device, which viewerDevice() gives; the facades call it each time
+// LLGLSLShader, LLRender) own these objects and call them. The Metal backend, the only one, runs on Apple Silicon
+// with macOS 26. The viewer has one device, which viewerDevice() gives; the facades call it each time
 // they need the device and never keep a Ref to it.
 //
 // Names avoid the macros that platform headers define, which llglheaders.h brings in: X11 has
@@ -59,20 +58,18 @@
 namespace LL::RHI
 {
 
+/// The viewer's backend: Metal, its only one.
 enum class BackendType : U8
 {
-    GL,
     Metal,
 };
 
-/// The startup check, made before the window exists, because the window gives LLOpenGLView
-/// either a GL context or a CAMetalLayer.
+/// The startup check, made before the window exists. Metal is chosen when the reason is empty; a refusal holds it.
 struct BackendChoice
 {
-    BackendType type = BackendType::GL;
-    std::string reason; ///< why Metal was not chosen; empty when it was chosen or not asked for
-    std::string gpuName; ///< the Metal device's name when Metal is chosen, from the check's own device; empty on GL
-                         ///< (the CGL store's key needs no second device)
+    std::string reason; ///< why Metal cannot run on this Mac; empty when it is chosen
+    std::string gpuName; ///< the Metal device's name when Metal is chosen, from the check's own device; empty on a
+                         ///< refusal (the Metal shader cache's key needs no second device)
 };
 
 /// What the startup check knows about the process and the Mac.
@@ -88,65 +85,30 @@ struct PlatformFacts
     std::string gpuName;      ///< the Metal device's name; empty without a device
 };
 
-/// Metal is chosen only when it is asked for, the process is arm64 (not Rosetta), the Metal
-/// backend is built, macOS is 26 or newer, and the device supports MTLGPUFamilyMetal4 and
-/// MTLGPUFamilyApple7. Otherwise GL with the reason. chooseBackend writes the line
-/// where it is called: one WARN with the reason, or an INFO with the choice. The viewer's start
-/// logs its backend through createViewerDevice()'s INFO line. The facts are gathered only when
-/// Metal is asked for: for GL there is no sysctl and no Metal call.
-BackendChoice chooseBackend(BackendType preferred);
+/// Metal is chosen only when the process is arm64 (not Rosetta), the Metal backend is built, macOS is 26 or newer,
+/// and the device supports MTLGPUFamilyMetal4 and MTLGPUFamilyApple7. Otherwise the choice holds the reason: the
+/// viewer's start then stops, since Metal is its only backend. chooseBackend writes the line where it is called:
+/// one WARN with the reason ("Render backend: none, because ..."), or the INFO "Render backend: Metal".
+BackendChoice chooseBackend();
 
 /// The same check on given facts, which the tests inject.
-BackendChoice chooseBackend(BackendType preferred, const PlatformFacts& facts);
+BackendChoice chooseBackend(const PlatformFacts& facts);
 
-/// The normal backend choice: what a start reads before it asks the startup check.
-struct BackendRequestFacts
-{
-    std::string saved;             ///< GraphicsBackend: OpenGL or Metal, in any case; anything else is GL with a WARN
-    std::string commandLine;       ///< --backend for this start only: metal or opengl, in any case; empty when not given
-    bool metalSessionOpen = false; ///< MetalSessionOpen: the last session on Metal did not end normally
-    bool markerApplies = true;     ///< false in the Metal UI dev mode and in a second instance: no marker is read or written
-};
+/// What a start was asked for, logged before it asks the startup check for Metal, the viewer's only backend: --backend
+/// for this start (commandLine; empty when not given) and the saved GraphicsBackend (saved), each in any case. Neither
+/// changes the backend. --backend opengl and an unknown --backend give one WARN each, a saved value other than Metal
+/// one INFO; --backend metal, no --backend and a saved Metal log nothing.
+void logBackendRequest(const std::string& commandLine, const std::string& saved);
 
-/// What the start does with the facts.
-struct BackendRequest
-{
-    BackendType type = BackendType::GL; ///< Metal: ask the startup check for Metal; GL: no check at all
-    bool fellBack = false;    ///< the saved Metal is refused because of the marker: GL now, GraphicsBackend becomes
-                              ///< OpenGL and the start says so once
-    bool setMarker = false;   ///< set and save MetalSessionOpen before the startup check makes its Metal device
-    bool clearMarker = false; ///< clear and save MetalSessionOpen now (a fallback, or a stale marker under a saved choice
-                              ///< that is not Metal)
-};
+/// The main window's title with the backend the viewer runs on: "<title> (Metal)", e.g. "Second Life (Metal)". The
+/// viewer sets it on macOS only.
+std::string windowTitleWithBackend(const std::string& title);
 
-/// A valid --backend wins over GraphicsBackend. A saved Metal with the marker set gives GL with fellBack and one WARN;
-/// a command-line metal is explicit and ignores the marker. Unknown values give one WARN each; GL with no marker logs
-/// nothing.
-BackendRequest resolveBackendRequest(const BackendRequestFacts& facts);
-
-/// At a normal quit: whether the session clears MetalSessionOpen. Only a session that set the marker and still runs on
-/// Metal does; after the in-process GL fallback (the Metal device failed after the window) the marker stays, so the
-/// next start is GL with the notice.
-bool clearsMetalSessionAtQuit(bool sessionSetMarker, BackendType running);
-
-/// The main window's title with the backend the viewer runs on after any GL fallback: "<title> (Metal)" or
-/// "<title> (OpenGL)", e.g. "Second Life (Metal)". The viewer sets it on macOS only.
-std::string windowTitleWithBackend(const std::string& title, BackendType running);
-
-/// Whether Preferences > Graphics offers the backend switch: the Metal backend is built
-/// (arm64 and an SDK with Metal 4) and macOS is 26 or newer (macOSMajor: the running macOS's major version, from
-/// LLOSInfo). It asks no Metal device and makes no availability check (those stay in the Metal backend's files), so a
-/// GL session may ask; the device's GPU families are checked at the start (chooseBackend), which still gives GL with
-/// its reason.
+/// Whether a start can ask for Metal without a device: the Metal backend is built (arm64 and an SDK with Metal 4) and
+/// macOS is 26 or newer (macOSMajor: the running macOS's major version, from LLOSInfo). It asks no Metal device and
+/// makes no availability check (those stay in the Metal backend's files); the device's GPU families are checked at the
+/// start (chooseBackend), which can still refuse with its reason.
 bool metalSelectable(S32 macOSMajor);
-
-/// The switch's entry for a saved GraphicsBackend: "Metal" when it names Metal in any case, otherwise "OpenGL", which is
-/// what resolveBackendRequest starts for it.
-std::string graphicsBackendEntry(const std::string& saved);
-
-/// What the switch saves when Preferences applies: the chosen entry ("Metal" or "OpenGL", in any case), or empty when
-/// the saved value already starts that backend (its spelling stays) or the entry is neither.
-std::string graphicsBackendToSave(const std::string& saved, const std::string& chosen);
 
 /// The settings the start reads for LLImageGLThread's loads: Linden's two, which GL and the feature table use
 /// (featuretable_mac.txt turns both off on Apple GPUs), and Metal's own two, on by default, which only the Metal path
@@ -166,13 +128,12 @@ struct UploadThreads
     bool media = false;
 };
 
-/// The start's choice of the load threads (on by default on Metal, GL keeps Linden's default). On GL (and wherever the
-/// Metal backend is not built) Linden's settings as they are. On Metal each load is on when Linden's setting is, as before, or Metal's own setting is; so a
-/// hand-set RenderGLMultiThreaded* 1 still holds on both backends, and Metal's are the switch that turns the loads off
-/// on Metal. Metal's default is a setting of its own, never a value of Linden's, so it is never saved into the
-/// settings file GL and Linden's viewer share. running is the backend the viewer runs (GL after an in-process
-/// fallback). On Metal one INFO line says the choice; on GL nothing is logged.
-UploadThreads uploadThreads(BackendType running, const UploadThreadSettings& settings);
+/// The start's choice of the load threads (on by default). Each load is on when Linden's setting is or Metal's own
+/// setting is; so a hand-set RenderGLMultiThreaded* 1 still holds, and Metal's are the switch that turns the loads off.
+/// Metal's default is a setting of its own, never a value of Linden's, so it is never saved into the settings file
+/// Linden's viewer shares. Where the Metal backend is not built, Linden's settings as they are. One INFO line says the
+/// choice when Metal is built.
+UploadThreads uploadThreads(const UploadThreadSettings& settings);
 
 // ------------------------------------------------------------------------------------------------
 // Formats
@@ -467,7 +428,7 @@ enum class QueryType : U8
 
 struct Capabilities
 {
-    BackendType backend = BackendType::GL;
+    BackendType backend = BackendType::Metal;
 
     // Limits. The backends check them before calling the native API, because Metal stops the
     // program with an assertion above them (see validate() below).
@@ -499,7 +460,7 @@ struct Capabilities
     /// The interface allows AnySamplesPassed and SamplesPassed to be active at once: the encoder's tracker does not
     /// refuse the overlap, and the backend decides. GL: from 3.3, where "at least one sample" has a GL target of its
     /// own, so GL accepts or refuses the overlap as it does today's raw calls; Apple's GL 4.1 refuses it in both
-    /// orders with GL_INVALID_OPERATION ('LLRHI GL queries' test<1>'s p1 in llrhigl_test.cpp). Metal: false (one
+    /// orders with GL_INVALID_OPERATION. Metal: false (one
     /// visibility result mode per render encoder)
     bool concurrentSampleQueries = false;
     bool primitivesGeneratedQuery = false; ///< GL only
@@ -565,9 +526,9 @@ struct Capabilities
 /// Settings and the highest value each may have, by setting name.
 using SettingCaps = std::map<std::string, F32>;
 
-/// The texture units the feature table's TexUnit<n>orLess lists judge a device by: GL's GL_MAX_TEXTURE_IMAGE_UNITS
-/// (gGLManager.mNumTextureImageUnits, from the system's GL on Metal too), and on Metal no more than the
-/// samplers a stage binds (maxSamplersPerStage: 16), whatever the system's GL reports.
+/// The texture units the feature table's TexUnit<n>orLess lists judge a device by: gGLManager.mNumTextureImageUnits
+/// (GL's GL_MAX_TEXTURE_IMAGE_UNITS on GL, the device's maxSamplersPerStage on Metal), and on Metal no more than the
+/// samplers a stage binds (maxSamplersPerStage: 16).
 S32 featureTableTextureUnits(const Capabilities& caps, S32 systemTextureUnits);
 
 /// The caps the feature table's texture-unit lists put on settings whatever the graphics level. `lists` holds the
@@ -1608,7 +1569,7 @@ public:
 
 // The surface ------------------------------------------------------------------------------------
 
-/// The window's presentation: a CAMetalLayer or the GL context. The back buffer is an ordinary
+/// The window's presentation: its CAMetalLayer. The back buffer is an ordinary
 /// RGBA8Unorm texture of the window's size with a depth texture, in GL's row order, so readbacks
 /// and copies from it work like from any target. At present one pass draws it flipped into the
 /// drawable; the layer is opaque, has no colorspace and an explicit drawableSize. Test builds read
@@ -1625,8 +1586,7 @@ public:
 
 // The device -----------------------------------------------------------------------------------
 
-/// What the window gives the device: on Mac the LLOpenGLView, which holds the GL context or the
-/// CAMetalLayer. The display pointer is for platforms whose surfaces need one.
+/// What the window gives the device: on Mac the LLOpenGLView, which holds the CAMetalLayer. The display pointer is for platforms whose surfaces need one.
 struct NativeWindow
 {
     void* display = nullptr;
@@ -1652,10 +1612,7 @@ struct DeviceCreateInfo
 class Device : public Object
 {
 public:
-    /// The backend factory: null, with a WARN line, when the backend cannot be created. The GL
-    /// backend needs the window's current GL context and an initialized LLGLManager; while
-    /// LLGLManager is not initialized, it first has the window make that context
-    /// (LLWindow::createGLContext).
+    /// The backend factory: null, with a WARN line, when the backend cannot be created.
     static Ref<Device> create(const DeviceCreateInfo& info);
 
     virtual BackendType backend() const = 0;
@@ -1738,6 +1695,11 @@ public:
     virtual bool startPassTimes(U32 frames, const std::string& path, std::function<void()> done) { return false; }
     /// Main thread: a running pass timer stops without a table, and its done does not run.
     virtual void stopPassTimes() {}
+    /// Main thread. The GPU's busy time so far in seconds, from the command buffers that have reported, time two of
+    /// them overlap counted once, and how many reported out of order (each may leave the total short). It never
+    /// waits for the GPU, so the newest frames' buffers may follow in a later call: for differences over a second
+    /// or more. False on a backend without the measure (GL).
+    virtual bool gpuBusyTotal(F64& seconds, U64& late) { return false; }
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -1843,24 +1805,19 @@ U32 fullMipCount(U32 width, U32 height);
 /// The WARN line for a creation that failed.
 void warnCreateFailed(std::string_view kind, std::string_view debugName, std::string_view reason);
 
-/// The GL backend's own factory, in llrhigl.cpp; Device::create() calls it.
-Ref<Device> createGLDevice(const DeviceCreateInfo& info);
-
 // The viewer's device --------------------------------------------------------------------------
 //
-// One device per process. LLViewerWindow creates it right after the window, which has its GL
-// context by then or makes it when the GL backend asks (LLWindow::createGLContext), and
-// releases it at the end of LLViewerWindow::shutdownGL, after every facade object is gone and
-// while the context still exists. The accessor holds the only lasting reference, so the device is
-// never destroyed in static destruction, when the context may be gone.
+// One device per process. LLViewerWindow creates it right after the window and releases it at the end of
+// LLViewerWindow::shutdownGL, after every facade object is gone. The accessor holds the only lasting reference, so the
+// device is never destroyed in static destruction.
 
 /// Any thread. The viewer's device; null before it is created, after it is released, and in
 /// headless mode.
 Device* viewerDevice();
 
 /// Main thread. Creates the viewer's device through Device::create(). Returns it, or null when
-/// the creation failed (Device::create() has logged the WARN line) or info asks for another
-/// backend than viewerBackend(). When the device exists already, it is returned with a WARN line.
+/// the creation failed (Device::create() has logged the WARN line). When the device exists already, it is returned
+/// with a WARN line.
 Device* createViewerDevice(const DeviceCreateInfo& info);
 
 /// Main thread, after every facade object is gone: lets go of the viewer's device, which then
@@ -1872,13 +1829,12 @@ void releaseViewerDevice();
 /// function runs at every release from then on.
 void onViewerDeviceRelease(std::function<void()> then);
 
-/// Any thread. The backend chosen at startup, which exists before the device does: GL until the
-/// startup choice comes.
-BackendType viewerBackend();
-
-/// Main thread, before the device exists (refused with a WARN line afterwards). The startup
-/// choice and the tests set it.
-void setViewerBackend(BackendType type);
+/// Any thread. The viewer's backend, which exists before the device does: Metal, its only one, a constant the
+/// compiler sees.
+constexpr BackendType viewerBackend()
+{
+    return BackendType::Metal;
+}
 
 /// One main-loop frame of the viewer's device: the constructor calls beginFrame() and the
 /// destructor endFrame(), also while an exception unwinds. Nothing without a device, and the

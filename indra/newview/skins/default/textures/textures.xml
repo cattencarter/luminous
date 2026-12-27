@@ -156,6 +156,8 @@ with the same filename but different name
   <texture name="Command_Appearance_Icon"   file_name="toolbar_icons/appearance.png"   preload="true" />
   <texture name="Command_Avatar_Icon"       file_name="toolbar_icons/avatars.png"      preload="true" />
   <texture name="Command_Build_Icon"        file_name="toolbar_icons/build.png"        preload="true" />
+  <texture name="Command_Assistant_Icon"    file_name="toolbar_icons/assistant.png"    preload="true" />
+  <texture name="Command_Skills_Icon"       file_name="toolbar_icons/skills.png"       preload="true" />
   <texture name="Command_Chat_Icon"         file_name="toolbar_icons/chat.png"         preload="true" />
   <texture name="Command_Compass_Icon"      file_name="toolbar_icons/land.png"         preload="true" />
   <texture name="Command_Destinations_Icon" file_name="toolbar_icons/destinations.png" preload="true" />
@@ -495,6 +497,7 @@ with the same filename but different name
 
   <texture name="List_View_Disabled" file_name="icons/List_View_Disabled.png" preload="false" />
   <texture name="List_View_On" file_name="icons/List_View_On.png" preload="false" />
+  <texture name="Lumen_Skills_List" file_name="icons/Lumen_Skills_List.png" preload="false" /> <!-- Lumen: the Assistant's Skills button -->
 
   <texture name="Lock" file_name="icons/Lock.png" preload="false" />
   <texture name="Lock2" file_name="navbar/Lock.png" preload="false" />

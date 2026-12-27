@@ -145,21 +145,18 @@ namespace LuminousHDRSnapshot
 {
     namespace
     {
-        // A frame read back from the GPU: RGB floats, bottom row first, as
-        // OpenGL gives them.
+        // The size of the frames the render group reads back.
         struct Frame
         {
             U32 width = 0;
             U32 height = 0;
-            std::vector<F32> rgb;
         };
 
-        // Set while rawSnapshot renders; capture() reads each frame as it is
-        // drawn and adds it to the sum.
+        // Set while rawSnapshot renders; capture() has the render group read
+        // each frame as it is drawn.
         bool sArmed = false;
         EFormat sFormat = EXR;
-        Frame sFrame;          // the sum of the frames captured so far
-        S32 sFrameCount = 0;
+        Frame sFrame;          // the size of the frames captured so far
 
         // Frames averaged as light: each frame, just before tonemapping, is
         // added at 1 / frames into a float target, and the last frame's is
@@ -177,45 +174,13 @@ namespace LuminousHDRSnapshot
         // by one.
         bool averageFrame(LLRenderTarget* hdr_screen)
         {
-            if (LuminousMetal::metal())
-            {
-                // The render group's native pass adds the frame into the same
-                // float target, of the same format as below, and writes the
-                // sum back into the frame in the last.
-                const U32 w = hdr_screen->getWidth();
-                const U32 h = hdr_screen->getHeight();
-                if (sAverageTarget.getWidth() != w || sAverageTarget.getHeight() != h)
-                {
-                    sAverageTarget.release();
-                    static LLCachedControl<bool> float32(gSavedSettings, "LuminousSnapshotAverageFloat32", false);
-                    const U32 format = eightBit(sFormat) && !float32() ? GL_RGBA16F : GL_RGBA32F;
-                    if (!sAverageTarget.allocate(w, h, format))
-                    {
-                        sAverageTarget.release();
-                        return false;
-                    }
-                }
-                LuminousMetal::PassTargets targets;
-                targets.frame = hdr_screen;
-                targets.other = &sAverageTarget;
-                return LuminousMetal::drawNative(LuminousMetal::Pass::AverageFrames, targets);
-            }
-            LLGLSLShader& shader = gLuminousAverageProgram;
-            if (!shader.isComplete())
-            {
-                return false;
-            }
+            // The render group's native pass adds the frame into this float
+            // target and writes the sum back into the frame in the last.
             const U32 w = hdr_screen->getWidth();
             const U32 h = hdr_screen->getHeight();
             if (sAverageTarget.getWidth() != w || sAverageTarget.getHeight() != h)
             {
                 sAverageTarget.release();
-                // 32-bit float: a sixteen-bit TIFF needs more than half
-                // float's eleven bits, summed over up to 64 frames, and an
-                // EXR keeps the light for grading. An eight-bit picture is
-                // summed in half float, 8 bytes a pixel less (150 MB at twice
-                // a 2560-wide window): 16 frames' rounding stays under half
-                // an 8-bit step (LuminousSnapshotAverageFloat32 to compare).
                 static LLCachedControl<bool> float32(gSavedSettings, "LuminousSnapshotAverageFloat32", false);
                 const U32 format = eightBit(sFormat) && !float32() ? GL_RGBA16F : GL_RGBA32F;
                 if (!sAverageTarget.allocate(w, h, format))
@@ -224,85 +189,12 @@ namespace LuminousHDRSnapshot
                     return false;
                 }
             }
-            static LLStaticHashedString s_scale("luminous_scale");
-            LLGLDisable depth(GL_DEPTH_TEST);
-            sAverageTarget.bindTarget();
-            if (sAverageFrame == 0)
-            {
-                GLfloat was[4];
-                glGetFloatv(GL_COLOR_CLEAR_VALUE, was);
-                glClearColor(0.f, 0.f, 0.f, 0.f);
-                sAverageTarget.clear();
-                glClearColor(was[0], was[1], was[2], was[3]);
-            }
-            {
-                LLGLEnable blend(GL_BLEND);
-                gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
-                shader.bind();
-                shader.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, hdr_screen, false, LLTexUnit::TFO_POINT);
-                shader.uniform1f(s_scale, 1.f / (F32)llmax(sAverageFrames, 1));
-                gPipeline.mScreenTriangleVB->setBuffer();
-                gPipeline.mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
-                shader.unbind();
-            }
-            sAverageTarget.flush();
-            if (sAverageFrame >= sAverageFrames - 1)
-            {
-                LLGLDisable blend(GL_BLEND);
-                hdr_screen->bindTarget();
-                // Colour only: the frame's alpha is read further on, and
-                // written as 1 it makes the picture many times too bright.
-                gGL.setColorMask(true, false);
-                shader.bind();
-                shader.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sAverageTarget, false, LLTexUnit::TFO_POINT);
-                shader.uniform1f(s_scale, 1.f);
-                gPipeline.mScreenTriangleVB->setBuffer();
-                gPipeline.mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
-                shader.unbind();
-                gGL.setColorMask(true, true);
-                hdr_screen->flush();
-            }
-            gGL.setSceneBlendType(LLRender::BT_ALPHA);
-            return true;
-        }
-
-        // Adds one frame to the sum.
-        void accumulate(Frame& one)
-        {
-            if (sFrame.rgb.empty() || sFrame.width != one.width || sFrame.height != one.height)
-            {
-                sFrame = std::move(one);
-                sFrameCount = 1;
-                return;
-            }
-            for (size_t i = 0; i < sFrame.rgb.size(); ++i)
-            {
-                sFrame.rgb[i] += one.rgb[i];
-            }
-            ++sFrameCount;
+            LuminousMetal::PassTargets targets;
+            targets.frame = hdr_screen;
+            targets.other = &sAverageTarget;
+            return LuminousMetal::drawNative(LuminousMetal::Pass::AverageFrames, targets);
         }
         std::string sCaptureError;
-
-        bool readFrame(LLRenderTarget* target, Frame& frame)
-        {
-            frame.width = target->getWidth();
-            frame.height = target->getHeight();
-            try
-            {
-                frame.rgb.assign((size_t)frame.width * frame.height * 3, 0.f);
-            }
-            catch (const std::bad_alloc&)
-            {
-                frame.rgb.clear();
-                return false;
-            }
-            // Rows of RGB floats are whole multiples of any pack alignment, so
-            // the viewer's own (1, from LLRender::init) is left as it is.
-            target->bindTarget();
-            glReadPixels(0, 0, frame.width, frame.height, GL_RGB, GL_FLOAT, frame.rgb.data());
-            target->flush();
-            return true;
-        }
 
         // Round-to-nearest-even float to IEEE half, clamped to half's finite
         // range: a highlight brighter than 65504 stays the brightest white
@@ -342,69 +234,6 @@ namespace LuminousHDRSnapshot
                 ++half; // a carry into the exponent is still the right value
             }
             return (U16)llmin(half, 0x7bffu);
-        }
-
-        // The output, top row first: each pixel the average of the frame's
-        // pixels under it, after cropping the frame's centre to the output's
-        // shape -- which is what rawSnapshot does when it reads back.
-        void reduce(const Frame& frame, U32 render_width, U32 render_height, U32 out_width, U32 out_height,
-                    std::vector<F32>& out)
-        {
-            const F32 ratio = llmin((F32)frame.width / render_width, (F32)frame.height / render_height);
-            const F32 crop_w = ratio * render_width;
-            const F32 crop_h = ratio * render_height;
-            const F32 x0 = ((F32)frame.width - crop_w) * 0.5f;
-            const F32 y0 = ((F32)frame.height - crop_h) * 0.5f;
-            const F32 sx = crop_w / out_width;
-            const F32 sy = crop_h / out_height;
-
-            out.assign((size_t)out_width * out_height * 3, 0.f);
-            for (U32 y = 0; y < out_height; ++y)
-            {
-                const F32 top = y0 + crop_h - y * sy;
-                const F32 bottom = top - sy;
-                S32 j0 = (S32)ceilf(bottom - 0.5f);
-                S32 j1 = (S32)ceilf(top - 0.5f) - 1;
-                if (j1 < j0)
-                {
-                    j0 = j1 = (S32)floorf((top + bottom) * 0.5f);
-                }
-                j0 = llclamp(j0, 0, (S32)frame.height - 1);
-                j1 = llclamp(j1, 0, (S32)frame.height - 1);
-                for (U32 x = 0; x < out_width; ++x)
-                {
-                    const F32 left = x0 + x * sx;
-                    const F32 right = left + sx;
-                    S32 i0 = (S32)ceilf(left - 0.5f);
-                    S32 i1 = (S32)ceilf(right - 0.5f) - 1;
-                    if (i1 < i0)
-                    {
-                        i0 = i1 = (S32)floorf((left + right) * 0.5f);
-                    }
-                    i0 = llclamp(i0, 0, (S32)frame.width - 1);
-                    i1 = llclamp(i1, 0, (S32)frame.width - 1);
-
-                    F32 sum[3] = { 0.f, 0.f, 0.f };
-                    for (S32 j = j0; j <= j1; ++j)
-                    {
-                        const F32* row = &frame.rgb[((size_t)j * frame.width) * 3];
-                        for (S32 i = i0; i <= i1; ++i)
-                        {
-                            for (S32 c = 0; c < 3; ++c)
-                            {
-                                const F32 v = row[i * 3 + c];
-                                sum[c] += std::isfinite(v) ? v : 0.f;
-                            }
-                        }
-                    }
-                    const F32 n = (F32)((j1 - j0 + 1) * (i1 - i0 + 1));
-                    F32* px = &out[((size_t)y * out_width + x) * 3];
-                    for (S32 c = 0; c < 3; ++c)
-                    {
-                        px[c] = sum[c] / n;
-                    }
-                }
-            }
         }
 
         template <typename T>
@@ -1367,8 +1196,7 @@ namespace LuminousHDRSnapshot
 
     namespace
     {
-        // capture() on Metal: the same steps, the frame read by the render
-        // group's native pass (HDRCapture) into the picture's size and read
+        // capture(): the frame read by the render group's native pass (HDRCapture) into the picture's size and read
         // back asynchronously; takeAndSave waits for the reads after the
         // frames (LuminousMetalRender::takePicture).
         void captureMetal(LLRenderTarget* hdr_screen)
@@ -1405,7 +1233,7 @@ namespace LuminousHDRSnapshot
 
             // The finished picture for TIFF: Firestorm's tonemap into a 32-bit
             // float target, the averaging target itself when frames were
-            // averaged, as on OpenGL.
+            // averaged.
             LLRenderTarget finished;
             LLRenderTarget* source = hdr_screen;
             if (sFormat != EXR)
@@ -1461,11 +1289,7 @@ namespace LuminousHDRSnapshot
             LuminousMetalRender::setRead(read);
             LuminousMetal::PassTargets targets;
             targets.frame = source;
-            if (LuminousMetal::drawNative(LuminousMetal::Pass::HDRCapture, targets))
-            {
-                ++sFrameCount;
-            }
-            else
+            if (!LuminousMetal::drawNative(LuminousMetal::Pass::HDRCapture, targets))
             {
                 sCaptureError = "could not read the frame";
             }
@@ -1473,95 +1297,14 @@ namespace LuminousHDRSnapshot
         }
     }
 
-    void capture(LLRenderTarget* hdr_screen, LLRenderTarget* exposure_map)
+    void capture(LLRenderTarget* hdr_screen)
     {
         if (!LuminousPhotoMode::isOn())
         {
             return; // no render to capture for: photo mode is off
         }
-        // On Metal the render group's native passes average and read back the
-        // frames; the reads below are OpenGL's own calls.
-        if (LuminousMetal::metal())
-        {
-            captureMetal(hdr_screen);
-            return;
-        }
-        if (sAverage && !LuminousPhotoMode::warmingUp())
-        {
-            if (!averageFrame(hdr_screen))
-            {
-                // No float target at this size: each frame is captured on
-                // its own from here (the frames already summed, if any, are
-                // lost).
-                LL_WARNS("LuminousHDRSnapshot") << "Frames not averaged as light from frame " << sAverageFrame
-                                                << ": no " << hdr_screen->getWidth() << "x" << hdr_screen->getHeight()
-                                                << " float target" << LL_ENDL;
-                sAverage = false;
-            }
-            else if (sAverageFrame < sAverageFrames - 1)
-            {
-                return; // only the last frame, the average, is the picture
-            }
-        }
-        if (!sArmed || LuminousPhotoMode::warmingUp())
-        {
-            return;
-        }
-        sCaptureError.clear();
-
-        // The exposure Firestorm's toneMap applies: RenderExposure times the
-        // metered exposure, and the Look's own on top.
-        F32 metered = 1.f;
-        exposure_map->bindTarget();
-        glReadPixels(0, 0, 1, 1, GL_RED, GL_FLOAT, &metered);
-        exposure_map->flush();
-        static LLCachedControl<F32> exposure(gSavedSettings, "RenderExposure", 1.f);
-        sExposure = llclamp(exposure(), 0.5f, 4.f) * metered;
-        if (LuminousPhotoMode::look())
-        {
-            static LLCachedControl<F32> look_ev(gSavedSettings, "LuminousPhotoExposure", 0.f);
-            sExposure *= powf(2.f, llclamp(look_ev(), -5.f, 5.f));
-        }
-
-        Frame one;
-        if (sFormat == EXR)
-        {
-            if (!readFrame(hdr_screen, one))
-            {
-                sCaptureError = "not enough memory to read the frame";
-                return;
-            }
-            accumulate(one);
-            return;
-        }
-
-        // The finished picture: Firestorm's own tonemap pass, Look and all,
-        // into a 32-bit float target -- half float holds only eleven bits near
-        // white, too few for a sixteen-bit file. Averaged frames tonemap into
-        // the averaging target itself: its sum is back in the frame, and a
-        // second float target at the picture's size would be 16 bytes a
-        // pixel more (1.2 GB at twice a 5K window).
-        LLRenderTarget finished;
-        LLRenderTarget* target = &finished;
-        if (sAverage && sAverageTarget.getWidth() == hdr_screen->getWidth() && sAverageTarget.getHeight() == hdr_screen->getHeight())
-        {
-            target = &sAverageTarget;
-        }
-        else if (!finished.allocate(hdr_screen->getWidth(), hdr_screen->getHeight(), GL_RGBA32F))
-        {
-            sCaptureError = "could not make a 16-bit target";
-            return;
-        }
-        gPipeline.tonemap(hdr_screen, target, true);
-        if (!readFrame(target, one))
-        {
-            sCaptureError = "not enough memory to read the frame";
-        }
-        else
-        {
-            accumulate(one);
-        }
-        finished.release();
+        // The render group's native passes average and read back the frames.
+        captureMetal(hdr_screen);
     }
 
     namespace
@@ -1667,9 +1410,8 @@ namespace LuminousHDRSnapshot
                 chosenSize(w, h);
             }
             const bool eight_bit = format_setting() != 1 && format_setting() != 2; // not TIFF or EXR
-            // TIFF and EXR: on OpenGL 20 bytes a pixel for the floats read
-            // back; on Metal the render group's reads, counted (readBytes).
-            const F64 bytes_a_pixel = llclamp((F64)bytes_setting(), 60.0, 300.0) + (eight_bit || LuminousMetal::metal() ? 0.0 : 20.0);
+            // TIFF and EXR: the render group's reads are counted apart (readBytes).
+            const F64 bytes_a_pixel = llclamp((F64)bytes_setting(), 60.0, 300.0);
             const EFormat format = format_setting() == 1 ? TIFF16 : format_setting() == 2 ? EXR : PNG8;
             S64 need = (S64)((F64)w * h * bytes_a_pixel) + (256LL << 20)
                      + (S64)LuminousMetalRender::readBytes(w, h, eight_bit, format_setting() == 2) + (S64)printBytes(w, h, format);
@@ -1796,23 +1538,28 @@ namespace LuminousHDRSnapshot
         static bool short_now = false;
         static bool told = false;
         static LLCachedControl<bool> enabled(gSavedSettings, "LuminousMemoryStepDown", true);
-        // Objects with less detail while the scene stays short: after 20 s
+        // Objects with less detail while the scene stays short, only with
+        // LuminousMemoryStepDownObjects (off as Luminous ships: at half the
+        // detail objects lose their shape, and a Mac that stays near its
+        // limit never has the room that gives the detail back): after 20 s
         // short, half the user's object detail (RenderVolumeLODFactor, 1 at
         // least) as a value that is not saved; the user's own again once
         // there has been room for a minute with 3 GB to spare, as the detail
-        // loading again takes 1-2 GB in a crowd.
+        // loading again takes 1-2 GB in a crowd, or at once when either
+        // setting goes off.
+        static LLCachedControl<bool> objects_too(gSavedSettings, "LuminousMemoryStepDownObjects", false);
         static LLFrameTimer short_for;
         static LLFrameTimer room_for;
         static bool lowered = false;
         static bool told_lowered = false;
         LLControlVariable* detail = gSavedSettings.getControl("RenderVolumeLODFactor");
+        if (lowered && detail && !(enabled() && objects_too()))
+        {
+            detail->setValue(detail->getSaveValue(), false);
+            lowered = false;
+        }
         if (!enabled() || sWaiting || LLStartUp::getStartupState() < STATE_STARTED)
         {
-            if (!enabled() && lowered && detail)
-            {
-                detail->setValue(detail->getSaveValue(), false);
-                lowered = false;
-            }
             short_now = short_now && enabled();
             return short_now;
         }
@@ -1838,7 +1585,7 @@ namespace LuminousHDRSnapshot
         {
             room_for.reset();
         }
-        if (detail && !lowered && short_now && short_for.getElapsedTimeF32() > 20.f)
+        if (detail && objects_too() && !lowered && short_now && short_for.getElapsedTimeF32() > 20.f)
         {
             const F32 lower = llmax(1.f, (F32)detail->getSaveValue().asReal() * 0.5f);
             if (lower < (F32)detail->getValue().asReal())
@@ -1889,14 +1636,14 @@ namespace LuminousHDRSnapshot
 
     namespace
     {
-        // Whether a render can be drawn in pieces: on Metal, in photo mode; its frames averaged as light; neither
+        // Whether a render can be drawn in pieces: in photo mode; its frames averaged as light; neither
         // Firestorm's own depth of field nor an RLVa sphere, which take the whole frame's depth on the finished
         // picture; no SMAA for a single frame.
         bool piecesPossible(EFormat format, S32 frames)
         {
             static LLCachedControl<U32> fsaa(gSavedSettings, "RenderFSAAType", 0);
             static LLCachedControl<bool> as_light(gSavedSettings, "LuminousSnapshotAverageAsLight", true);
-            return LuminousMetal::metal() && LuminousPhotoMode::isOn() && !sPreview && LuminousMetalRender::piecesReady()
+            return LuminousPhotoMode::isOn() && !sPreview && LuminousMetalRender::piecesReady()
                 && (frames < 2 || (as_light && LuminousMetal::on(LuminousMetal::Effect::Accumulation)))
                 && !(LLPipeline::RenderDepthOfField && !LuminousPhotoMode::depthOfField())
                 && !RlvActions::hasBehaviour(RLV_BHVR_SETSPHERE)
@@ -2331,7 +2078,7 @@ namespace LuminousHDRSnapshot
     {
         if (!LuminousPhotoMode::rendersAvailable())
         {
-            error = LuminousPhotoMode::needsOpenGLText();
+            error = LuminousPhotoMode::unavailableText();
             return false;
         }
         // The window's size, in pixels, twice it, or a size of the user's own
@@ -2466,11 +2213,11 @@ namespace LuminousHDRSnapshot
         static LLCachedControl<U32> shadow_setting(gSavedSettings, "LuminousPhotoShadowMapSize", 8192);
         static LLCachedControl<S32> shadow_detail(gSavedSettings, "RenderShadowDetail", 2);
         static LLCachedControl<F32> bytes_setting(gSavedSettings, "LuminousRenderBytesPerPixel", 140.f);
-        // On Metal the reads of TIFF and EXR are counted from what they make
-        // instead of the 20 measured on OpenGL (need_bytes); the rest of the
+        // The reads of TIFF and EXR are counted from what they make
+        // (need_bytes); the rest of the
         // render's native targets are in the learnt bytes a pixel, which
         // measure the whole footprint, the GPU's memory included.
-        const F64 bytes_a_pixel = llclamp((F64)bytes_setting(), 60.0, 300.0) + (eightBit(format) || LuminousMetal::metal() ? 0.0 : 20.0);
+        const F64 bytes_a_pixel = llclamp((F64)bytes_setting(), 60.0, 300.0);
         const U32 full_shadow = llclamp((U32)shadow_setting(), 1024U, llmax(most, 1024U));
         const U32 small_shadow = llmin(full_shadow, 4096U);
         static LLCachedControl<F32> shadow_scale(gSavedSettings, "RenderShadowResolutionScale", 1.f);
@@ -2856,7 +2603,6 @@ namespace LuminousHDRSnapshot
         LuminousPhotoMode::KeepSnapshotTargets keep_targets;
 
         sFrame = Frame();
-        sFrameCount = 0;
         sCaptureError.clear();
         sFormat = format;
         sArmed = !eightBit(format);
@@ -2888,12 +2634,8 @@ namespace LuminousHDRSnapshot
         // What that and the full resolution gave back -- the live view's
         // maps and targets, drawn -- deleted now, not after the first frame:
         // the main loop that would delete it waits for the render. No
-        // texture unit may still think one of them bound. Metal's textures
-        // go through its frame lifecycle, once the GPU is done with them.
-        if (!LuminousMetal::metal())
-        {
-            LLImageGL::flushDeletedTextures();
-        }
+        // texture unit may still think one of them bound. The textures go
+        // through the device's frame lifecycle, once the GPU is done with them.
         for (U32 unit = 0; unit < LL_NUM_TEXTURE_LAYERS; ++unit)
         {
             gGL.getTexUnit(unit)->unbind(LLTexUnit::TT_TEXTURE);
@@ -2918,10 +2660,11 @@ namespace LuminousHDRSnapshot
             LuminousPhotoMode::setSunWidening(sun_widening);
         }
         // Averaged on the GPU as light, EXR too; with the setting off, EXR
-        // reads every frame back as floats and sums them here.
+        // reads every frame back as floats, which the render group sums
+        // (LuminousMetalRender).
         static LLCachedControl<bool> as_light(gSavedSettings, "LuminousSnapshotAverageAsLight", true);
         sAverage = as_light && frames > 1
-            && (LuminousMetal::metal() ? LuminousMetal::on(LuminousMetal::Effect::Accumulation) : gLuminousAverageProgram.isComplete());
+            && LuminousMetal::on(LuminousMetal::Effect::Accumulation);
         sAverageFrames = frames;
         sCircuitPing.reset();
         sCircuitService.reset();
@@ -2974,10 +2717,6 @@ namespace LuminousHDRSnapshot
                 }
                 // Given back now, before the picture is encoded, as after
                 // each frame: no unit may still think one of them bound.
-                if (!LuminousMetal::metal())
-                {
-                    LLImageGL::flushDeletedTextures();
-                }
                 for (U32 unit = 0; unit < LL_NUM_TEXTURE_LAYERS; ++unit)
                 {
                     gGL.getTexUnit(unit)->unbind(LLTexUnit::TT_TEXTURE);
@@ -3395,13 +3134,8 @@ namespace LuminousHDRSnapshot
             // What the frame gave back is deleted now: the main loop, which
             // would delete it, does not run until the render is done. The
             // read-back has waited for the GPU, so none of it is in use.
-            // No texture unit may still think one of them bound: a name
-            // deleted now can come back for a new texture next frame. On
-            // Metal the frame lifecycle frees them once the GPU is done.
-            if (!LuminousMetal::metal())
-            {
-                LLImageGL::flushDeletedTextures();
-            }
+            // No texture unit may still think one of them bound. The frame
+            // lifecycle frees them once the GPU is done.
             for (U32 unit = 0; unit < LL_NUM_TEXTURE_LAYERS; ++unit)
             {
                 gGL.getTexUnit(unit)->unbind(LLTexUnit::TT_TEXTURE);
@@ -3454,9 +3188,7 @@ namespace LuminousHDRSnapshot
                 const U64 learnt_rt_pixel = traced_to_end ? rt_pixel_bytes : 0;
                 const F64 cost = ((F64)(learn_peak - learn_base) - (F64)render_shadow_bytes - (F64)learnt_rt_fixed) / (F64)pixels
                                  - (F64)learnt_rt_pixel
-                                 - (LuminousMetal::metal()
-                                        ? (F64)LuminousMetalRender::readBytes(out_w, out_h, eightBit(format), format == EXR) / (F64)pixels
-                                        : (eightBit(format) ? 0.0 : 20.0));
+                                 - (F64)LuminousMetalRender::readBytes(out_w, out_h, eightBit(format), format == EXR) / (F64)pixels;
                 F32 learnt = (F32)llclamp(cost * 1.15, 70.0, 220.0);
                 // a redraw's readings follow the pass given up: its figure may raise the estimate, not lower it
                 const bool kept = redrawn_untraced && learnt < bytes_setting();
@@ -3622,9 +3354,9 @@ namespace LuminousHDRSnapshot
             error = sCaptureError;
             return false;
         }
-        // On Metal the frames are read by the render group: sFrame keeps only
-        // the size read (captureMetal).
-        if (!rendered || (LuminousMetal::metal() ? sFrame.width == 0 : sFrame.rgb.empty()))
+        // The frames are read by the render group: sFrame keeps only the size
+        // read (captureMetal).
+        if (!rendered || sFrame.width == 0)
         {
             error = "the frame was not rendered";
             return false;
@@ -3641,72 +3373,19 @@ namespace LuminousHDRSnapshot
             return false;
         }
 
-        if (sFrameCount > 1 && !LuminousMetal::metal())
-        {
-            const F32 scale = 1.f / (F32)sFrameCount;
-            for (F32& v : sFrame.rgb)
-            {
-                v *= scale;
-            }
-        }
         std::vector<F32> picture;
         // What the picture's values are multiplied by when written and shown:
-        // the render's exposure for the light, read back as it was drawn on
-        // OpenGL; on Metal the light comes back at its exposure already.
+        // the light comes back at its exposure already.
         F32 picture_scale = sExposure;
-        if (LuminousMetal::metal())
+        // The frames were cut and reduced to the picture on the GPU, top
+        // row first, and averaged here as their reads came in.
+        F32 metered = 1.f;
+        if (!LuminousMetalRender::takePicture(picture, out_w, out_h, metered, error))
         {
-            // The frames were cut and reduced to the picture on the GPU, top
-            // row first, and averaged here as their reads came in.
-            F32 metered = 1.f;
-            if (!LuminousMetalRender::takePicture(picture, out_w, out_h, metered, error))
-            {
-                return false;
-            }
-            sExposure = sExposureScale * metered;
-            picture_scale = format == EXR ? 1.f : sExposure;
-        }
-        else
-        try
-        {
-            if (margin_y > 0)
-            {
-                // The picture from the frame's middle, moved down in place:
-                // each row lands at or below where it was read, so no second
-                // buffer the picture's size (637 MB at twice a 5K window).
-                const U32 cut_x = (sFrame.width - picture_w) / 2;
-                const U32 cut_y = (sFrame.height - picture_h) / 2;
-                for (U32 y = 0; y < picture_h; ++y)
-                {
-                    memmove(&sFrame.rgb[(size_t)y * picture_w * 3], &sFrame.rgb[((size_t)(y + cut_y) * sFrame.width + cut_x) * 3],
-                            (size_t)picture_w * 3 * sizeof(F32));
-                }
-                sFrame.rgb.resize((size_t)picture_w * picture_h * 3);
-                sFrame.width = picture_w;
-                sFrame.height = picture_h;
-            }
-            if (sFrame.width == out_w && sFrame.height == out_h)
-            {
-                // Nothing to reduce: not copied, only turned top row first in
-                // place, as reduce() gives it; GL reads the bottom row first.
-                picture = std::move(sFrame.rgb);
-                const size_t row = (size_t)out_w * 3;
-                F32* rows = picture.data();
-                for (U32 y = 0; y < out_h / 2; ++y)
-                {
-                    std::swap_ranges(rows + y * row, rows + (y + 1) * row, rows + (out_h - 1 - y) * row);
-                }
-            }
-            else
-            {
-                reduce(sFrame, picture_w, picture_h, out_w, out_h, picture);
-            }
-        }
-        catch (const std::bad_alloc&)
-        {
-            error = "not enough memory";
             return false;
         }
+        sExposure = sExposureScale * metered;
+        picture_scale = format == EXR ? 1.f : sExposure;
         sFrame = Frame();
         // A photo booth's picture before the last: kept for the strip, with its size and an EXR's scale
         if (sBooth.on && sBooth.shot + 1 < boothShots())
@@ -4265,7 +3944,7 @@ namespace LuminousHDRSnapshot
 
     bool frameReadSkipped()
     {
-        if (!LuminousMetal::metal() || !sRendering)
+        if (!sRendering)
         {
             return false;
         }

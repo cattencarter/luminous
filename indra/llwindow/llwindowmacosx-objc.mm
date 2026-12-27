@@ -30,7 +30,6 @@
 #include <errno.h>
 #include "llopenglview-objc.h"
 #include "llwindowmacosx-objc.h"
-#include "llwindowmacosxcontext-objc.h" // [Viewer Lab] getCGLContextObj
 #include "llappdelegate-objc.h"
 
 // <Luminous> Without HiDPI the surface is in points, and so is every size
@@ -254,47 +253,11 @@ bool setNSWindowTitle(NSWindowRef window, const char* title)
     }
 }
 
-// [Viewer Lab] Whether the views made after this call get a CAMetalLayer; LLWindowMacOSX::createView calls it with the
-// Metal backend before createOpenGLView.
-void setOpenGLViewMetalLayer(bool use)
-{
-    [LLOpenGLView setUseMetalLayer:use];
-}
-
 GLViewRef createOpenGLView(NSWindowRef window, unsigned int samples, bool vsync)
 {
     LLOpenGLView *glview = [[LLOpenGLView alloc]initWithFrame:[(LLNSWindow*)window frame] withSamples:samples andVsync:vsync];
     [(LLNSWindow*)window setContentView:glview];
     return glview;
-}
-
-// [Viewer Lab] The view's GL context and pixel format. LLWindowMacOSX::createContext calls this when the GL backend
-// creates the device. If the context cannot be made, mContext stays NULL there and no dialog is shown, as
-// when the init returned nil.
-void createOpenGLContext(GLViewRef view, bool vsync)
-{
-    [(LLOpenGLView*)view createGLContextWithVsync:vsync];
-}
-
-void glSwapBuffers(void* context)
-{
-    [(NSOpenGLContext*)context flushBuffer];
-}
-
-CGLContextObj getCGLContextObj(GLViewRef view)
-{
-    return [(LLOpenGLView *)view getCGLContextObj];
-}
-
-CGLPixelFormatObj* getCGLPixelFormatObj(NSWindowRef window)
-{
-    LLOpenGLView *glview = [(LLNSWindow*)window contentView];
-    return [glview getCGLPixelFormatObj];
-}
-
-unsigned long getVramSize(GLViewRef view)
-{
-    return [(LLOpenGLView *)view getVramSize];
 }
 
 // [Viewer Lab] AppKit makes a layer-backed view's layer in the next display cycle; the window's displayIfNeeded makes
@@ -463,7 +426,6 @@ void closeWindow(NSWindowRef window)
 
 void removeGLView(GLViewRef view)
 {
-    [(LLOpenGLView*)view clearGLContext];
     [(LLOpenGLView*)view removeFromSuperview];
 }
 

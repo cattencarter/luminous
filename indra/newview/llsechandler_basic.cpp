@@ -1574,6 +1574,16 @@ void LLSecAPIBasicHandler::deleteProtectedData(const std::string& data_type,
         }
 }
 
+// <Luminous> every item of one type
+void LLSecAPIBasicHandler::deleteProtectedDataType(const std::string& data_type)
+{
+    if (mProtectedDataMap.has(data_type))
+    {
+        mProtectedDataMap.erase(data_type);
+    }
+}
+// </Luminous>
+
 
 //
 // persist data in a protected store

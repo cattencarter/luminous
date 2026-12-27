@@ -51,8 +51,8 @@ namespace tut
     {
     };
     // t44b is test 70; t128 is test 130; t54b is test 131; t129 is test 132; t131, t134, t136 and t138 are tests 133-136;
-    // t130, t132 and t133 are tests 137-139; t140 is test 140; t137 is test 141; t141 is test 142; t135 and t139 are tests
-    // 143 and 144; t142 is test 145; t143 is test 146; t145 and t146 are
+    // t130, t132 and t133 are tests 137-139; t140 is test 140; t137 is test 141; t141 is test 142;
+    // t142 is test 145; t143 is test 146; t145 and t146 are
     // tests 147 and 148; t147 is test 149; t150 is test 150 (P2-06a); t148 is test 151 (P2-16b); t151, t152 and t153 are
     // tests 152-154 (P2-07b and P2-27); t155 is test 155 (P2-27); t156 is test 156 (P2-R2); t157-t159 are tests 157-159
     // (P3-02); t160 is test 160 (P3-01h); t161 and t162 are tests 161 and 162 (P3-05a1); t163 and t164 are tests 163 and
@@ -80,17 +80,16 @@ namespace tut
     template<> template<>
     void object::test<2>()
     {
-        set_test_name("the startup check on this Mac gives Metal exactly when there is no reason");
+        set_test_name("the startup check on this Mac gives Metal, or a refusal with its reason");
         // The first Metal device of the process, so validation's banners come here.
         runValidated([]()
         {
-            const LL::RHI::BackendChoice choice = LL::RHI::chooseBackend(LL::RHI::BackendType::Metal);
-            ensure_equals("Metal exactly when the reason is empty", choice.type == LL::RHI::BackendType::Metal,
-                          choice.reason.empty());
-            if (choice.type == LL::RHI::BackendType::GL)
+            const LL::RHI::BackendChoice choice = LL::RHI::chooseBackend();
+            ensure("Metal, or a refusal without the device's name", choice.reason.empty() || choice.gpuName.empty());
+            if (!choice.reason.empty())
             {
                 // A Mac without Metal 4 passes too; the reason is in the test's log.
-                LL_INFOS("RHI") << "This Mac gives GL: " << choice.reason << LL_ENDL;
+                LL_INFOS("RHI") << "This Mac refuses Metal: " << choice.reason << LL_ENDL;
             }
         });
     }
@@ -1074,8 +1073,7 @@ namespace tut
     template<> template<>
     void object::test<140>()
     {
-        set_test_name("t140: Capabilities on Metal equals P0-05's list field by field; maxSamples capped at GL's after the "
-                      "CGL query, else at 4 (P3-01f)");
+        set_test_name("t140: Capabilities on Metal equals P0-05's list field by field; maxSamples capped at 4 (P3-01f)");
         runMetalTest(140);
     }
 
@@ -1096,25 +1094,9 @@ namespace tut
     }
 
     template<> template<>
-    void object::test<143>()
-    {
-        set_test_name("t135: the CGL store's round trip gives back every field the CGL query sets and repeats initGL's "
-                      "effects outside LLGLManager; an incomplete store changes nothing (P3-01f S12)");
-        runMetalTest(135);
-    }
-
-    template<> template<>
-    void object::test<144>()
-    {
-        set_test_name("t139: the CGL store's key differs with the format, the viewer build, the macOS version and build, the "
-                      "Mac's memory and the Metal device's name, and is this Mac's (P3-01f S12, review delta-2, delta-3)");
-        runMetalTest(139);
-    }
-
-    template<> template<>
     void object::test<145>()
     {
-        set_test_name("t142: on Metal getGLString gives the CGL query's GL_VENDOR, GL_RENDERER and GL_VERSION and no GL "
+        set_test_name("t142: on Metal getGLString gives initFromDevice's GL_VENDOR, GL_RENDERER and GL_VERSION and no GL "
                       "call; another name an empty string and one WARN per name (P3-01f, review render-2)");
         runMetalTest(142);
     }

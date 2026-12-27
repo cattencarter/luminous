@@ -55,9 +55,9 @@
 //    (buildDepthPyramid, below);
 // 2. GTAO at half size (gtao.metal), the reference's math texel for texel, its wide samples from the pyramid;
 // 3. a 3 x 3 denoise within each surface, from a tile in threadgroup memory;
-// 4. the upsample into the light map's green as luminousGTAOUpF.glsl does it, blended (the destination
+// 4. the upsample into the light map's green by bilinear weight and nearness in depth, blended (the destination
 //    multiplied), so Firestorm's target is never written from compute.
-// Firestorm's softening of the light map follows, as after the translated pass.
+// Firestorm's softening of the light map follows.
 //
 // Enhanced reflections read the scene map's mip levels for glossy surfaces. On Metal the scene map has none, so
 // each time it is drawn while they are drawn, a chain of the group's own is made from it: level 0 copied, then in
@@ -194,11 +194,6 @@ namespace LuminousMetal
         // login, so the compilation runs in the background of the world's first frames.
         bool poll()
         {
-            if (!metal())
-            {
-                sPolling = false;
-                return true;
-            }
             Device* device = viewerDevice();
             if (!device || LLStartUp::getStartupState() < STATE_STARTED)
             {
@@ -698,7 +693,7 @@ namespace LuminousMetal
     void wholeSceneMapDrawn(LLRenderTarget* scene, bool wanted)
     {
         sWholeSceneMips = nullptr;
-        if (!metal() || !scene || !wanted)
+        if (!scene || !wanted)
         {
             return;
         }
@@ -712,21 +707,17 @@ namespace LuminousMetal
     Texture* wholeSceneMipChain(LLRenderTarget* scene)
     {
         Texture* own = scene ? scene->getRHITexture(0) : nullptr;
-        return metal() && own && own == sWholeSceneMips ? own : nullptr;
+        return own && own == sWholeSceneMips ? own : nullptr;
     }
 
     void sceneMapDrawn(LLRenderTarget* scene, bool wanted)
     {
-        if (!metal())
-        {
-            return;
-        }
         sSceneMipsCurrent = wanted && makeSceneMips(scene);
     }
 
     Texture* sceneMipChain(LLRenderTarget* scene)
     {
-        if (!metal() || !sSceneMipsCurrent || !scene)
+        if (!sSceneMipsCurrent || !scene)
         {
             return nullptr;
         }
@@ -808,10 +799,7 @@ namespace LuminousMetal
     void registerScreenSpace(PassTable& table)
     {
         table.fn[size_t(Pass::HalfGTAO)] = drawHalfGTAO;
-        if (metal())
-        {
-            startPolling();
-        }
+        startPolling();
     }
 
     void releaseScreenSpaceTargets()

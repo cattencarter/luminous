@@ -252,7 +252,7 @@ public:
 
     // [Viewer Lab] createShader's, and the tests': names the GL program the viewer's device adopts during one
     // createProgram call on this thread. It puts the previous program back, so a nested scope never clears an outer
-    // one's; per thread (thread_local). Kept as a GL backend switch, its contract with llrender (llrhigl.cpp).
+    // one's; per thread (thread_local). Nothing reads it without a GL backend.
     struct OwnGLProgramScope
     {
         explicit OwnGLProgramScope(U32 program);
@@ -263,7 +263,7 @@ public:
     private:
         const U32 mPrevious;
     };
-    static U32 ownGLProgram(); ///< [Viewer Lab] for the GL backend (llrhigl.cpp): that program, or 0
+    static U32 ownGLProgram(); ///< [Viewer Lab] for a GL backend: that program, or 0
 
     // [Viewer Lab] The uniform setters through the viewer's render device: each makes today's GL call
     // itself and, when it sends a value, gives the encoder what GL takes for the reflected uniform.
@@ -272,7 +272,7 @@ public:
     /// checks the call, because LLGLSLShader makes today's GL call itself.
     static bool makesOwnGLUniforms();
     /// [Viewer Lab] That scope, for LLGLSLShader's own calls and the tests. It puts the previous value back, so it
-    /// nests; per thread (thread_local). Kept as a GL backend switch, its contract with llrender (llrhigl.cpp).
+    /// nests; per thread (thread_local). Nothing reads it without a GL backend.
     struct OwnGLUniforms
     {
         OwnGLUniforms();
@@ -312,8 +312,8 @@ public:
 
     // [Viewer Lab] The GL reflection of a linked GL program, in the interface's backend-neutral format: the
     // default block's uniforms with a location, in the driver's order, named without [0], with each one's location and GL
-    // type when asked, and the blocks; and the reserved attributes the program reads. GL code only: the GL backend, and
-    // LLGLSLShader without the viewer's device.
+    // type when asked, and the blocks; and the reserved attributes the program reads. GL code only, called behind the
+    // gates of LLGLSLShader without the viewer's device: an empty reflection and no attributes without a GL backend.
     static void reflectGLUniforms(U32 program, const std::string& label, LL::RHI::ProgramReflection& reflection,
                                   std::vector<GLint>* locations = nullptr, std::vector<U32>* types = nullptr);
     static U32  reflectGLAttributes(U32 program, const std::vector<std::string>& reserved); ///< [Viewer Lab]

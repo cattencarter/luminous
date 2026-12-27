@@ -28,6 +28,11 @@
 // useful functions for GL operations.
 
 #define GLH_EXT_SINGLE_FILE
+// [Viewer Lab] glh_extensions.h's glh_init_extensions has callers only on Linux and Windows. Inline on macOS, it is not
+// compiled here, and neither is the glGetString it calls.
+#if LL_DARWIN
+#define glh_init_extensions inline glh_init_extensions
+#endif
 
 #include "linden_common.h"
 
@@ -67,14 +72,15 @@
 #define ExtensionExists(exten, unused) SDL_GL_ExtensionSupported(exten);
 #endif
 
-#include "llsd.h"  // [Viewer Lab] the CGL store
-#include <variant> // [Viewer Lab]
 #include <array>   // [Viewer Lab] LLGLGated
 #include <atomic>  // [Viewer Lab] LLGLGated
 #include <mutex>   // [Viewer Lab] LLGLGated
-#if LL_DARWIN
-#include <sys/sysctl.h> // [Viewer Lab] the store key's macOS build and memory
-#endif
+
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
+{
+    return false;
+}
 
 #ifdef _DEBUG
 //#define GL_STATE_VERIFY
@@ -108,6 +114,7 @@ void APIENTRY gl_debug_callback(GLenum source,
                                 const GLchar* message,
                                 GLvoid* userParam)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL's debug output only
     /*if (severity != GL_DEBUG_SEVERITY_HIGH &&
         severity != GL_DEBUG_SEVERITY_MEDIUM &&
         severity != GL_DEBUG_SEVERITY_LOW
@@ -191,7 +198,6 @@ void APIENTRY gl_debug_callback(GLenum source,
 #endif
 
 void parse_glsl_version(S32& major, S32& minor);
-static bool gl_is_backend(); // [Viewer Lab] below, with GL's error checks
 
 void ll_init_fail_log(std::string filename)
 {
@@ -1086,6 +1092,7 @@ void LLGLManager::initWGL()
 // return false if unable (or unwilling due to old drivers) to init GL
 bool LLGLManager::initGL()
 {
+    if (!gl_is_backend()) return false; // [Viewer Lab] a GL context's query; initFromDevice fills the manager
     LL_INFOS("RenderInit") << "Initializing OpenGL" << LL_ENDL; // <FS:Beq/> Extra logging to confirm usage on Linux
     if (mInited)
     {
@@ -1337,7 +1344,7 @@ void LLGLManager::getGLInfo(LLSD& info)
     else if (!gl_is_backend())
     {
         LL_GL_GATED("llgl:LLGLManager::getGLInfo");
-        // [Viewer Lab] No GL context where GL is not the backend: the CGL query's strings
+        // [Viewer Lab] No GL context where GL is not the backend: initFromDevice's strings
         info["GLInfo"]["GLVendor"]   = mRawVendor;
         info["GLInfo"]["GLRenderer"] = mRawRenderer;
         info["GLInfo"]["GLVersion"]  = mRawVersion;
@@ -1373,7 +1380,7 @@ std::string LLGLManager::getGLInfoString()
     else if (!gl_is_backend())
     {
         LL_GL_GATED("llgl:LLGLManager::getGLInfoString");
-        // [Viewer Lab] The CGL query's strings where GL is not the backend
+        // [Viewer Lab] initFromDevice's strings where GL is not the backend
         info_str += std::string("GL_VENDOR      ") + mRawVendor + std::string("\n");
         info_str += std::string("GL_RENDERER    ") + mRawRenderer + std::string("\n");
         info_str += std::string("GL_VERSION     ") + mRawVersion + std::string("\n");
@@ -1405,7 +1412,7 @@ void LLGLManager::printGLInfoString()
     else if (!gl_is_backend())
     {
         LL_GL_GATED("llgl:LLGLManager::printGLInfoString");
-        // [Viewer Lab] The CGL query's strings where GL is not the backend
+        // [Viewer Lab] initFromDevice's strings where GL is not the backend
         LL_INFOS("RenderInit") << "GL_VENDOR:     " << mRawVendor << LL_ENDL;
         LL_INFOS("RenderInit") << "GL_RENDERER:   " << mRawRenderer << LL_ENDL;
         LL_INFOS("RenderInit") << "GL_VERSION:    " << mRawVersion << LL_ENDL;
@@ -1434,7 +1441,7 @@ std::string LLGLManager::getRawGLString()
     else if (!gl_is_backend())
     {
         LL_GL_GATED("llgl:LLGLManager::getRawGLString");
-        gl_string = mRawVendor + " " + mRawRenderer; // [Viewer Lab] the CGL query's strings
+        gl_string = mRawVendor + " " + mRawRenderer; // [Viewer Lab] initFromDevice's strings
     }
     else
     {
@@ -1444,8 +1451,8 @@ std::string LLGLManager::getRawGLString()
 }
 
 // [Viewer Lab] A live query with no headless substitute and no upper-casing, so the About box shows
-// what GL says. Without GL as the backend there is no context: the CGL query's strings, as GL
-// gave them.
+// what GL says. Without GL as the backend there is no context: initFromDevice's strings (the Metal device's vendor
+// and name, and the graphics API text for GL_VERSION).
 std::string LLGLManager::getGLString(GLenum name)
 {
     if (!gl_is_backend())
@@ -1511,265 +1518,9 @@ void LLGLManager::asLLSD(LLSD& info)
     info["gl_renderer"] = mGLRenderer;
 }
 
-// [Viewer Lab] The render context with the device's capabilities. The CGL query's maximum texture size is GL's; the
-// device's should be the same.
-void LLGLManager::initForDevice(const LL::RHI::Capabilities& caps)
-{
-    if (mGLMaxTextureSize > 0 && mGLMaxTextureSize != S32(caps.maxTextureSize))
-    {
-        LL_WARNS("RenderInit") << "The device's maximum texture size " << caps.maxTextureSize << " is not GL's " << mGLMaxTextureSize
-                               << LL_ENDL;
-    }
-    mInited = true;
-    mGLMaxTextureSize = S32(caps.maxTextureSize);
-}
-
-// [Viewer Lab] The CGL store -----------------------------------------------------------------------------------------
-
-namespace
-{
-// Every LLGLManager field the CGL query sets on Darwin: initGL's and initExtensions', mVRAM (the query's
-// getVramSize, which initGL keeps), and the three raw strings. Not stored: mInited (initForDevice's), mIsDisabled,
-// mHasRequirements and mDownScaleMethod (set elsewhere), mVRAMDetected (LLAppViewer copies mVRAM into it after the
-// window is made), mIsMobileGF (never written on Darwin) and the WGL fields. toStoredLLSD and fromStoredLLSD add mAliasedLineRange and mGLExtensions.
-using GLStoreMember =
-    std::variant<bool LLGLManager::*, S32 LLGLManager::*, U32 LLGLManager::*, F32 LLGLManager::*, std::string LLGLManager::*>;
-struct GLStoreField
-{
-    const char*   name;
-    GLStoreMember member;
-};
-const GLStoreField GL_STORE_FIELDS[] = {
-    { "mVRAM", &LLGLManager::mVRAM },
-    { "mGLVendor", &LLGLManager::mGLVendor },
-    { "mGLRenderer", &LLGLManager::mGLRenderer },
-    { "mDriverVersionMajor", &LLGLManager::mDriverVersionMajor },
-    { "mDriverVersionMinor", &LLGLManager::mDriverVersionMinor },
-    { "mDriverVersionRelease", &LLGLManager::mDriverVersionRelease },
-    { "mDriverVersionVendorString", &LLGLManager::mDriverVersionVendorString },
-    { "mGLVersionString", &LLGLManager::mGLVersionString },
-    { "mGLVersion", &LLGLManager::mGLVersion },
-    { "mGLSLVersionMajor", &LLGLManager::mGLSLVersionMajor },
-    { "mGLSLVersionMinor", &LLGLManager::mGLSLVersionMinor },
-    { "mGLVendorShort", &LLGLManager::mGLVendorShort },
-    { "mIsAMD", &LLGLManager::mIsAMD },
-    { "mIsNVIDIA", &LLGLManager::mIsNVIDIA },
-    { "mIsIntel", &LLGLManager::mIsIntel },
-    { "mIsApple", &LLGLManager::mIsApple },
-    { "mHasCubeMapArray", &LLGLManager::mHasCubeMapArray },
-    { "mHasTransformFeedback", &LLGLManager::mHasTransformFeedback },
-    { "mHasDebugOutput", &LLGLManager::mHasDebugOutput },
-    { "mHasAnisotropic", &LLGLManager::mHasAnisotropic },
-    { "mHasNVXGpuMemoryInfo", &LLGLManager::mHasNVXGpuMemoryInfo },
-    { "mHasATIMemInfo", &LLGLManager::mHasATIMemInfo },
-    { "mGLMaxVertexRange", &LLGLManager::mGLMaxVertexRange },
-    { "mGLMaxIndexRange", &LLGLManager::mGLMaxIndexRange },
-    { "mGLMaxTextureSize", &LLGLManager::mGLMaxTextureSize },
-    { "mNumTextureImageUnits", &LLGLManager::mNumTextureImageUnits },
-    { "mMaxColorTextureSamples", &LLGLManager::mMaxColorTextureSamples },
-    { "mMaxDepthTextureSamples", &LLGLManager::mMaxDepthTextureSamples },
-    { "mMaxIntegerSamples", &LLGLManager::mMaxIntegerSamples },
-    { "mMaxSampleMaskWords", &LLGLManager::mMaxSampleMaskWords },
-    { "mMaxSamples", &LLGLManager::mMaxSamples },
-    { "mMaxVaryingVectors", &LLGLManager::mMaxVaryingVectors },
-    { "mMaxUniformBlockSize", &LLGLManager::mMaxUniformBlockSize },
-    { "mMaxAnisotropy", &LLGLManager::mMaxAnisotropy },
-    { "mRawVendor", &LLGLManager::mRawVendor },
-    { "mRawRenderer", &LLGLManager::mRawRenderer },
-    { "mRawVersion", &LLGLManager::mRawVersion },
-};
-
-#if LL_DARWIN
-// A field added to LLGLManager (an upstream merge) changes its size and stops the build here: decide whether
-// the CGL query sets it, add it to GL_STORE_FIELDS if so, raise kGLStoreFormat, then set the size here.
-static_assert(sizeof(LLGLManager) == 328, "LLGLManager changed: revisit GL_STORE_FIELDS and kGLStoreFormat");
-#endif
-
-bool storedTypeMatches(const LLSD& value, const GLStoreMember& member)
-{
-    return std::visit(
-        [&value](auto field)
-        {
-            using T = std::remove_cvref_t<decltype(std::declval<LLGLManager&>().*field)>;
-            if constexpr (std::is_same_v<T, bool>)
-            {
-                return value.isBoolean();
-            }
-            else if constexpr (std::is_same_v<T, std::string>)
-            {
-                return value.isString();
-            }
-            else if constexpr (std::is_same_v<T, F32>)
-            {
-                return value.isReal();
-            }
-            else
-            {
-                return value.isInteger();
-            }
-        },
-        member);
-}
-} // namespace
-
-LLSD LLGLManager::toStoredLLSD() const
-{
-    LLSD stored = LLSD::emptyMap();
-    for (const GLStoreField& entry : GL_STORE_FIELDS)
-    {
-        std::visit(
-            [&](auto field)
-            {
-                using T = std::remove_cvref_t<decltype(this->*field)>;
-                if constexpr (std::is_same_v<T, U32>)
-                {
-                    stored[entry.name] = LLSD::Integer(this->*field);
-                }
-                else if constexpr (std::is_same_v<T, F32>)
-                {
-                    stored[entry.name] = LLSD::Real(this->*field);
-                }
-                else
-                {
-                    stored[entry.name] = this->*field;
-                }
-            },
-            entry.member);
-    }
-    stored["mAliasedLineRange"] = LLSD::emptyArray();
-    stored["mAliasedLineRange"].append(LLSD::Real(mAliasedLineRange.mV[VX]));
-    stored["mAliasedLineRange"].append(LLSD::Real(mAliasedLineRange.mV[VY]));
-    stored["mGLExtensions"] = LLSD::emptyArray();
-    for (const std::string& extension : mGLExtensions)
-    {
-        stored["mGLExtensions"].append(extension);
-    }
-    return stored;
-}
-
-bool LLGLManager::fromStoredLLSD(const LLSD& stored)
-{
-    if (!stored.isMap())
-    {
-        return false;
-    }
-    for (const GLStoreField& entry : GL_STORE_FIELDS)
-    {
-        if (!stored.has(entry.name) || !storedTypeMatches(stored[entry.name], entry.member))
-        {
-            return false;
-        }
-    }
-    const LLSD& range      = stored["mAliasedLineRange"];
-    const LLSD& extensions = stored["mGLExtensions"];
-    if (!range.isArray() || range.size() != 2 || !range[0].isReal() || !range[1].isReal() || !extensions.isArray())
-    {
-        return false;
-    }
-    for (auto extension = extensions.beginArray(); extension != extensions.endArray(); ++extension)
-    {
-        if (!extension->isString())
-        {
-            return false;
-        }
-    }
-
-    for (const GLStoreField& entry : GL_STORE_FIELDS)
-    {
-        std::visit(
-            [&](auto field)
-            {
-                using T           = std::remove_cvref_t<decltype(this->*field)>;
-                const LLSD& value = stored[entry.name];
-                if constexpr (std::is_same_v<T, bool>)
-                {
-                    this->*field = value.asBoolean();
-                }
-                else if constexpr (std::is_same_v<T, std::string>)
-                {
-                    this->*field = value.asString();
-                }
-                else if constexpr (std::is_same_v<T, F32>)
-                {
-                    this->*field = F32(value.asReal());
-                }
-                else
-                {
-                    this->*field = T(value.asInteger());
-                }
-            },
-            entry.member);
-    }
-    mAliasedLineRange.set(F32(range[0].asReal()), F32(range[1].asReal()));
-    mGLExtensions.clear();
-    for (auto extension = extensions.beginArray(); extension != extensions.endArray(); ++extension)
-    {
-        mGLExtensions.insert(extension->asString());
-    }
-#if LL_DARWIN
-    // [Viewer Lab] initExtensions' extension string, which the GL info lines read, from the stored names
-    std::string all_extensions;
-    for (const std::string& extension : mGLExtensions)
-    {
-        all_extensions += extension;
-        all_extensions += ' ';
-    }
-    free(gGLHExts.mSysExts);
-    gGLHExts.mSysExts = all_extensions.empty() ? nullptr : strdup(all_extensions.c_str());
-#endif
-
-    // initGL's effects outside LLGLManager, as it has them: parse_gl_version's line, texture compression only from GL
-    // 2.1 (its glHint is context state, gone with the query's context), and LLGLState's map (initGLStates; its
-    // gl_set_enabled does nothing where GL is not the backend).
-    if (!mGLVersionString.empty())
-    {
-        LL_INFOS() << "GL: " << mGLVersionString << LL_ENDL;
-    }
-    if (!(mGLVersion >= 2.1f && LLImageGL::sCompressTextures))
-    {
-        LLImageGL::sCompressTextures = false;
-    }
-    initGLStates();
-    return true;
-}
-
-// static
-LLSD LLGLManager::storeKey(S32 format, const std::string& viewer_build, const std::string& os_version, const std::string& os_build,
-                           U64 memory_bytes, const std::string& gpu_name)
-{
-    LLSD key             = LLSD::emptyMap();
-    key["format"]        = format;
-    key["viewer"]        = viewer_build; // a new build can derive a value differently with the same layout
-    key["macos_version"] = os_version;
-    key["macos_build"]   = os_build; // a beta or security build can bring a new GL driver
-    key["memory"]        = std::to_string(memory_bytes); // mVRAM follows it; LLSD's integer has 32 bits
-    key["gpu"]           = gpu_name;
-    return key;
-}
-
-// static
-LLSD LLGLManager::storeKey(const std::string& viewer_build, const std::string& gpu_name)
-{
-    std::string build;
-    U64         memory = 0;
-#if LL_DARWIN
-    char   text[256] = {};
-    size_t size      = sizeof(text) - 1;
-    if (sysctlbyname("kern.osversion", text, &size, nullptr, 0) == 0)
-    {
-        build = text;
-    }
-    size = sizeof(memory);
-    if (sysctlbyname("hw.memsize", &memory, &size, nullptr, 0) != 0)
-    {
-        memory = 0;
-    }
-#endif
-    return storeKey(kGLStoreFormat, viewer_build, LLOSInfo::instance().getOSVersionString(), build, memory, gpu_name);
-}
-
 void LLGLManager::shutdownGL()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL context only
     if (mInited)
     {
         glFinish();
@@ -1783,6 +1534,7 @@ void LLGLManager::shutdownGL()
 
 void LLGLManager::initExtensions()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL context only
 // <FS:Zi> Linux support
 #if LL_LINUX
     glh_init_extensions("");
@@ -2695,7 +2447,7 @@ void rotate_quat(LLQuaternion& rotation)
 // are the macros' string literals.
 namespace
 {
-    constexpr U32 GL_GATED_MOST = 256; // gated-gl.py fails a list longer than this
+    constexpr U32 GL_GATED_MOST = 256; // site() stops the viewer (LL_ERRS) at one name more
     std::mutex sGLGatedMutex;
     std::array<const char*, GL_GATED_MOST> sGLGatedNames{};
     std::array<std::atomic<U64>, GL_GATED_MOST> sGLGatedCounts{};
@@ -2737,15 +2489,6 @@ std::vector<std::pair<std::string, U64>> LLGLGated::counts()
     }
     std::sort(counts.begin(), counts.end());
     return counts;
-}
-
-// [Viewer Lab] GL's error and state checks do nothing when GL is not the backend chosen at startup
-// The test is in the GL functions, so their callers stay as they are. It is the
-// startup choice rather than the device, which does not exist yet when the window's first
-// stop_glerror runs, and is gone when LLGLManager::shutdownGL runs.
-static bool gl_is_backend()
-{
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
 }
 
 void flush_glerror()
@@ -2874,12 +2617,6 @@ void clear_glerror()
     }
     glGetError();
     glGetError();
-}
-
-// [Viewer Lab] LLAppViewer::forceErrorDriverCrash's crash, on purpose in the GL driver.
-void force_gl_driver_crash()
-{
-    glDeleteTextures(1, NULL);
 }
 
 #if LL_PROFILER_ENABLE_RENDER_DOC
@@ -3014,6 +2751,7 @@ void LLGLState::restoreGL()
 // Really shouldn't be needed, but seems we sometimes do.
 void LLGLState::resetTextureStates()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL's texture units only
     gGL.flush();
     const S32 maxTextureUnits = gGLManager.mNumTextureImageUnits; // [Viewer Lab] initGL's GL_MAX_TEXTURE_IMAGE_UNITS
 
@@ -3100,7 +2838,7 @@ LLGLState::LLGLState(LLGLenum state, S32 enabled) :
     }
 }
 
-// [Viewer Lab] For the GL backend's own scopes (llrhigl.cpp): GL and LLGLState's map change as setEnabled changes them, and
+// [Viewer Lab] For the GL backend's own scopes: GL and LLGLState's map change as setEnabled changes them, and
 // nothing goes to the viewer's encoder, so LLGLState and the GL adapter never call each other in a ring. The body
 // is the constructor's above.
 LLGLState::LLGLState(LLGLenum state, S32 enabled, GLOnly) :
@@ -3190,6 +2928,7 @@ void LLGLManager::initGLStates()
 
 void parse_gl_version( S32* major, S32* minor, S32* release, std::string* vendor_specific, std::string* version_string )
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL context only
     // GL_VERSION returns a null-terminated string with the format:
     // <major>.<minor>[.<release>] [<vendor specific>]
 
@@ -3273,6 +3012,7 @@ void parse_gl_version( S32* major, S32* minor, S32* release, std::string* vendor
 
 void parse_glsl_version(S32& major, S32& minor)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL context only
     // GL_SHADING_LANGUAGE_VERSION returns a null-terminated string with the format:
     // <major>.<minor>[.<release>] [<vendor specific>]
 
@@ -3516,6 +3256,7 @@ LLGLSyncFence::LLGLSyncFence()
 
 LLGLSyncFence::~LLGLSyncFence()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL fences only
     if (mSync)
     {
         glDeleteSync(mSync);
@@ -3524,6 +3265,7 @@ LLGLSyncFence::~LLGLSyncFence()
 
 void LLGLSyncFence::placeFence()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL fences only
     if (mSync)
     {
         glDeleteSync(mSync);
@@ -3533,6 +3275,7 @@ void LLGLSyncFence::placeFence()
 
 bool LLGLSyncFence::isCompleted()
 {
+    if (!gl_is_backend()) return true; // [Viewer Lab] GL fences only
     bool ret = true;
     if (mSync)
     {
@@ -3547,6 +3290,7 @@ bool LLGLSyncFence::isCompleted()
 
 void LLGLSyncFence::wait()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL fences only
     if (mSync)
     {
         while (glClientWaitSync(mSync, 0, FENCE_WAIT_TIME_NANOSECONDS) == GL_TIMEOUT_EXPIRED)

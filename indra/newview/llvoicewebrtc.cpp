@@ -263,6 +263,17 @@ void LLWebRTCVoiceClient::cleanupSingleton()
         mAvatarNameCacheConnection.disconnect();
     }
 
+    // <Luminous> Without llwebrtc::terminate() (terminate() returns at once when voice stopped itself on
+    // locked audio devices), the library's threads stay up and call this object from their log and on
+    // device changes. Those calls are cut before the connections close below, which queue work for those
+    // threads, and before this object is destroyed.
+    if (!sWebRTCTerminated)
+    {
+        llwebrtc::detachCallbacks();
+        LL_INFOS("Voice") << "WebRTC was not terminated: its log and device callbacks are detached" << LL_ENDL;
+    }
+    // </Luminous>
+
     sShuttingDown = true;
     if (mSession)
     {
@@ -649,7 +660,47 @@ void LLWebRTCVoiceClient::voiceConnectionCoro()
         // Add a counter to check if the main thread locked up
         // to prevent this thread/corutine form filling up
         // the mMainQueue.
-        static U32 crash_check = 0;
+        // <Luminous> Timed rather than counted in loops: a device operation that ends within
+        // LOCKED_DEVICES_SECONDS (a Bluetooth headset's microphone can take a second or more to start) is slow,
+        // not locked, and voice goes on. devices_busy_since is when the worker's present operation was first seen
+        // (0: none); a new operation (gWebRTCDeviceWorkStarts moved on) or a gap of over two seconds between looks
+        // (a teleport, a long frame) starts the timing anew.
+        static F64 devices_busy_since = 0.0;
+        static F64 devices_last_looked = 0.0;
+        static U32 devices_work_seen = 0;
+        constexpr F64 LOCKED_DEVICES_SECONDS = 30.0;
+        auto check_devices_locked = []()
+        {
+            const F64 now = LLTimer::getTotalSeconds();
+            if (now - devices_last_looked > 2.0)
+            {
+                devices_busy_since = 0.0;
+            }
+            devices_last_looked = now;
+            if (!gWebRTCUpdateDevices)
+            {
+                devices_busy_since = 0.0;
+                return;
+            }
+            const U32 work_starts = gWebRTCDeviceWorkStarts;
+            if (devices_busy_since == 0.0 || work_starts != devices_work_seen)
+            {
+                devices_busy_since = now;
+                devices_work_seen = work_starts;
+                return;
+            }
+            if (now - devices_busy_since > LOCKED_DEVICES_SECONDS)
+            {
+                LL_WARNS() << "WebRTC detected locked worker thread (device work for " << (now - devices_busy_since)
+                           << " s), will shutdown to prevent total viewer lockup." << LL_ENDL;
+                // Exit out of the thread and flag WebRTC to shutdown, hopefully clearing the lock and allowing the viewer to continue.
+                sShuttingDown = true;
+                sAudioDevicesLocked = true; // remembered for the quit
+                devices_busy_since = 0.0;
+                LLNotificationsUtil::add("LuminousVoiceDevicesLocked");
+            }
+        };
+        // </Luminous>
         // </FS:minerjr> [FIRE-36022]
         while (!sShuttingDown)
         {
@@ -737,25 +788,7 @@ void LLWebRTCVoiceClient::voiceConnectionCoro()
                     updatePosition();
                 }
                 // <FS:minerjr> [FIRE-36022] - Removing my USB headset crashes entire viewer
-                // If the device locked, count up by 1
-                if (gWebRTCUpdateDevices)
-                {
-                    crash_check++;
-                }
-                // Else if the device is not locked, then reset the counter back to 0
-                else
-                {
-                    crash_check = 0;
-                }
-                // If there are over 10 cycles of the devices being locked, there is a good
-                // chance that the thread failed due to hardware/audio engine issue.
-                if (crash_check > 10)
-                {
-                    LL_WARNS() << "WebRTC detected locked worker thread, will shutdown to prevent total viewer lockup." << LL_ENDL;
-                    // Exit out of the thread and flag WebRTC to shutdown, hopefully clearing the lock and allowing the viewer to continue.
-                    sShuttingDown = true;
-                    sAudioDevicesLocked = true; // <Luminous/> remembered for the quit
-                }
+                check_devices_locked(); // <Luminous/>
                 // </FS:minerjr> [FIRE-36022]
             }
             LL::WorkQueue::postMaybe(mVoiceWorkQueue,

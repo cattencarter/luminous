@@ -39,8 +39,7 @@ class LLRenderTarget;
 // The render group's native passes (luminousmetalrender.cpp) and what LuminousHDRSnapshot asks of them
 // on Metal. The passes are LuminousMetal::Pass::AverageFrames (the frames averaged as light, PassTargets:
 // frame the HDR frame, other the float sum) and Pass::HDRCapture (one frame read back into the picture,
-// PassTargets: frame the frame read; the exposure is the frame's PassContext::exposure). Nothing here
-// does anything on OpenGL.
+// PassTargets: frame the frame read; the exposure is the frame's PassContext::exposure).
 namespace LuminousMetalRender
 {
     /// How the next HDRCapture reads its frame into the picture.
@@ -50,7 +49,7 @@ namespace LuminousMetalRender
         U32 cutY = 0;
         U32 cutWidth = 0;
         U32 cutHeight = 0;
-        F32 renderWidth = 0.f; ///< the shape that part is cropped to, centred (reduce()'s render size)
+        F32 renderWidth = 0.f; ///< the shape that part is cropped to, centred (the render's size)
         F32 renderHeight = 0.f;
         U32 width = 0;         ///< the picture
         U32 height = 0;

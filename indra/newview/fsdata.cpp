@@ -1124,7 +1124,7 @@ LLSD FSData::getSystemInfo()
     }
 
     std::string sysinfo2("\n");
-    sysinfo2 += llformat("OpenGL Version: %s\n\n", info["OPENGL_VERSION"].asString().c_str());
+    sysinfo2 += llformat("Graphics: Metal (%s)\n\n", info["GRAPHICS_CARD"].asString().c_str()); // <Luminous/> the graphics line About shows
     sysinfo2 += llformat("libcurl Version: %s\n", info["LIBCURL_VERSION"].asString().c_str());
     sysinfo2 += llformat("J2C Decoder Version: %s\n", info["J2C_VERSION"].asString().c_str());
     sysinfo2 += llformat("Audio Driver Version: %s\n", info["AUDIO_DRIVER_VERSION"].asString().c_str());

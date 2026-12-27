@@ -38,7 +38,7 @@
 #include "llrender.h"
 #include "llglslshader.h"
 #include "llrhi.h"
-#include "llrhigl.h" // [Viewer Lab] GLNames
+#include "llrhiglnames.h" // [Viewer Lab] GLNames
 
 #include "llglheaders.h"
 
@@ -48,11 +48,10 @@
 
 using namespace LLImageGLMemory;
 
-// [Viewer Lab] LLCubeMapArray's GL backend functions below do nothing when GL is not the backend chosen at startup,
-// as llimagegl.cpp's gl_is_backend.
-static bool gl_is_backend()
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
+    return false;
 }
 
 // [Viewer Lab] allocate's glTexImage3D of one level of the cube map array without data, on the CubeArray texture
@@ -210,8 +209,8 @@ void LLCubeMapArray::allocate(U32 resolution, U32 components, U32 count, bool us
     }
 
     mImage = new LLImageGL(resolution, resolution, components, use_mips);
-    // [Viewer Lab] A CubeArray texture of the viewer's render device through LLImageGL, on today's one name from its
-    // pool; glTexImage3D gets the format uncompressed
+    // [Viewer Lab] A CubeArray texture of the viewer's render device through LLImageGL, its format uncompressed as
+    // glTexImage3D gets it
     mImage->createOwnTexture(LLTexUnit::TT_CUBE_MAP_ARRAY, format, GL_RGBA, GL_UNSIGNED_BYTE, LL::RHI::TEXTURE_SAMPLED,
                              use_mips ? LL::RHI::fullMipCount(resolution, resolution) : 1, count, false);
     mImage->setTarget(sTargets[0], LLTexUnit::TT_CUBE_MAP_ARRAY);
@@ -253,8 +252,7 @@ void LLCubeMapArray::allocate(U32 resolution, U32 components, U32 count, bool us
     unbind();
 }
 
-// [Viewer Lab] The GL backend's raw-name bind for an array without a texture of the device (an empty array keeps its
-// raw name)
+// [Viewer Lab] The GL backend's raw-name bind for an array without a texture of the device (an empty array has name 0)
 static bool bind_raw(LLTexUnit* unit, U32 name, bool has_mips)
 {
     return gl_bind_raw_name(unit, LLTexUnit::TT_CUBE_MAP_ARRAY, name, has_mips);

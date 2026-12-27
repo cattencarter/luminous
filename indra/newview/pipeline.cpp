@@ -1171,7 +1171,6 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
         mPostPingMap.allocate(resX, resY, GL_RGBA);
         mPostPongMap.allocate(resX, resY, GL_RGBA);
         } // <FS:Beq/> improve Tracy scoping 
-        LuminousPhotoMode::allocateBuffers(resX, resY); // <Luminous/> Photo mode
         // The water exclusion mask needs its own depth buffer so we can take care of the problem of multiple water planes.
         // Should we ever make water not just a plane, it also aids with that as well as the water planes will be rendered into the mask.
         // Why do we do this? Because it saves us some janky logic in the exclusion shader when we generate the mask.
@@ -7961,6 +7960,166 @@ void LLPipeline::generateLuminance(LLRenderTarget* src, LLRenderTarget* dst)
     }
 }
 
+// <Luminous> The range the dynamic exposure is kept in, from the sky and the dynamic exposure settings (as
+// generateExposure has always computed it): both 1 where the exposure does not adapt.
+static void luminous_exposure_range(F32& exp_min, F32& exp_max)
+{
+    static LLCachedControl<bool> should_auto_adjust(gSavedSettings, "RenderSkyAutoAdjustLegacy", false);
+    static LLCachedControl<bool> dynamic_exposure_enabled(gSavedSettings, "RenderDynamicExposureEnabled", true);
+    static LLCachedControl<bool> use_exposure_sky_settings(gSavedSettings, "RenderUseExposureSkySettings", false);
+
+    LLSettingsSky::ptr_t sky = LLEnvironment::instance().getCurrentSky();
+    F32 probe_ambiance = sky->getReflectionProbeAmbiance(should_auto_adjust());
+
+    exp_min = 1.f;
+    exp_max = 1.f;
+    if (use_exposure_sky_settings)
+    {
+        if (dynamic_exposure_enabled)
+        {
+            exp_min = sky->getHDROffset(should_auto_adjust()) - sky->getHDRMin(should_auto_adjust());
+            exp_max = sky->getHDROffset(should_auto_adjust()) + sky->getHDRMax(should_auto_adjust());
+        }
+        else
+        {
+            exp_min = sky->getHDROffset(should_auto_adjust());
+            exp_max = sky->getHDROffset(should_auto_adjust());
+        }
+    }
+    else if (dynamic_exposure_enabled)
+    {
+        if (probe_ambiance > 0.f)
+        {
+            F32 hdr_scale = sqrtf(sky->getGamma()) * 2.f;
+
+            if (hdr_scale > 1.f)
+            {
+                exp_min = 1.f / hdr_scale;
+                exp_max = hdr_scale;
+            }
+        }
+    }
+}
+
+// The Look's Exposure lock. As the lock goes on, the exposure map's one texel -- the exposure shown that frame -- is
+// read back; until the read arrives the map is only left unmetered. From then on the value is written into the map
+// each frame, kept within the sky's range (luminous_exposure_range), so it outlasts the map being made again with
+// the GL buffers, and a sky whose exposure does not adapt shows as without the lock. The map holds the sky's HDR
+// offset too when RenderUseExposureSkySettings is on; the lock then holds that as well.
+namespace
+{
+    F32 sLockedExposure = 1.f;
+    bool sLockedExposureKnown = false;
+    bool sLockedExposureAsked = false;
+    LL::RHI::Ref<LL::RHI::Readback> sLockedExposureRead;
+    LL::RHI::Format sLockedExposureFormat = LL::RHI::Format::Unknown;
+
+    F32 luminous_half_to_float(U16 h)
+    {
+        const S32 e = (h >> 10) & 0x1f;
+        const S32 m = h & 0x3ff;
+        F32 v = 0.f;
+        if (e == 0)
+        {
+            v = ldexpf((F32)m, -24);
+        }
+        else if (e < 31)
+        {
+            v = ldexpf((F32)(m | 0x400), e - 25);
+        }
+        return (h & 0x8000) ? -v : v;
+    }
+
+    void luminous_forget_locked_exposure()
+    {
+        sLockedExposureKnown = false;
+        sLockedExposureAsked = false;
+        sLockedExposureRead = nullptr;
+    }
+
+    // True while the lock is on: the exposure map is then not metered this frame.
+    bool luminous_hold_locked_exposure(LLRenderTarget& exposure_map)
+    {
+        if (!LuminousPhotoMode::exposureLocked())
+        {
+            if (sLockedExposureAsked)
+            {
+                luminous_forget_locked_exposure();
+            }
+            return false;
+        }
+        if (!sLockedExposureAsked)
+        {
+            sLockedExposureAsked = true;
+            static bool device_hooked = false;
+            if (!device_hooked)
+            {
+                // A read pending on a device that goes is dropped with it; the map, made again, is read afresh.
+                device_hooked = true;
+                LL::RHI::onViewerDeviceRelease([]() { if (sLockedExposureAsked && !sLockedExposureKnown) { sLockedExposureAsked = false; } sLockedExposureRead = nullptr; });
+            }
+            LL::RHI::Device* device = LL::RHI::viewerDevice();
+            LL::RHI::Texture* texture = exposure_map.getRHITexture(0);
+            if (device && texture)
+            {
+                sLockedExposureFormat = texture->desc().format;
+                if (sLockedExposureFormat == LL::RHI::Format::R16Float || sLockedExposureFormat == LL::RHI::Format::R32Float)
+                {
+                    LL::RHI::PixelLayout one;
+                    one.components = LL::RHI::PixelLayout::Components::R;
+                    one.type = sLockedExposureFormat == LL::RHI::Format::R16Float ? LL::RHI::PixelLayout::Type::F16
+                                                                                  : LL::RHI::PixelLayout::Type::F32;
+                    sLockedExposureRead = device->encoder().readback(texture, 0, 0, { 0, 0, 1, 1 }, one);
+                }
+            }
+            if (sLockedExposureRead.isNull())
+            {
+                LL_WARNS("Luminous") << "Exposure lock: the exposure could not be read; it is held unmetered" << LL_ENDL;
+            }
+        }
+        if (!sLockedExposureKnown && sLockedExposureRead.notNull() && sLockedExposureRead->ready())
+        {
+            const std::span<const std::byte> data = sLockedExposureRead->data();
+            F32 value = -1.f;
+            if (sLockedExposureFormat == LL::RHI::Format::R16Float && data.size() >= sizeof(U16))
+            {
+                U16 h;
+                memcpy(&h, data.data(), sizeof(h));
+                value = luminous_half_to_float(h);
+            }
+            else if (sLockedExposureFormat == LL::RHI::Format::R32Float && data.size() >= sizeof(F32))
+            {
+                memcpy(&value, data.data(), sizeof(value));
+            }
+            sLockedExposureRead = nullptr;
+            if (value > 0.f && std::isfinite(value))
+            {
+                sLockedExposure = value;
+                sLockedExposureKnown = true;
+                LL_INFOS("Luminous") << "Exposure lock: holding " << value << LL_ENDL;
+            }
+            else
+            {
+                LL_WARNS("Luminous") << "Exposure lock: read " << value << "; it is held unmetered" << LL_ENDL;
+            }
+        }
+        if (sLockedExposureKnown)
+        {
+            F32 exp_min = 1.f;
+            F32 exp_max = 1.f;
+            luminous_exposure_range(exp_min, exp_max);
+            const F32 held = llclamp(sLockedExposure, llmin(exp_min, exp_max), llmax(exp_min, exp_max));
+            exposure_map.bindTarget();
+            LLRenderTarget::setClearColor(held, held, held, gFrameIntervalSeconds);
+            exposure_map.clear();
+            LLRenderTarget::setClearColor(0, 0, 0, 0);
+            exposure_map.flush();
+        }
+        return true;
+    }
+}
+// </Luminous>
+
 void LLPipeline::generateExposure(LLRenderTarget* src, LLRenderTarget* dst, bool use_history) {
     // exposure sample
     {
@@ -8016,46 +8175,15 @@ void LLPipeline::generateExposure(LLRenderTarget* src, LLRenderTarget* dst, bool
         static LLStaticHashedString dynamic_exposure_params2("dynamic_exposure_params2");
         static LLStaticHashedString dynamic_exposure_e("dynamic_exposure_enabled");
         static LLCachedControl<bool> should_auto_adjust(gSavedSettings, "RenderSkyAutoAdjustLegacy", false);
-        static LLCachedControl<bool> dynamic_exposure_enabled(gSavedSettings, "RenderDynamicExposureEnabled", true);
         static LLCachedControl<F32> dynamic_exposure_coefficient(gSavedSettings, "RenderDynamicExposureCoefficient", 0.175f);
         static LLCachedControl<F32> dynamic_exposure_speed_error(gSavedSettings, "RenderDynamicExposureSpeedError", 0.1f);
         static LLCachedControl<F32> dynamic_exposure_speed_target(gSavedSettings, "RenderDynamicExposureSpeedTarget", 2.f);
 
         LLSettingsSky::ptr_t sky = LLEnvironment::instance().getCurrentSky();
 
-        F32 probe_ambiance = LLEnvironment::instance().getCurrentSky()->getReflectionProbeAmbiance(should_auto_adjust());
-
         F32 exp_min = 1.f;
         F32 exp_max = 1.f;
-
-        static LLCachedControl<bool> use_exposure_sky_settings(gSavedSettings, "RenderUseExposureSkySettings", false);
-
-        if (use_exposure_sky_settings)
-        {
-            if (dynamic_exposure_enabled)
-            {
-                exp_min = sky->getHDROffset(should_auto_adjust()) - sky->getHDRMin(should_auto_adjust());
-                exp_max = sky->getHDROffset(should_auto_adjust()) + sky->getHDRMax(should_auto_adjust());
-            }
-            else
-            {
-                exp_min = sky->getHDROffset(should_auto_adjust());
-                exp_max = sky->getHDROffset(should_auto_adjust());
-            }
-        }
-        else if (dynamic_exposure_enabled)
-        {
-            if (probe_ambiance > 0.f)
-            {
-                F32 hdr_scale = sqrtf(LLEnvironment::instance().getCurrentSky()->getGamma()) * 2.f;
-
-                if (hdr_scale > 1.f)
-                {
-                    exp_min = 1.f / hdr_scale;
-                    exp_max = hdr_scale;
-                }
-            }
-        }
+        luminous_exposure_range(exp_min, exp_max); // <Luminous/> the range, shared with the Exposure lock
 
         shader->uniform1f(dt, gFrameIntervalSeconds);
         shader->uniform2f(noiseVec, ll_frand() * 2.0f - 1.0f, ll_frand() * 2.0f - 1.0f);
@@ -9032,7 +9160,7 @@ bool LLPipeline::renderSnapshotFrame(LLRenderTarget* src, LLRenderTarget* dst)
 }
 // </FS:Beq>
 
-void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool luminous_hdr)
+bool LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool luminous_hdr) // <Luminous/> true: dst written
 {
     LL_PROFILE_GPU_ZONE("dof");
     {
@@ -9224,11 +9352,47 @@ void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool lumino
                 {
                     copyRenderTarget(src, dst);
                 }
-                return;
+                return true;
+            }
+            // In the main view of a frame drawn for MetalFX temporal's scaler, with LuminousMetalFXDoFAfter on, the blur
+            // is drawn after the scaler instead (LuminousMetal::temporalDoFAfter): the frame goes to it sharp and dst is
+            // not written. The focus above is followed as always. A frame keeps its blur before the scaler while
+            // something drawn after this over the frame would be blurred with it.
+            if (!luminous_hdr && mRT == &mMainRT && (src == &mPostPingMap || src == &mPostPongMap)
+                && (dst == &mPostPingMap || dst == &mPostPongMap) && src != dst)
+            {
+                static LLCachedControl<U32> rt_view(gSavedSettings, "LuminousRTDebugView", 0);
+                const char* aside = RlvActions::hasBehaviour(RLV_BHVR_SETSPHERE) ? "RLV's sphere is drawn over the frame"
+                                    : rt_view() != 0 ? "the traced reflections' debug view is chosen"
+                                    : RenderBufferVisualization > -1 ? "a buffer visualisation is on"
+                                    : nullptr;
+                LuminousMetal::DoFAfterFrame after;
+                const glm::mat4 inv_proj = glm::inverse(gGL.getProjectionMatrix()); // the circle of confusion pass's inv_proj
+                for (int c = 0; c < 4; ++c)
+                {
+                    after.invProjZ[c] = inv_proj[c][2];
+                    after.invProjW[c] = inv_proj[c][3];
+                }
+                after.focalDistance = -subject_distance / 1000.f;
+                after.blurConstant = blur_constant;
+                after.tanPixelAngle = tanf(1.f / LLDrawable::sCurPixelAngle) * screen_to_target_scale_factor;
+                after.magnification = magnification;
+                after.maxCoF = adj_COF;
+                after.resScale = CameraDoFResScale;
+                after.lensShare = lens_share;
+                after.lensFill = lens_fill;
+                after.width = dst->getWidth();
+                after.height = dst->getHeight();
+                after.regionWidth = (U32)(mRT->screen.getWidth() * CameraDoFResScale);
+                after.regionHeight = (U32)(mRT->screen.getHeight() * CameraDoFResScale);
+                if (LuminousMetal::temporalDoFAfter(after, &mRT->deferredLight, src, aside))
+                {
+                    return false;
+                }
             }
             // </Luminous>
-            // <Luminous> Photo mode's gather reads the CoF pass's output
-            // with mip levels: drawn straight into that target, no copy.
+            // <Luminous> Photo mode's gather reads the CoF pass's output,
+            // drawn straight into its own target, no copy.
             LLRenderTarget* cof_target = luminous_hdr
                 ? LuminousPhotoMode::depthOfFieldSource(mRT->deferredLight.getWidth(), mRT->deferredLight.getHeight())
                 : &mRT->deferredLight;
@@ -9277,7 +9441,7 @@ void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool lumino
             if (luminous_hdr)
             {
                 LuminousPhotoMode::renderDepthOfField(cof_target, src, adj_COF);
-                return;
+                return true;
             }
             // </Luminous>
 
@@ -9356,6 +9520,7 @@ void LLPipeline::renderDoF(LLRenderTarget* src, LLRenderTarget* dst, bool lumino
             copyRenderTarget(src, dst);
         }
     }
+    return true; // <Luminous/>
 }
 
 void LLPipeline::renderFinalize()
@@ -9439,7 +9604,9 @@ void LLPipeline::renderFinalize()
         // and tonemapped once, with the last frame's exposure, which a lens
         // or sun sampled elsewhere could move
         // [Viewer Lab] and without history once after resetExposureHistory() (golden-image tests)
-        if (!LuminousPhotoMode::holdExposure())
+        // <Luminous> and the Look's Exposure lock keeps the exposure shown as it went on, for the live view and
+        // every render (luminous_hold_locked_exposure)
+        if (!luminous_hold_locked_exposure(mExposureMap) && !LuminousPhotoMode::holdExposure())
         {
             generateExposure(&mLuminanceMap, &mExposureMap, !LuminousPhotoMode::meterAfresh() && !mResetExposureHistory);
         }
@@ -9480,7 +9647,7 @@ void LLPipeline::renderFinalize()
         // </Luminous>
 
         // <Luminous> an EXR or 16-bit snapshot reads the frame here, as light
-        LuminousHDRSnapshot::capture(hdr_frame, &mExposureMap);
+        LuminousHDRSnapshot::capture(hdr_frame);
         // the whole picture of a TIFF or EXR in pieces is read there: the rest is the eight-bit picture's
         if (luminous_finishing && !LuminousHDRSnapshot::finishingEightBit())
         {
@@ -9526,8 +9693,12 @@ void LLPipeline::renderFinalize()
 
     if (dof_wanted && !luminous_dof) // <Luminous/> Firestorm's test, above; not if photo mode's ran
     {
-        renderDoF(sourceBuffer, targetBuffer);
-        std::swap(sourceBuffer, targetBuffer);
+        // <Luminous> not when the blur is drawn after MetalFX temporal's scaler: the frame stays where it is
+        if (renderDoF(sourceBuffer, targetBuffer))
+        {
+            std::swap(sourceBuffer, targetBuffer);
+        }
+        // </Luminous>
     }
 
     // <Luminous> MetalFX temporal smooths the edges itself, from the jittered frames; FXAA, which draws at the
@@ -9640,6 +9811,10 @@ void LLPipeline::renderFinalize()
     // present, which then draws instead of the pass below
     LuminousMetal::PassTargets luminous_present;
     luminous_present.frame = sourceBuffer;
+    // free now, for the depth of field drawn after MetalFX temporal's scaler: the light target, which its circle of
+    // confusion pass was drawn into before, and the post-processing target that does not hold the frame
+    luminous_present.cof = &mRT->deferredLight;
+    luminous_present.other = (sourceBuffer == &mPostPingMap) ? &mPostPongMap : &mPostPingMap;
     const bool luminous_presented = LuminousMetal::metal() && LuminousPhotoMode::liveViewSmaller()
         && LuminousMetal::drawNative(LuminousMetal::Pass::Upscale, luminous_present);
     if (LuminousMetal::metal() && !LuminousPhotoMode::liveViewSmaller() && !gSnapshot && !gCubeSnapshot)
@@ -9649,7 +9824,7 @@ void LLPipeline::renderFinalize()
         LuminousMetal::liveViewNotScaled();
     }
     LuminousMetal::temporalAfterPresent(); // the projection without MetalFX temporal's jitter from here on
-    LLGLSLShader& present = LuminousPhotoMode::upscaling() ? gLuminousPresentProgram : gDeferredPostNoDoFNoiseProgram;
+    LLGLSLShader& present = gDeferredPostNoDoFNoiseProgram;
     if (!luminous_presented)
     {
         present.bind(); // Add noise as part of final render to screen pass to avoid damaging other post effects

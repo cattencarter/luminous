@@ -231,11 +231,11 @@ public:
 
     static LLRenderTarget* getCurrentBoundTarget() { return sBoundTarget; }
 
-    // [Viewer Lab] For the render interface's GL backend (llrhigl.cpp), main thread: true while LLRenderTarget sends a
+    // [Viewer Lab] Main thread: true while LLRenderTarget sends a
     // call of its stack (a pass's begin, end or clear, or a target's mipmaps) to the viewer's device; the GL backend
     // then only tracks the call, because LLRenderTarget's GL backend functions make the GL calls themselves. A static,
-    // not thread_local; its scope puts the previous value back, so it nests. A GL backend switch, part of its contract
-    // with llrender (llrhigl.cpp).
+    // not thread_local; its scope puts the previous value back, so it nests. The Metal encoder reads it
+    // (metalFacadeClear).
     static bool makesOwnGL();
 
     // [Viewer Lab] Main thread: begins the pass of the stack's current level when none is open on the viewer's device in

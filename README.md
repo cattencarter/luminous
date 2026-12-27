@@ -33,7 +33,9 @@ In the viewer, Help > Report a Bug sends a report there.
 
 ## Requirements
 
-A Mac with Apple silicon (M1 or later), macOS 15 or later, and 16 GB of memory.
+A Mac with Apple silicon (M1 or later), macOS 26 or later, and 16 GB of memory.
+On macOS 15, Luminous 0.9.6 is the version to use; it stays on
+[luminousviewer.com](https://luminousviewer.com/download.php).
 
 ## Building
 

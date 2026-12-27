@@ -51,6 +51,7 @@
 #include "luminousphotomode.h"
 #include "pipeline.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <deque>
@@ -89,6 +90,22 @@ namespace LuminousMetal
 {
     namespace
     {
+        // A native binding past the argument table's slots is refused, and the program then reads whatever lies there.
+        static_assert(std::max({ LUMINOUS_TONE_TEXTURE_FRAME, LUMINOUS_TONE_TEXTURE_EXPOSURE, LUMINOUS_TONE_TEXTURE_LUT,
+                                 LUMINOUS_TONE_TEXTURE_MCMAPFACE, LUMINOUS_TONE_TEXTURE_DEPTH, LUMINOUS_TONE_TEXTURE_BEFORE,
+                                 LUMINOUS_TONE_TEXTURE_MASK, LUMINOUS_TONE_TEXTURE_BEFORE_DEPTH,
+                                 LUMINOUS_TONE_TEXTURE_OVERLAY, LUMINOUS_TONE_TEXTURE_OBJECT_MOTION,
+                                 LUMINOUS_TONE_TEXTURE_MOTION, LUMINOUS_TONE_TEXTURE_DOF_COF, LUMINOUS_TONE_TEXTURE_DOF_BLUR,
+                                 LUMINOUS_TONE_TEXTURE_DOF_AVERAGE, LUMINOUS_TONE_TEXTURE_DOF_CYCLE,
+                                 LUMINOUS_TONE_TEXTURE_DOF_CYCLE_MORE, LUMINOUS_TONE_TEXTURE_DOF_CYCLE_CIRCLE,
+                                 LUMINOUS_TONE_TEXTURE_DOF_CYCLE_CIRCLE_MORE })
+                          < LL::RHI::NATIVE_TEXTURE_SLOTS,
+                      "every texture slot of the group's programs within the native texture slots");
+        static_assert(std::max({ LUMINOUS_TONE_BUFFER_PARAMS, LUMINOUS_TONE_BUFFER_FRAME, LUMINOUS_TONE_BUFFER_TEMPORAL,
+                                 LUMINOUS_TONE_BUFFER_OVERLAY, LUMINOUS_TONE_BUFFER_DOF, LUMINOUS_TONE_BUFFER_SCREEN })
+                          < LL::RHI::NATIVE_BUFFER_SLOTS,
+                      "every buffer slot of the group's programs within the native buffer slots");
+
         const char* const MANIFEST = "luminous/tone/programs.json";
         const char* const LIBRARY = "tone";
         const char* const VERTEX = "luminous_fullscreen_vs";
@@ -101,6 +118,17 @@ namespace LuminousMetal
         const char* const MOTION_VIEW_NO_DEPTH_FRAGMENT = "luminous_present_motion_view_nodepth_fs";
         const char* const SCREEN_FRAGMENT = "luminous_present_screen_fs";
         const char* const SCREEN_NO_DEPTH_FRAGMENT = "luminous_present_screen_nodepth_fs";
+        const char* const TEMPORAL_DOF_FRAGMENT = "luminous_present_temporal_dof_fs";
+        const char* const TEMPORAL_DOF_NO_DEPTH_FRAGMENT = "luminous_present_temporal_dof_nodepth_fs";
+        const char* const SCREEN_DOF_FRAGMENT = "luminous_present_screen_dof_fs";
+        const char* const SCREEN_DOF_NO_DEPTH_FRAGMENT = "luminous_present_screen_dof_nodepth_fs";
+        const char* const DOF_COF_FRAGMENT = "luminous_dof_after_cof_fs";
+        const char* const DOF_AVERAGE_FRAGMENT = "luminous_dof_after_average_fs";
+        const char* const DOF_CYCLE_FRAGMENT = "luminous_dof_after_cycle_fs";
+        const char* const DOF_CYCLE_CIRCLE_FRAGMENT = "luminous_dof_after_cycle_circle_fs";
+        const char* const DOF_COF_CYCLE_FRAGMENT = "luminous_dof_after_cof_cycle_fs";
+        const char* const DOF_COF_AVERAGED_FRAGMENT = "luminous_dof_after_cof_averaged_fs";
+        const char* const DOF_GATHER_FRAGMENT = "luminous_dof_after_gather_fs";
         const char* const MOTION_FRAGMENT = "luminous_temporal_motion_fs";
         const char* const MOTION_OBJECT_FRAGMENT = "luminous_temporal_motion_object_fs";
         const char* const REACTIVE_FIRST_FRAGMENT = "luminous_temporal_reactive_first_fs";
@@ -188,6 +216,27 @@ namespace LuminousMetal
             return pipeline && pipeline->status() == LL::RHI::CompileStatus::Ready ? pipeline : nullptr;
         }
 
+        // The mix weight's mean over the jitter cycle of the depth of field after the scaler (drawDoFCycle): the mean
+        // into an R16Float target, the slots into two RGBA8Unorm ones, and with circles the circle's slots into two
+        // more; no depth.
+        LL::RHI::PipelineDesc dofCycleDesc(bool circles)
+        {
+            LL::RHI::PipelineDesc desc = pipelineDesc(LL::RHI::Format::R16Float, LL::RHI::Format::Unknown);
+            desc.colorCount = circles ? 5 : 3;
+            for (U32 i = 1; i < desc.colorCount; ++i)
+            {
+                desc.colorFormats[i] = LL::RHI::Format::RGBA8Unorm;
+            }
+            return desc;
+        }
+
+        LL::RHI::Pipeline* readyDoFCyclePipeline(bool circles)
+        {
+            LL::RHI::Pipeline* pipeline = sProgram.render(VERTEX, circles ? DOF_CYCLE_CIRCLE_FRAGMENT : DOF_CYCLE_FRAGMENT,
+                                                          dofCycleDesc(circles));
+            return pipeline && pipeline->status() == LL::RHI::CompileStatus::Ready ? pipeline : nullptr;
+        }
+
         // The screen present, which draws what a frame drawn for the scaler leaves out (live lens distortion, the
         // light leak, film grain, Worn photo) where the scaler gives no frame for it, compiled for the window's back
         // buffer with its depth and without: no frame is drawn for the scaler before, or that frame would lack them.
@@ -200,6 +249,39 @@ namespace LuminousMetal
             return back && back_depth
                 && readyPipeline(SCREEN_FRAGMENT, back->desc().format, back_depth->desc().format)
                 && readyPipeline(SCREEN_NO_DEPTH_FRAGMENT, back->desc().format, LL::RHI::Format::Unknown);
+        }
+
+        // Second Life's depth of field after the scaler (temporalDoFAfter) can draw with these targets: the average over
+        // the frames where asked (average; cycle: the mix weight's mean over the jitter cycle instead; cycle_circle: and
+        // the circle's), its circle of confusion pass into cof's format (circle_averaged: the pass that takes its circle
+        // from the average; cycle_circle: from the circle's mean over the cycle), its gather into post's, its presents
+        // into the window's back buffer with its depth and without, and the overlays drawn after the present, so that the
+        // picture frame and the capture frame are never drawn into the frame the present blurs.
+        bool dofAfterPipelinesReady(LL::RHI::Texture* cof, LL::RHI::Texture* post, bool average, bool circle_averaged,
+                                    bool cycle, bool cycle_circle)
+        {
+            LL::RHI::Device* device = LL::RHI::viewerDevice();
+            LL::RHI::Surface* surface = device ? device->surface() : nullptr;
+            LL::RHI::Texture* back = surface ? surface->backBuffer() : nullptr;
+            LL::RHI::Texture* back_depth = surface ? surface->backBufferDepth() : nullptr;
+            if (!cof || !post || !back || !back_depth)
+            {
+                return false;
+            }
+            const LL::RHI::Format colour = back->desc().format;
+            const LL::RHI::Format depth = back_depth->desc().format;
+            const LL::RHI::Format none = LL::RHI::Format::Unknown;
+            const bool averaging = !average
+                || (cycle ? readyDoFCyclePipeline(cycle_circle) != nullptr
+                          : readyPipeline(DOF_AVERAGE_FRAGMENT, LL::RHI::Format::R16Float, none) != nullptr);
+            const char* circle_fragment = circle_averaged ? DOF_COF_AVERAGED_FRAGMENT
+                : cycle_circle                            ? DOF_COF_CYCLE_FRAGMENT
+                                                          : DOF_COF_FRAGMENT;
+            const bool circle = averaging && readyPipeline(circle_fragment, cof->desc().format, none);
+            return circle && readyPipeline(DOF_GATHER_FRAGMENT, post->desc().format, none)
+                && readyPipeline(TEMPORAL_DOF_FRAGMENT, colour, depth) && readyPipeline(TEMPORAL_DOF_NO_DEPTH_FRAGMENT, colour, none)
+                && readyPipeline(SCREEN_DOF_FRAGMENT, colour, depth) && readyPipeline(SCREEN_DOF_NO_DEPTH_FRAGMENT, colour, none)
+                && readyOverlayPipeline(OVERLAY_CAPTURE_FRAGMENT, colour) && readyOverlayPipeline(OVERLAY_PICTURE_FRAGMENT, colour);
         }
 
         // The pipelines the passes will ask for, asked now so that they compile before the first draw:
@@ -219,7 +301,18 @@ namespace LuminousMetal
                 sProgram.render(VERTEX, OVERLAY_PICTURE_FRAGMENT, overlayDesc(back->desc().format));
                 sProgram.render(VERTEX, SCREEN_FRAGMENT, pipelineDesc(back->desc().format, back_depth->desc().format));
                 sProgram.render(VERTEX, SCREEN_NO_DEPTH_FRAGMENT, pipelineDesc(back->desc().format, LL::RHI::Format::Unknown));
+                sProgram.render(VERTEX, TEMPORAL_DOF_FRAGMENT, pipelineDesc(back->desc().format, back_depth->desc().format));
+                sProgram.render(VERTEX, TEMPORAL_DOF_NO_DEPTH_FRAGMENT, pipelineDesc(back->desc().format, LL::RHI::Format::Unknown));
+                sProgram.render(VERTEX, SCREEN_DOF_FRAGMENT, pipelineDesc(back->desc().format, back_depth->desc().format));
+                sProgram.render(VERTEX, SCREEN_DOF_NO_DEPTH_FRAGMENT, pipelineDesc(back->desc().format, LL::RHI::Format::Unknown));
             }
+            sProgram.render(VERTEX, DOF_COF_FRAGMENT, pipelineDesc(LL::RHI::Format::RGBA16Float, LL::RHI::Format::Unknown));
+            sProgram.render(VERTEX, DOF_AVERAGE_FRAGMENT, pipelineDesc(LL::RHI::Format::R16Float, LL::RHI::Format::Unknown));
+            sProgram.render(VERTEX, DOF_CYCLE_FRAGMENT, dofCycleDesc(false));
+            sProgram.render(VERTEX, DOF_CYCLE_CIRCLE_FRAGMENT, dofCycleDesc(true));
+            sProgram.render(VERTEX, DOF_COF_CYCLE_FRAGMENT, pipelineDesc(LL::RHI::Format::RGBA16Float, LL::RHI::Format::Unknown));
+            sProgram.render(VERTEX, DOF_COF_AVERAGED_FRAGMENT, pipelineDesc(LL::RHI::Format::RGBA16Float, LL::RHI::Format::Unknown));
+            sProgram.render(VERTEX, DOF_GATHER_FRAGMENT, pipelineDesc(LL::RHI::Format::RGBA8Unorm, LL::RHI::Format::Unknown));
             sProgram.render(VERTEX, MOTION_FRAGMENT, pipelineDesc(LL::RHI::Format::RG16Float, LL::RHI::Format::Unknown));
             sProgram.render(VERTEX, MOTION_OBJECT_FRAGMENT, pipelineDesc(LL::RHI::Format::RG16Float, LL::RHI::Format::Unknown));
             sProgram.render(VERTEX, REACTIVE_FIRST_FRAGMENT, pipelineDesc(LL::RHI::Format::R8Unorm, LL::RHI::Format::Unknown));
@@ -252,11 +345,6 @@ namespace LuminousMetal
         // True ends the polling.
         bool poll()
         {
-            if (!metal())
-            {
-                sPolling = false;
-                return true;
-            }
             if (LLStartUp::getStartupState() < STATE_STARTED || !LL::RHI::viewerDevice())
             {
                 return false;
@@ -392,6 +480,8 @@ namespace LuminousMetal
         std::optional<LL::RHI::TemporalUpscalerDesc> sTemporalPending;
         U32 sTemporalPendingFrames = 0;
         constexpr U32 TEMPORAL_JITTER_FRAMES = 8;      // Halton (2, 3) cycle: thin far edges shimmer less than at 32
+        static_assert(TEMPORAL_JITTER_FRAMES == LUMINOUS_TONE_DOF_CYCLE_SLOTS,
+                      "the depth of field's mean over the jitter cycle keeps one slot per frame of the cycle");
         constexpr F32 TEMPORAL_JUMP_METRES = 4.f;       // a camera cut, not a move: the history goes
         constexpr F32 TEMPORAL_JUMP_DEGREES = 25.f;
         constexpr F32 TEMPORAL_JUMP_LENS = 0.15f;      // tan(view / 2) changed by more in one frame, either way: a lens jump
@@ -407,6 +497,9 @@ namespace LuminousMetal
             bool presented = false;   // the present was drawn: no jitter for what comes after it
             F32 jitterX = 0.f;        // texels of the live view
             F32 jitterY = 0.f;
+            S32 jitterSlot = -1;      // the jitter's place in its cycle, counted on over cycles and taken modulo
+                                      // LUMINOUS_TONE_DOF_CYCLE_SLOTS (the depth of field's mean over the cycle); -1 no
+                                      // jitter was made for this frame
             U32 width = 0;            // the live view's size the jitter was made for
             U32 height = 0;
             U32 maskStages = 0;       // reactive mask stages drawn
@@ -414,6 +507,12 @@ namespace LuminousMetal
             bool objectMotion = false; // the object motion was drawn for this frame (objectMotionDrawn)
             bool objectMotionTaken = false; // the motion texture took it (feedScaler)
             LL::RHI::Texture* reactiveFed = nullptr; // the reactive mask the scaler was given (feedScaler); null none
+            bool historyGone = false; // the scaler was fed this frame with its history let go (feedScaler)
+            bool dofBefore = false;   // Second Life's depth of field is drawn into the frame, before the scaler
+            bool dofAfter = false;    // ... after it (temporalDoFAfter): the present draws it, with dof's numbers
+            bool dofCycle = false;    // ... its mix weight the mean over the jitter cycle (drawDoFCycle)
+            bool dofCycleCircle = false; // ... and its circle the mean over the cycle too (LuminousMetalFXDoFAfterEdge 7)
+            LuminousDoFAfterConstants dof{};
         };
         TemporalFrame sNow;
         bool sTemporalNext = false;
@@ -428,6 +527,8 @@ namespace LuminousMetal
         LLVector3 sLastAt;
         F32 sLastHalfView = 0.f; // tan(view / 2) at the last temporal frame
         U64 sLastRegion = 0;
+        bool sFedDoFBefore = false;  // the last frame fed held Second Life's depth of field (TemporalFrame::dofBefore)
+        bool sFedDoFAfterOn = false; // LuminousMetalFXDoFAfter was on when it was fed
         F32 sSceneMapJitterX = 0.f; // the jitter the scene map was drawn with, in clip units (screen-space reflections)
         F32 sSceneMapJitterY = 0.f;
 
@@ -488,12 +589,97 @@ namespace LuminousMetal
         // Where a settle also takes this frame whole, besides where the camera moved (the settle's react).
         enum class React : U8
         {
-            Camera,  // nowhere else
-            Change,  // where the layer changed much
-            Weight   // where the last average's weight (alpha) lies outside this frame's round the place
+            Camera,       // nowhere else
+            Change,       // where the layer changed much
+            Weight,       // where the last average's weight (alpha) lies outside this frame's round the place
+            Clamped,      // as Change, the last average's colour first kept within this frame's round the place
+            WeightClamped // as Weight, the last average's colour and weight then kept within this frame's round the place
         };
         constexpr F32 SETTLE_MOTION_FULL = 16.f; // texels of the live view a place moves by, for the frame taken whole
         constexpr F32 SETTLE_FRAMES_LEAST = 1.5f; // fewer frames to average: no settle
+
+        // The circle of confusion of Second Life's depth of field after the scaler, averaged over the frames
+        // (LuminousMetalFXDoFAfterEdge 1 to 3, drawDoFAverage), in texels of the live view, or the mix weight its circle
+        // gives (4, 5), or that weight's mean over the jitter cycle (6, 7, drawDoFCycle): the live view's size, R16Float;
+        // ping-pong. Let go when it has not been drawn for a couple of frames, as the settles' averages are.
+        constexpr F32 DOF_AVERAGE_FRAMES = 8.f; // this frame's share: 1 / 8, as the depth of field's settle's
+        LL::RHI::Ref<LL::RHI::Texture> sDoFAverage[2];
+        U32 sDoFAverageLast = 0;  // which holds the last frame's
+        U64 sDoFAverageFrame = 0; // the frame it was made in; 0 none
+        bool sDoFAverageWeight = false; // it holds the mix weight, not the circle
+
+        // The slots of the mix weight's mean over the jitter cycle (LuminousMetalFXDoFAfterEdge 6, 7, drawDoFCycle): each
+        // texel's weight in the last LUMINOUS_TONE_DOF_CYCLE_SLOTS frames, one per place in the jitter's cycle, slots 0 to
+        // 3 in the first texture of a pair and 4 to 7 in the second, RGBA8Unorm at the live view's size; two pairs,
+        // ping-pong. With 7 the circle's slots the same way, encoded as the circle of confusion pass encodes it
+        // (sDoFCycleCircle, the same pair index). Let go with the average, or when not drawn for a couple of frames; the
+        // circle's also in a frame of 6.
+        LL::RHI::Ref<LL::RHI::Texture> sDoFCycle[2][2];
+        LL::RHI::Ref<LL::RHI::Texture> sDoFCycleCircle[2][2];
+        U32 sDoFCycleLast = 0;  // which pair holds the last frame's
+        U64 sDoFCycleFrame = 0; // the frame they were made (or kept, in a held frame) in; 0 none
+        bool sDoFCycleCircles = false; // the circle's slots were kept with them
+
+        void releaseDoFCycleCircles()
+        {
+            for (auto& pair : sDoFCycleCircle)
+            {
+                pair[0] = nullptr;
+                pair[1] = nullptr;
+            }
+            sDoFCycleCircles = false;
+        }
+
+        void releaseDoFCycle()
+        {
+            for (auto& pair : sDoFCycle)
+            {
+                pair[0] = nullptr;
+                pair[1] = nullptr;
+            }
+            sDoFCycleFrame = 0;
+            releaseDoFCycleCircles();
+        }
+
+        void releaseDoFAverage()
+        {
+            sDoFAverage[0] = nullptr;
+            sDoFAverage[1] = nullptr;
+            sDoFAverageFrame = 0;
+            releaseDoFCycle();
+        }
+
+        // LuminousMetalFXDoFAfter: Second Life's depth of field in a frame drawn for the scaler is drawn after it
+        // (temporalDoFAfter).
+        bool dofAfterOn()
+        {
+            static LLCachedControl<bool> on(gSavedSettings, "LuminousMetalFXDoFAfter", false);
+            return on();
+        }
+
+        // LuminousMetalFXDoFAfterEdge: the depth of field after the scaler at an edge of the depth. 7: as 6, and the
+        // circle the gather reads is the circle's mean over the jitter cycle too (drawDoFCycle); 6: the mix weight each
+        // frame's circle of confusion gives, its mean over the jitter cycle (drawDoFCycle), read bilinearly by the mix,
+        // and the blur read weighted by it; 4: as 6, the weight averaged over the frames (drawDoFAverage) instead; 5: as
+        // 4, the blur read bilinearly; 2: the circle averaged over the frames, the four texels round a pixel weighted by
+        // the mix by how alike their colours are to the pixel's in the scaled frame; 3: as 2, the weights over the mix
+        // weights the texels' circles give; 1: the circle averaged, read bilinearly by the mix; 0: this frame's circle,
+        // where the colours round a place differ the sharpest of four (luminous_dof_after::mixed). Above 7 as 7.
+        U32 dofAfterEdge()
+        {
+            static LLCachedControl<U32> edge(gSavedSettings, "LuminousMetalFXDoFAfterEdge", 7);
+            return llmin((U32)edge(), 7U);
+        }
+
+        // LuminousMetalFXDoFAfterShow: what the present shows of the depth of field after the scaler, every pass drawn as
+        // for the mix (luminous_dof_after::shown): 0 the mix; 1 the scaled frame alone; 2 the blur alone, as the mix
+        // reads it; 3 the mix weight as grey; 4 the circle of confusion pass's circle, as the gather reads it, as grey.
+        // Above LUMINOUS_TONE_DOF_SHOW_LAST as it. A change ends a hold, as any Luminous setting's does (registerTone).
+        U32 dofAfterShow()
+        {
+            static LLCachedControl<U32> show(gSavedSettings, "LuminousMetalFXDoFAfterShow", 0);
+            return llmin((U32)show(), (U32)LUMINOUS_TONE_DOF_SHOW_LAST);
+        }
 
         U32 probeBits()
         {
@@ -567,6 +753,7 @@ namespace LuminousMetal
             {
                 releaseSettled(settled);
             }
+            releaseDoFAverage();
             sHoldReference = nullptr;
             sHoldTiles = nullptr;
             sHoldDiff = nullptr;
@@ -584,6 +771,8 @@ namespace LuminousMetal
             sHaveLast = false;
             sNow.objectMotion = false;
             sNow.reactiveFed = nullptr;
+            sFedDoFBefore = false;
+            sFedDoFAfterOn = false;
             LuminousObjectMotion::release();
         }
 
@@ -687,9 +876,11 @@ namespace LuminousMetal
             return !refusedAtWorldViewSize();
         }
 
-        // A full-target native pass of one fragment function into colour, the caller binding its inputs.
+        // A full-target native pass of one fragment function into colour, the caller binding its inputs; with width and
+        // height, into that part of it in the lower left (the rest left undefined).
         template <typename Bind>
-        bool drawInto(LL::RHI::Device& device, LL::RHI::Texture* colour, const char* fragment, const char* name, Bind bind)
+        bool drawInto(LL::RHI::Device& device, LL::RHI::Texture* colour, const char* fragment, const char* name, Bind bind,
+                      U32 width = 0, U32 height = 0)
         {
             LL::RHI::Pipeline* pipeline = readyPipeline(fragment, colour->desc().format, LL::RHI::Format::Unknown);
             if (!pipeline)
@@ -701,7 +892,7 @@ namespace LuminousMetal
             pass.name = name;
             pass.colorCount = 1;
             pass.color[0].texture = colour;
-            pass.color[0].load = LL::RHI::LoadAction::DontCare; // every texel is drawn
+            pass.color[0].load = LL::RHI::LoadAction::DontCare; // every texel is drawn, or only the part read
             pass.color[0].store = LL::RHI::StoreAction::Store;
             LL::RHI::Encoder& encoder = device.encoder();
             NativePass native(encoder, pass);
@@ -710,7 +901,7 @@ namespace LuminousMetal
                 return false;
             }
             encoder.setPipeline(pipeline);
-            encoder.setViewport(0, 0, (S32)colour->desc().width, (S32)colour->desc().height);
+            encoder.setViewport(0, 0, (S32)(width ? width : colour->desc().width), (S32)(height ? height : colour->desc().height));
             bind(encoder);
             encoder.draw(LL::RHI::PrimitiveType::Triangles, 0, 3);
             return true;
@@ -719,7 +910,7 @@ namespace LuminousMetal
         // The reactive mask's stages run in the main view's deferred lighting of a frame drawn for the scaler.
         bool maskStagesWanted(LLRenderTarget* screen)
         {
-            return metal() && sNow.on && !sHolding && sTemporal.notNull() && sTemporal->desc().reactiveFormat != LL::RHI::Format::Unknown
+            return sNow.on && !sHolding && sTemporal.notNull() && sTemporal->desc().reactiveFormat != LL::RHI::Format::Unknown
                 && screen && !gCubeSnapshot && gPipeline.mRT == &gPipeline.mMainRT && screen == &gPipeline.mMainRT.screen
                 && !LLPipeline::sRenderingHUDs && !LLPipeline::sImpostorRender && screen->getWidth() == sTemporal->desc().inputWidth
                 && screen->getHeight() == sTemporal->desc().inputHeight && usable();
@@ -842,6 +1033,20 @@ namespace LuminousMetal
         {
             const LL::RHI::TemporalUpscalerDesc desc = sTemporal->desc();
             const U32 probe = probeBits();
+            // Where the frames fed change between holding Second Life's depth of field and not (LuminousMetalFXDoFAfter
+            // switched, or a frame it stands aside for), the history goes once: the scaler would otherwise keep a blur
+            // the present now adds, or lack one the frames now hold. Never while the setting stays off.
+            const bool dof_after_on = dofAfterOn();
+            if ((dof_after_on || sFedDoFAfterOn) && sNow.dofBefore != sFedDoFBefore)
+            {
+                if (!sResetAsked)
+                {
+                    LL_INFOS("LuminousMetal") << "MetalFX temporal: the history goes, the frames fed now "
+                                              << (sNow.dofBefore ? "hold" : "leave out") << " Second Life's depth of field"
+                                              << LL_ENDL;
+                }
+                sResetAsked = true;
+            }
             LL::RHI::Texture* mask = desc.reactiveFormat != LL::RHI::Format::Unknown ? frameMask(device) : nullptr;
             if (desc.reactiveFormat != LL::RHI::Format::Unknown && !mask)
             {
@@ -937,6 +1142,9 @@ namespace LuminousMetal
             sLastTemporalFrameCount = gFrameCount;
             sTemporalScaled = true;
             sNow.reactiveFed = mask;
+            sNow.historyGone = reset;
+            sFedDoFBefore = sNow.dofBefore;
+            sFedDoFAfterOn = dof_after_on;
             return true;
         }
 
@@ -1127,11 +1335,19 @@ namespace LuminousMetal
                     releaseSettled(settled);
                 }
             }
+            if (sDoFAverage[0].notNull() && sDoFAverageFrame + 2 < sNow.frame)
+            {
+                releaseDoFAverage();
+            }
+            if (sDoFCycle[0][0].notNull() && sDoFCycleFrame + 2 < sNow.frame)
+            {
+                releaseDoFCycle(); // another edge method draws the average
+            }
             return sTemporalFrame.get();
         }
 
         // The picture's part of the finished live frame. The rect is the centred part of the source in the
-        // picture's shape, as rawSnapshot keeps it and as the OpenGL pass finds it.
+        // picture's shape, as rawSnapshot keeps it.
         bool drawPictureFrame(PassContext& /*context*/, PassTargets& targets)
         {
             LLRenderTarget* src = targets.frame;
@@ -1188,8 +1404,320 @@ namespace LuminousMetal
             return true;
         }
 
+        // The circle of confusion of the depth of field after the scaler averaged over the frames (LuminousMetalFXDoFAfterEdge
+        // 1 to 3), or the mix weight it gives (4, 5: sNow.dof.averagedWeight; the average starts again where it held the
+        // other), width x height, into the texture of the two that does not hold the last frame's average: this frame's share
+        // 1 / DOF_AVERAGE_FRAMES in a frame the scaler was fed, the last average read where the motion texture it was given
+        // says each place was (motion_sign: the signs it was drawn with). None in a held frame: the camera and the scene
+        // are still, the frames are drawn without the jitter, and the average the jittered frames before made keeps the
+        // edges where they lie within a texel, as the picture held has them (a change of the depth of field ends the hold,
+        // temporalDoFAfter). All of it where there is no last average: the first frame, a new size, a frame between that
+        // did not draw it, the scaler's history let go this frame, or a frame the scaler gave nothing for (its picture and
+        // depth are the jittered camera's, read as they are). The new average, or null when it cannot draw.
+        LL::RHI::Texture* drawDoFAverage(LL::RHI::Device& device, LL::RHI::Texture* frame_depth, U32 width, U32 height,
+                                         bool scaled, simd_float2 motion_sign)
+        {
+            LuminousDoFAfterConstants& d = sNow.dof;
+            const bool weight = d.averagedWeight > 0.5f;
+            bool whole = !scaled || sNow.historyGone || sDoFAverageFrame == 0 || sDoFAverageFrame + 1 != sNow.frame
+                || sDoFAverageWeight != weight;
+            for (LL::RHI::Ref<LL::RHI::Texture>& average : sDoFAverage)
+            {
+                if (average.isNull() || average->desc().width != width || average->desc().height != height)
+                {
+                    // new memory holds what was there before: taken whole below
+                    average = makeTexture(device, LL::RHI::Format::R16Float, width, height,
+                                          LL::RHI::TEXTURE_SAMPLED | LL::RHI::TEXTURE_RENDER_TARGET,
+                                          "luminous dof after circle of confusion average");
+                    whole = true;
+                }
+            }
+            if (sDoFAverage[0].isNull() || sDoFAverage[1].isNull())
+            {
+                releaseDoFAverage();
+                return nullptr;
+            }
+            const bool held = scaled && sHolding;
+            LL::RHI::Texture* motion = sMotion.notNull() && sMotion->desc().width == width && sMotion->desc().height == height
+                                           ? sMotion.get()
+                                           : nullptr;
+            if (scaled && !held && !motion)
+            {
+                whole = true;
+            }
+            LL::RHI::Texture* last = sDoFAverage[sDoFAverageLast].get();
+            LL::RHI::Texture* out = sDoFAverage[1 - sDoFAverageLast].get();
+            d.averageShare = whole ? 1.f : held ? 0.f : 1.f / DOF_AVERAGE_FRAMES;
+            d.averageMotion = !whole && !held ? 1.f : 0.f;
+            d.motionSign = motion_sign;
+            const bool drawn = drawInto(device, out, DOF_AVERAGE_FRAGMENT, "luminous dof after circle of confusion average",
+                                        [&](LL::RHI::Encoder& encoder)
+                                        {
+                                            LL::RHI::setNativeConstants(encoder, LL::RHI::NativeStage::Fragment,
+                                                                        LUMINOUS_TONE_BUFFER_DOF, d);
+                                            encoder.setNativeTexture(LL::RHI::NativeStage::Fragment,
+                                                                     LUMINOUS_TONE_TEXTURE_DEPTH, frame_depth);
+                                            encoder.setNativeTexture(LL::RHI::NativeStage::Fragment,
+                                                                     LUMINOUS_TONE_TEXTURE_DOF_AVERAGE, last);
+                                            // read only with averageMotion; bound in any case
+                                            encoder.setNativeTexture(LL::RHI::NativeStage::Fragment,
+                                                                     LUMINOUS_TONE_TEXTURE_MOTION, motion ? motion : last);
+                                        });
+            if (!drawn)
+            {
+                sDoFAverageFrame = 0;
+                return nullptr;
+            }
+            sDoFAverageLast = 1 - sDoFAverageLast;
+            sDoFAverageFrame = sNow.frame;
+            sDoFAverageWeight = weight;
+            return out;
+        }
+
+        // The mix weight's mean over the jitter cycle of the depth of field after the scaler (LuminousMetalFXDoFAfterEdge
+        // 6), width x height: each texel's weight in the last LUMINOUS_TONE_DOF_CYCLE_SLOTS frames, one slot per place in
+        // the jitter's cycle, and their plain mean, which the gather and the present read as they read drawDoFAverage's
+        // average (luminous_dof_after_cycle_fs: one pass into the average texture and the pair of slot textures that do
+        // not hold the last frame's). This frame's weight takes the slot of its jitter's place in the cycle
+        // (sNow.jitterSlot: the jitter the camera and the scaler were given in this frame); the other slots are the last
+        // frame's, read where the motion texture the scaler was given says each place was (motion_sign: the signs it was
+        // drawn with). Every slot takes this frame's weight where there is no last cycle: the first frame, a new size, a
+        // frame between that did not draw it (another edge method, say), the scaler's history let go this frame, a frame
+        // the scaler gave nothing for (its picture and depth are the jittered camera's, read as they are), or a frame
+        // without the jitter (no cycle to take the mean over). A held frame keeps the slots and the mean as they are and
+        // draws nothing: the camera and the scene are still, and the frames are drawn without the jitter (a change of
+        // the depth of field ends the hold, temporalDoFAfter). With sNow.dofCycleCircle (LuminousMetalFXDoFAfterEdge 7)
+        // the same pass keeps the circle's slots the same way (luminous_dof_after_cycle_circle_fs), into the pair of
+        // sDoFCycleCircle at the index that then holds this frame's (sDoFCycleLast), which the circle of confusion pass
+        // takes the mean of; a switch between keeping them and not starts the cycle again. The mean, or null when it
+        // cannot draw.
+        LL::RHI::Texture* drawDoFCycle(LL::RHI::Device& device, LL::RHI::Texture* frame_depth, U32 width, U32 height,
+                                       bool scaled, simd_float2 motion_sign)
+        {
+            LuminousDoFAfterConstants& d = sNow.dof;
+            const bool circles = sNow.dofCycleCircle;
+            if (!circles && sDoFCycleCircle[0][0].notNull())
+            {
+                releaseDoFCycleCircles();
+            }
+            bool made = false;
+            auto ready = [&](LL::RHI::Ref<LL::RHI::Texture>& texture, LL::RHI::Format format, const char* name)
+            {
+                if (texture.isNull() || texture->desc().width != width || texture->desc().height != height)
+                {
+                    // new memory holds what was there before: every slot takes this frame's weight below
+                    texture = makeTexture(device, format, width, height,
+                                          LL::RHI::TEXTURE_SAMPLED | LL::RHI::TEXTURE_RENDER_TARGET, name);
+                    made = true;
+                }
+                return texture.notNull();
+            };
+            bool all = true;
+            for (LL::RHI::Ref<LL::RHI::Texture>& average : sDoFAverage)
+            {
+                all = ready(average, LL::RHI::Format::R16Float, "luminous dof after circle of confusion average") && all;
+            }
+            for (auto& pair : sDoFCycle)
+            {
+                all = ready(pair[0], LL::RHI::Format::RGBA8Unorm, "luminous dof after jitter cycle slots 0 to 3") && all;
+                all = ready(pair[1], LL::RHI::Format::RGBA8Unorm, "luminous dof after jitter cycle slots 4 to 7") && all;
+            }
+            if (circles)
+            {
+                for (auto& pair : sDoFCycleCircle)
+                {
+                    all = ready(pair[0], LL::RHI::Format::RGBA8Unorm, "luminous dof after jitter cycle circle slots 0 to 3")
+                        && all;
+                    all = ready(pair[1], LL::RHI::Format::RGBA8Unorm, "luminous dof after jitter cycle circle slots 4 to 7")
+                        && all;
+                }
+            }
+            if (!all)
+            {
+                releaseDoFAverage();
+                return nullptr;
+            }
+            const bool held = scaled && sHolding;
+            const bool continued = !made && sDoFCycleFrame != 0 && sDoFCycleFrame + 1 == sNow.frame
+                && sDoFCycleCircles == circles;
+            if (held && continued && sDoFAverageFrame == sDoFCycleFrame)
+            {
+                sDoFCycleFrame = sNow.frame;
+                sDoFAverageFrame = sNow.frame;
+                return sDoFAverage[sDoFAverageLast].get();
+            }
+            LL::RHI::Texture* motion = sMotion.notNull() && sMotion->desc().width == width && sMotion->desc().height == height
+                                           ? sMotion.get()
+                                           : nullptr;
+            const bool jittered = scaled && sNow.jittered && sNow.jitterSlot >= 0;
+            const bool whole = !continued || held || !jittered || sNow.historyGone || !motion;
+            d.averageShare = whole ? 1.f : 1.f / (F32)LUMINOUS_TONE_DOF_CYCLE_SLOTS;
+            d.averageMotion = whole ? 0.f : 1.f;
+            d.motionSign = motion_sign;
+            d.cycleSlot = whole ? 0.f : (F32)sNow.jitterSlot;
+            LL::RHI::Texture* mean = sDoFAverage[1 - sDoFAverageLast].get();
+            LL::RHI::Texture* last_slots = sDoFCycle[sDoFCycleLast][0].get();
+            LL::RHI::Texture* last_more = sDoFCycle[sDoFCycleLast][1].get();
+            const U32 out_count = circles ? 5 : 3;
+            LL::RHI::Texture* const outs[5] = { mean, sDoFCycle[1 - sDoFCycleLast][0].get(),
+                                                sDoFCycle[1 - sDoFCycleLast][1].get(),
+                                                circles ? sDoFCycleCircle[1 - sDoFCycleLast][0].get() : nullptr,
+                                                circles ? sDoFCycleCircle[1 - sDoFCycleLast][1].get() : nullptr };
+            LL::RHI::Pipeline* pipeline = readyDoFCyclePipeline(circles);
+            bool drawn = false;
+            if (pipeline)
+            {
+                LL::RHI::RenderPassDesc pass;
+                pass.native = true;
+                pass.name = circles ? "luminous dof after jitter cycle, circle" : "luminous dof after jitter cycle";
+                pass.colorCount = out_count;
+                for (U32 i = 0; i < out_count; ++i)
+                {
+                    pass.color[i].texture = outs[i];
+                    pass.color[i].load = LL::RHI::LoadAction::DontCare; // every texel is drawn
+                    pass.color[i].store = LL::RHI::StoreAction::Store;
+                }
+                LL::RHI::Encoder& encoder = device.encoder();
+                NativePass native(encoder, pass);
+                if (native.begun())
+                {
+                    const LL::RHI::NativeStage fs = LL::RHI::NativeStage::Fragment;
+                    encoder.setPipeline(pipeline);
+                    encoder.setViewport(0, 0, (S32)width, (S32)height);
+                    LL::RHI::setNativeConstants(encoder, fs, LUMINOUS_TONE_BUFFER_DOF, d);
+                    encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DEPTH, frame_depth);
+                    encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DOF_CYCLE, last_slots);
+                    encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DOF_CYCLE_MORE, last_more);
+                    if (circles)
+                    {
+                        encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DOF_CYCLE_CIRCLE,
+                                                 sDoFCycleCircle[sDoFCycleLast][0].get());
+                        encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DOF_CYCLE_CIRCLE_MORE,
+                                                 sDoFCycleCircle[sDoFCycleLast][1].get());
+                    }
+                    // read only with averageMotion; bound in any case
+                    encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_MOTION, motion ? motion : last_slots);
+                    encoder.draw(LL::RHI::PrimitiveType::Triangles, 0, 3);
+                    drawn = true;
+                }
+            }
+            if (!drawn)
+            {
+                sDoFCycleFrame = 0;
+                sDoFAverageFrame = 0;
+                return nullptr;
+            }
+            sDoFCycleLast = 1 - sDoFCycleLast;
+            sDoFCycleFrame = sNow.frame;
+            sDoFCycleCircles = circles;
+            sDoFAverageLast = 1 - sDoFAverageLast;
+            sDoFAverageFrame = sNow.frame;
+            sDoFAverageWeight = true;
+            return mean;
+        }
+
+        // Second Life's depth of field after the scaler, in a frame drawn for it without the blur (temporalDoFAfter),
+        // drawn before the present that mixes it in (present_fragment, which must be ready) at the world view's size
+        // (gGLViewport's): the circle of confusion pass into targets.cof at the live view's size from picture -- the scaled
+        // frame, the depth read where the camera without the jitter saw each place (scaled), or the live view's own
+        // picture, its depth read as it is -- its circle, or the mix weight its circle gives, averaged over the frames
+        // first where asked (drawDoFAverage, or that weight's mean over the jitter cycle, drawDoFCycle; motion_sign as
+        // there), and the gather into the lower left of targets.other, which is free at the present. weight_map: the
+        // averaged mix weight the present reads (null without it). False, said once in the log, when either cannot draw:
+        // the frame is then presented without its blur.
+        bool drawDoFAfter(LL::RHI::Device& device, PassTargets& targets, LL::RHI::Texture* picture,
+                          LL::RHI::Texture* frame_depth, bool scaled, simd_float2 motion_sign, const char* present_fragment,
+                          LL::RHI::Format colour, LL::RHI::Format depth, LL::RHI::Texture*& weight_map)
+        {
+            LuminousDoFAfterConstants& d = sNow.dof;
+            weight_map = nullptr;
+            const bool averaged = d.averaged > 0.5f;
+            const bool circle_averaged = averaged && !(d.averagedWeight > 0.5f);
+            if (!averaged)
+            {
+                releaseDoFAverage();
+            }
+            d.outputSize = simd_make_float2((F32)llmax(gGLViewport[2], 1), (F32)llmax(gGLViewport[3], 1));
+            LL::RHI::Texture* cof = targets.cof ? targets.cof->getRHITexture(0) : nullptr;
+            LL::RHI::Texture* blur = targets.other && targets.other != targets.frame ? targets.other->getRHITexture(0)
+                                                                                     : nullptr;
+            const U32 width = (U32)d.renderSize.x;
+            const U32 height = (U32)d.renderSize.y;
+            const U32 region_width = (U32)d.region.x;
+            const U32 region_height = (U32)d.region.y;
+            const char* why = !cof || !blur || !picture || !frame_depth ? "a target is missing"
+                : cof->desc().width != width || cof->desc().height != height || frame_depth->desc().width != width
+                        || frame_depth->desc().height != height
+                    ? "its targets are not the live view's size"
+                : blur->desc().width < region_width || blur->desc().height < region_height ? "the gather's target is too small"
+                : !readyPipeline(present_fragment, colour, depth) ? "its present is not compiled"
+                : nullptr;
+            if (!why)
+            {
+                const bool jittered = scaled && sNow.jittered && sNow.width > 0 && sNow.height > 0;
+                d.depthJitter = jittered ? simd_make_float2(sNow.jitterX / (F32)sNow.width, sNow.jitterY / (F32)sNow.height)
+                                         : simd_make_float2(0.f, 0.f);
+                LL_PROFILE_GPU_ZONE("luminous dof after");
+                LL::RHI::Texture* average = !averaged ? nullptr
+                    : sNow.dofCycle ? drawDoFCycle(device, frame_depth, width, height, scaled, motion_sign)
+                    : drawDoFAverage(device, frame_depth, width, height, scaled, motion_sign);
+                // The circle the gather reads: the average's (1 to 3), the circle's mean over the jitter cycle (7, this
+                // frame's slots of drawDoFCycle), or this frame's from the depth.
+                const bool cycle_circle = averaged && sNow.dofCycle && sNow.dofCycleCircle;
+                const char* circle_fragment = circle_averaged ? DOF_COF_AVERAGED_FRAGMENT
+                    : cycle_circle                            ? DOF_COF_CYCLE_FRAGMENT
+                                                              : DOF_COF_FRAGMENT;
+                const bool drawn =
+                    (!averaged || average)
+                    && drawInto(device, cof, circle_fragment, "luminous dof after circle of confusion",
+                                [&](LL::RHI::Encoder& encoder)
+                                {
+                                    const LL::RHI::NativeStage fs = LL::RHI::NativeStage::Fragment;
+                                    LL::RHI::setNativeConstants(encoder, fs, LUMINOUS_TONE_BUFFER_DOF, d);
+                                    encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_FRAME, picture);
+                                    if (circle_averaged)
+                                    {
+                                        encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DOF_AVERAGE, average);
+                                    }
+                                    else if (cycle_circle)
+                                    {
+                                        encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DOF_CYCLE_CIRCLE,
+                                                                 sDoFCycleCircle[sDoFCycleLast][0].get());
+                                        encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DOF_CYCLE_CIRCLE_MORE,
+                                                                 sDoFCycleCircle[sDoFCycleLast][1].get());
+                                    }
+                                    else
+                                    {
+                                        encoder.setNativeTexture(fs, LUMINOUS_TONE_TEXTURE_DEPTH, frame_depth);
+                                    }
+                                })
+                    && drawInto(device, blur, DOF_GATHER_FRAGMENT, "luminous dof after gather",
+                                [&](LL::RHI::Encoder& encoder)
+                                {
+                                    LL::RHI::setNativeConstants(encoder, LL::RHI::NativeStage::Fragment,
+                                                                LUMINOUS_TONE_BUFFER_DOF, d);
+                                    encoder.setNativeTexture(LL::RHI::NativeStage::Fragment,
+                                                             LUMINOUS_TONE_TEXTURE_DOF_COF, cof);
+                                    // read only with weightedBlur; bound in any case
+                                    encoder.setNativeTexture(LL::RHI::NativeStage::Fragment,
+                                                             LUMINOUS_TONE_TEXTURE_DOF_AVERAGE, average ? average : cof);
+                                },
+                                region_width, region_height);
+                why = drawn ? nullptr : "its passes could not draw";
+                weight_map = drawn && average && !circle_averaged ? average : nullptr;
+            }
+            static const char* said = nullptr;
+            if (why && why != said)
+            {
+                LL_WARNS("LuminousMetal") << "Second Life's depth of field after MetalFX temporal's scaler is left out of "
+                                          << "this frame: " << why << LL_ENDL;
+            }
+            said = why;
+            return !why;
+        }
+
         // The smaller live frame scaled up into the window's world view, in the back buffer's stack pass: the
-        // same attachments, loaded, the world view's viewport, and the frame's depth written as OpenGL's
+        // same attachments, loaded, the world view's viewport, and the frame's depth written as Firestorm's
         // present writes it (always, whatever is there).
         bool drawUpscale(PassContext& context, PassTargets& targets)
         {
@@ -1228,10 +1756,24 @@ namespace LuminousMetal
                 ? temporalScaled(context, *device, source, frame_depth, temporal_constants)
                 : nullptr;
             const bool temporal = scaled != nullptr;
+            // Second Life's depth of field after the scaler, in a frame drawn for it sharp (temporalDoFAfter): gathered
+            // from the scaled frame, or from the live view's own where the scaler gave none, and mixed in by the present,
+            // whose pipeline is then the one with the mix.
+            const char* dof_present = !sNow.dofAfter ? nullptr
+                : temporal ? (write_depth ? TEMPORAL_DOF_FRAGMENT : TEMPORAL_DOF_NO_DEPTH_FRAGMENT)
+                : (write_depth ? SCREEN_DOF_FRAGMENT : SCREEN_DOF_NO_DEPTH_FRAGMENT);
+            LL::RHI::Texture* dof_weight = nullptr;
+            const bool dof_after = dof_present
+                && drawDoFAfter(*device, targets, temporal ? scaled : source, frame_depth, temporal,
+                                temporal_constants.motionSign, dof_present, colour, depth, dof_weight);
+            if (dof_after && temporal)
+            {
+                temporal_copying = readyPipeline(dof_present, colour, depth);
+            }
             // What a frame drawn for the scaler leaves out because it is fixed to the screen (live lens distortion,
             // Glitch, the light leak, film grain, Worn photo) is drawn on the scaled frame; where the scaler gave no frame
-            // for it, on the Catmull-Rom scaled one by the screen present. Any other frame has none of it, and its
-            // present is as before.
+            // for it, on the Catmull-Rom scaled one by the screen present, as is the depth of field after the scaler. Any
+            // other frame has none of it, and its present is as before.
             LuminousTemporalScreenConstants screen_constants;
             const bool screen = LuminousPhotoMode::fillTemporalScreen(screen_constants, (F32)gGLViewport[2],
                                                                       (F32)gGLViewport[3]);
@@ -1239,10 +1781,11 @@ namespace LuminousMetal
             temporal_constants.grain = LuminousPhotoMode::grainAfterUpscale(grain_size);
             temporal_constants.grainSize = grain_size;
             LL::RHI::Pipeline* screen_scaling = nullptr;
-            if (!temporal && (screen || temporal_constants.grain > 0.f))
+            if (!temporal && (screen || temporal_constants.grain > 0.f || dof_after))
             {
                 temporal_constants.outputHeight = (float)llmax(gGLViewport[3], 1);
-                screen_scaling = readyPipeline(write_depth ? SCREEN_FRAGMENT : SCREEN_NO_DEPTH_FRAGMENT, colour, depth);
+                screen_scaling = dof_after ? readyPipeline(dof_present, colour, depth)
+                                           : readyPipeline(write_depth ? SCREEN_FRAGMENT : SCREEN_NO_DEPTH_FRAGMENT, colour, depth);
             }
             // The motion view (LuminousMetalFXMotionView) in place of the scaled frame, in a frame drawn for the scaler
             // that it scaled: this frame's motion texture, the object motion where the motion took it, and the reactive
@@ -1311,6 +1854,17 @@ namespace LuminousMetal
                                             temporal_constants);
                 LL::RHI::setNativeConstants(encoder, LL::RHI::NativeStage::Fragment, LUMINOUS_TONE_BUFFER_SCREEN,
                                             screen_constants);
+            }
+            if (dof_after)
+            {
+                LL::RHI::setNativeConstants(encoder, LL::RHI::NativeStage::Fragment, LUMINOUS_TONE_BUFFER_DOF, sNow.dof);
+                encoder.setNativeTexture(LL::RHI::NativeStage::Fragment, LUMINOUS_TONE_TEXTURE_DOF_COF,
+                                         targets.cof->getRHITexture(0));
+                encoder.setNativeTexture(LL::RHI::NativeStage::Fragment, LUMINOUS_TONE_TEXTURE_DOF_BLUR,
+                                         targets.other->getRHITexture(0));
+                // read only with averagedWeight; bound in any case
+                encoder.setNativeTexture(LL::RHI::NativeStage::Fragment, LUMINOUS_TONE_TEXTURE_DOF_AVERAGE,
+                                         dof_weight ? dof_weight : targets.cof->getRHITexture(0));
             }
             encoder.draw(LL::RHI::PrimitiveType::Triangles, 0, 3);
             return true;
@@ -1420,7 +1974,9 @@ namespace LuminousMetal
         {
             const U32 frames = llclamp((U32)cycle(), 2U, 64U);
             const F32 scale = llclamp((F32)amplitude(), 0.f, 1.f);
-            const U32 index = (sJitterIndex++ % frames) + 1;
+            const U32 count = sJitterIndex++;
+            const U32 index = (count % frames) + 1;
+            sNow.jitterSlot = (S32)(count % LUMINOUS_TONE_DOF_CYCLE_SLOTS);
             sNow.jitterX = (halton(index, 2) - 0.5f) * scale;
             sNow.jitterY = (halton(index, 3) - 0.5f) * scale;
         }
@@ -1428,7 +1984,7 @@ namespace LuminousMetal
 
     bool temporalSupported()
     {
-        const LL::RHI::Device* device = metal() ? LL::RHI::viewerDevice() : nullptr;
+        const LL::RHI::Device* device = LL::RHI::viewerDevice();
         return device && device->capabilities().temporalUpscaler;
     }
 
@@ -1679,7 +2235,7 @@ namespace LuminousMetal
         // draws it as before.
         bool overlayReady(const char* fragment)
         {
-            if (!metal() || !(sNow.on || sNow.overlays) || gSnapshot || gCubeSnapshot || !usable())
+            if (!(sNow.on || sNow.overlays) || gSnapshot || gCubeSnapshot || !usable())
             {
                 return false;
             }
@@ -1751,15 +2307,19 @@ namespace LuminousMetal
         }
         LL::RHI::Texture* back = window.color[0].texture.get();
         const LL::RHI::TextureDesc& back_desc = back->desc();
-        // The world view, as the present drew it.
+        // The world view, as the present drew it: its part inside the back buffer. With a UI size other than 1 the
+        // world view's rounded rect can reach a pixel or two past the window's edge; the overlays are then drawn on
+        // the part that shows, placed by the world view's own size.
         const S32 x = gGLViewport[0];
         const S32 y = gGLViewport[1];
-        const S32 w = gGLViewport[2];
-        const S32 h = gGLViewport[3];
-        if (x < 0 || y < 0 || w <= 0 || h <= 0 || U32(x + w) > back_desc.width || U32(y + h) > back_desc.height)
+        const S32 view_w = gGLViewport[2];
+        const S32 view_h = gGLViewport[3];
+        if (x < 0 || y < 0 || view_w <= 0 || view_h <= 0 || U32(x) >= back_desc.width || U32(y) >= back_desc.height)
         {
             return;
         }
+        const S32 w = llmin(view_w, (S32)back_desc.width - x);
+        const S32 h = llmin(view_h, (S32)back_desc.height - y);
         LL::RHI::Pipeline* capture = overlay.capture ? readyOverlayPipeline(OVERLAY_CAPTURE_FRAGMENT, back_desc.format) : nullptr;
         LL::RHI::Pipeline* picture = overlay.picture ? readyOverlayPipeline(OVERLAY_PICTURE_FRAGMENT, back_desc.format) : nullptr;
         // The capture frame's margin is a blur of the picture round each pixel, so it reads a copy of the world view,
@@ -1794,8 +2354,8 @@ namespace LuminousMetal
 
         // The rects in the world view's pixels: the capture frame's as Firestorm's pass scales its own to the frame,
         // the picture's as drawPictureFrame finds it, for a frame of the world view's size.
-        const F32 width = (F32)w;
-        const F32 height = (F32)h;
+        const F32 width = (F32)view_w;
+        const F32 height = (F32)view_h;
         LuminousOverlayConstants constants{};
         constants.origin = simd_make_float2((F32)x, (F32)y);
         constants.captureRect = simd_make_float4(overlay.captureRect[0] * width, overlay.captureRect[1] * height,
@@ -1870,7 +2430,7 @@ namespace LuminousMetal
         {
             F32 u = 0.f;
             F32 v = 0.f;
-            if (frames < SETTLE_FRAMES_LEAST || !metal() || sHolding || !now || !jitterUV(u, v) || width == 0 || height == 0
+            if (frames < SETTLE_FRAMES_LEAST || sHolding || !now || !jitterUV(u, v) || width == 0 || height == 0
                 || !usable())
             {
                 return now;
@@ -1993,7 +2553,8 @@ namespace LuminousMetal
 
         // The same for a layer in one of Firestorm's targets (depth of field, the glow), its history following the
         // object motion: the target holding the new average, or layer as it is.
-        LLRenderTarget* settle(Settled& s, LLRenderTarget* layer, U32 width, U32 height, F32 frames, const char* name)
+        LLRenderTarget* settle(Settled& s, LLRenderTarget* layer, U32 width, U32 height, F32 frames, React react,
+                               const char* name)
         {
             LL::RHI::Texture* now = layer ? layer->getRHITexture(0) : nullptr;
             if (!now)
@@ -2001,7 +2562,7 @@ namespace LuminousMetal
                 return layer;
             }
             LL::RHI::Texture* settled = settleTexture(s, now, layer->getWidth(), layer->getHeight(), width, height, frames,
-                                                      React::Change, true, name);
+                                                      react, true, name);
             return settled == now ? layer : &s.average[s.last];
         }
 
@@ -2022,15 +2583,132 @@ namespace LuminousMetal
     LLRenderTarget* temporalSettleDoF(LLRenderTarget* blur, U32 width, U32 height)
     {
         static LLCachedControl<F32> frames(gSavedSettings, "LuminousMetalFXTemporalSettleDoF", 8.f);
-        return settle(sSettledDoF, blur, width, height, frames(), "luminous temporal settle depth of field");
+        // LuminousMetalFXTemporalSettleDoFClamp: where something in focus moved off a place, the blur showing there now
+        // keeps none of it, whatever its brightness
+        static LLCachedControl<U32> clamped(gSavedSettings, "LuminousMetalFXTemporalSettleDoFClamp", 1);
+        return settle(sSettledDoF, blur, width, height, frames(), clamped() != 0 ? React::Clamped : React::Change,
+                      "luminous temporal settle depth of field");
     }
 
     LLRenderTarget* temporalSettleGlow(LLRenderTarget* glow)
     {
         static LLCachedControl<F32> frames(gSavedSettings, "LuminousMetalFXTemporalSettleGlow", 8.f);
-        return glow ? settle(sSettledGlow, glow, glow->getWidth(), glow->getHeight(), frames(),
+        return glow ? settle(sSettledGlow, glow, glow->getWidth(), glow->getHeight(), frames(), React::Change,
                              "luminous temporal settle glow")
                     : glow;
+    }
+
+    bool temporalDoFAfter(const DoFAfterFrame& dof, LLRenderTarget* cof, LLRenderTarget* post, const char* aside)
+    {
+        if (!sNow.on)
+        {
+            return false; // not a frame drawn for the scaler: the blur as always
+        }
+        static const char* said = ""; // what the log said last: "" nothing yet, null drawn after the scaler, else why not
+        if (!dofAfterOn())
+        {
+            said = "";
+            sNow.dofBefore = true;
+            return false;
+        }
+        const U32 edge = dofAfterEdge();
+        const bool averaged = edge != 0;
+        const bool averaged_weight = edge >= 4;
+        const bool cycle = edge >= 6;
+        const bool cycle_circle = edge == 7;
+        LL::RHI::Texture* cof_texture = cof ? cof->getRHITexture(0) : nullptr;
+        LL::RHI::Texture* post_texture = post ? post->getRHITexture(0) : nullptr;
+        const char* why = aside ? aside
+            : !usable() ? "the tone library is not ready"
+            : !cof_texture || !post_texture ? "a target it draws into is missing"
+            : cof->getWidth() != dof.width || cof->getHeight() != dof.height || post->getWidth() != dof.width
+                    || post->getHeight() != dof.height
+                ? "its targets are not the live view's size"
+            : dof.regionWidth == 0 || dof.regionHeight == 0 || dof.regionWidth > dof.width || dof.regionHeight > dof.height
+                ? "the gather's size is out of range"
+            : !(dof.maxCoF > 0.f) ? "no blur is allowed (Maximum blur 0)"
+            : !dofAfterPipelinesReady(cof_texture, post_texture, averaged, averaged && !averaged_weight, cycle, cycle_circle)
+                ? "its pipelines are compiling"
+            : nullptr;
+        if (why)
+        {
+            if (why != said)
+            {
+                said = why;
+                LL_INFOS("LuminousMetal") << "Second Life's depth of field is drawn before MetalFX temporal's scaler, not "
+                                          << "after it: " << why << LL_ENDL;
+            }
+            sNow.dofBefore = true;
+            return false;
+        }
+        static S32 said_edge = -1; // the edge method the log said last
+        if (said != nullptr || said_edge != (S32)edge)
+        {
+            said = nullptr;
+            said_edge = (S32)edge;
+            static const char* const EDGES[] = { ", the sharpest of four at a colour edge", ", averaged over the frames",
+                                                 ", averaged over the frames and guided by the scaled picture",
+                                                 ", averaged over the frames and guided by the scaled picture, by mix weight",
+                                                 ", averaged mix weight, blur weighted by it", ", averaged mix weight",
+                                                 ", mix weight's mean over the jitter cycle, blur weighted by it",
+                                                 ", circle and mix weight's mean over the jitter cycle, blur weighted by it" };
+            static_assert(sizeof(EDGES) / sizeof(EDGES[0]) == 8, "one name for each edge method dofAfterEdge gives");
+            LL_INFOS("LuminousMetal") << "Second Life's depth of field is drawn after MetalFX temporal's scaler: its circle "
+                                      << "of confusion at " << dof.width << "x" << dof.height << EDGES[edge]
+                                      << ", its gather at " << dof.regionWidth << "x" << dof.regionHeight
+                                      << ", mixed in by the present" << LL_ENDL;
+        }
+        const U32 show = dofAfterShow();
+        static U32 said_show = 0; // what the present shows, as the log said last
+        if (show != said_show)
+        {
+            said_show = show;
+            static const char* const SHOWS[] = { "the mix", "the scaled picture alone", "the blur alone",
+                                                 "the mix weight as grey", "the gather's circle as grey" };
+            static_assert(sizeof(SHOWS) / sizeof(SHOWS[0]) == LUMINOUS_TONE_DOF_SHOW_LAST + 1,
+                          "one name for each view dofAfterShow gives");
+            LL_INFOS("LuminousMetal") << "Second Life's depth of field after MetalFX temporal's scaler: the present shows "
+                                      << SHOWS[show] << " (LuminousMetalFXDoFAfterShow " << show << ")" << LL_ENDL;
+        }
+        LuminousDoFAfterConstants& d = sNow.dof;
+        // The circle averaged over the frames is kept as it is in a held frame (drawDoFAverage, drawDoFCycle), so a
+        // change of what makes the circle ends the hold, as it ends it when the blur is drawn into the frame the hold
+        // compares; the focus easing to a new distance changes it every frame until it is there.
+        static LuminousDoFAfterConstants last{};
+        static U64 last_frame = 0;
+        auto differs = [](F32 a, F32 b) { return std::fabs(a - b) > 1e-4f * llmax(std::fabs(a), std::fabs(b)); };
+        if (averaged && sHolding && last_frame + 1 == sNow.frame
+            && (differs(last.focalDistance, dof.focalDistance) || differs(last.blurConstant, dof.blurConstant)
+                || differs(last.tanPixelAngle, dof.tanPixelAngle) || differs(last.magnification, dof.magnification)
+                || differs(last.maxCoF, dof.maxCoF) || differs(last.lensShare, dof.lensShare)
+                || differs(last.lensFill, dof.lensFill)))
+        {
+            sHoldBreak = "the depth of field changed";
+        }
+        d = LuminousDoFAfterConstants{};
+        d.invProjZ = simd_make_float4(dof.invProjZ[0], dof.invProjZ[1], dof.invProjZ[2], dof.invProjZ[3]);
+        d.invProjW = simd_make_float4(dof.invProjW[0], dof.invProjW[1], dof.invProjW[2], dof.invProjW[3]);
+        d.region = simd_make_float2((F32)dof.regionWidth, (F32)dof.regionHeight);
+        d.renderSize = simd_make_float2((F32)dof.width, (F32)dof.height);
+        d.focalDistance = dof.focalDistance;
+        d.blurConstant = dof.blurConstant;
+        d.tanPixelAngle = dof.tanPixelAngle;
+        d.magnification = dof.magnification;
+        d.maxCoF = dof.maxCoF;
+        d.resScale = dof.resScale;
+        d.lensShare = dof.lensShare;
+        d.lensFill = dof.lensFill;
+        d.averaged = averaged ? 1.f : 0.f;
+        d.guided = edge == 3 ? 2.f : edge == 2 ? 1.f : 0.f;
+        d.averagedWeight = averaged_weight ? 1.f : 0.f;
+        d.weightedBlur = edge == 4 || cycle ? 1.f : 0.f;
+        d.show = (F32)show;
+        sNow.dofCycle = cycle;
+        sNow.dofCycleCircle = cycle_circle;
+        last = d;
+        last_frame = sNow.frame;
+        sNow.dofAfter = true;
+        return true;
     }
 
     void releaseSettledTargets()
@@ -2065,11 +2743,13 @@ namespace LuminousMetal
             return texture;
         }
         // Enhance's history follows the object motion; the air's and the flare's, which are not attached to a surface,
-        // the camera's alone.
+        // the camera's alone. LuminousMetalFXTemporalSettleEnhanceClamp: where something in focus moved off a place or
+        // onto it, Enhance's blur showing there now keeps none of it, however little its weight changed
+        static LLCachedControl<U32> clamped(gSavedSettings, "LuminousMetalFXTemporalSettleEnhanceClamp", 1);
         const bool enhance = layer == SettledLayer::Enhance;
+        const React react = !enhance ? React::Camera : clamped() != 0 ? React::WeightClamped : React::Weight;
         return settleTexture(sSettledLayers[size_t(layer)], texture, texture->desc().width, texture->desc().height, width,
-                             height, settleFrames(layer), enhance ? React::Weight : React::Camera, enhance,
-                             NAMES[size_t(layer)]);
+                             height, settleFrames(layer), react, enhance, NAMES[size_t(layer)]);
     }
 
     bool temporalSettlesGlow(F32& u, F32& v)
@@ -2106,7 +2786,7 @@ namespace LuminousMetal
     {
         frame.scalerView = false;
         frame.refusal = nullptr;
-        if (!metal() || !sNow.on || sNow.presented || sHolding || gSnapshot || gCubeSnapshot
+        if (!sNow.on || sNow.presented || sHolding || gSnapshot || gCubeSnapshot
             || gPipeline.mRT != &gPipeline.mMainRT || LLPipeline::sRenderingHUDs || LLPipeline::sImpostorRender)
         {
             return false;
@@ -2213,7 +2893,7 @@ namespace LuminousMetal
     {
         ndc_x = 0.f;
         ndc_y = 0.f;
-        if (!metal() || gCubeSnapshot || gPipeline.mRT != &gPipeline.mMainRT)
+        if (gCubeSnapshot || gPipeline.mRT != &gPipeline.mMainRT)
         {
             return;
         }
@@ -2228,7 +2908,7 @@ namespace LuminousMetal
     {
         // A frame drawn for the scaler whose main camera carries this frame's jitter (none while held or with the probe
         // without jitter), in the main view at the scaler's input size.
-        if (!metal() || !sNow.on || !sNow.jittered || sNow.unjittered || sNow.presented || sHolding || sTemporal.isNull()
+        if (!sNow.on || !sNow.jittered || sNow.unjittered || sNow.presented || sHolding || sTemporal.isNull()
             || sNow.width == 0 || gSnapshot || gCubeSnapshot || gPipeline.mRT != &gPipeline.mMainRT
             || &camera != LLViewerCamera::getInstance() || LLPipeline::sRenderingHUDs || LLPipeline::sImpostorRender
             || LLPipeline::sShadowRender || LLPipeline::sReflectionRender)
@@ -2288,36 +2968,33 @@ namespace LuminousMetal
     {
         table.fn[size_t(Pass::PictureFrame)] = drawPictureFrame;
         table.fn[size_t(Pass::Upscale)] = drawUpscale;
-        if (metal())
+        LL::RHI::onViewerDeviceRelease(onDeviceRelease);
+        // Switched off, or another preview resolution: the scaler and its frame go at once; the next frame that
+        // needs them makes them again.
+        for (const char* setting : { "LuminousMetalFXTemporal", "LuminousMetalFXTemporalProbe", "LuminousPhotoLiveScale" })
         {
-            LL::RHI::onViewerDeviceRelease(onDeviceRelease);
-            // Switched off, or another preview resolution: the scaler and its frame go at once; the next frame that
-            // needs them makes them again.
-            for (const char* setting : { "LuminousMetalFXTemporal", "LuminousMetalFXTemporalProbe", "LuminousPhotoLiveScale" })
+            if (LLControlVariable* control = gSavedSettings.getControl(setting))
             {
-                if (LLControlVariable* control = gSavedSettings.getControl(setting))
+                control->getSignal()->connect([](LLControlVariable*, const LLSD&, const LLSD&) { resetMetalFX(); });
+            }
+        }
+        // A change of any Luminous or render setting ends a hold at the next frame (beginTemporalFrame): the
+        // effects' and the Look's settings, styles, Preferences.
+        struct HoldBreaker : public LLControlGroup::ApplyFunctor
+        {
+            void apply(const std::string& name, LLControlVariable* control) override
+            {
+                // The pass timer measures the frames as they are, the hold included.
+                if (control && (name.rfind("Luminous", 0) == 0 || name.rfind("Render", 0) == 0)
+                    && name != "LuminousMetalPassTimes")
                 {
-                    control->getSignal()->connect([](LLControlVariable*, const LLSD&, const LLSD&) { resetMetalFX(); });
+                    control->getSignal()->connect([](LLControlVariable*, const LLSD&, const LLSD&)
+                                                  { sHoldBreak = "a setting changed"; });
                 }
             }
-            // A change of any Luminous or render setting ends a hold at the next frame (beginTemporalFrame): the
-            // effects' and the Look's settings, styles, Preferences.
-            struct HoldBreaker : public LLControlGroup::ApplyFunctor
-            {
-                void apply(const std::string& name, LLControlVariable* control) override
-                {
-                    // The pass timer measures the frames as they are, the hold included.
-                    if (control && (name.rfind("Luminous", 0) == 0 || name.rfind("Render", 0) == 0)
-                        && name != "LuminousMetalPassTimes")
-                    {
-                        control->getSignal()->connect([](LLControlVariable*, const LLSD&, const LLSD&)
-                                                      { sHoldBreak = "a setting changed"; });
-                    }
-                }
-            };
-            HoldBreaker breaker;
-            gSavedSettings.applyToAll(&breaker);
-            startPolling();
-        }
+        };
+        HoldBreaker breaker;
+        gSavedSettings.applyToAll(&breaker);
+        startPolling();
     }
 }

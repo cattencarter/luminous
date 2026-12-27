@@ -1,7 +1,7 @@
 // The bloom chain and the passes that read it: clarity, halation and bloom.
 //
-// The chain is the frame halved six times with Jimenez's thirteen taps, as the translated chain does, but made once
-// a frame for all three (luminous_lens_bloom_down), not once for each, in four dispatches: the half-size level from
+// The chain is the frame halved six times with Jimenez's thirteen taps, made once a frame
+// for all three (luminous_lens_bloom_down) in four dispatches: the half-size level from
 // the frame, then two levels a dispatch -- the first from its source with the hardware's bilinear taps, the second
 // from the first as the threadgroup holds it in its own memory, with the same taps read bilinearly there, so the
 // first is never read back from memory for it -- and the last level alone.
@@ -10,7 +10,7 @@
 // down level and w of a tent over the coarser up level. Clarity and halation step theirs together
 // (luminous_lens_bloom_up) and read the half-size level at one point only, so theirs is made where they read it,
 // from the down level and a tent over their quarter-size level. Bloom, the chain's last reader in a frame, steps
-// its in the down chain itself (luminous_lens_bloom_up_in_place), as the translated chain does, and its tent reads
+// its in the down chain itself (luminous_lens_bloom_up_in_place), and its tent reads
 // the half-size level that leaves.
 //
 // The rewrite of the frame (luminous_lens_tone_fs) applies clarity, halation and bloom in that order, those the mode
@@ -164,7 +164,7 @@ fragment float4 luminous_lens_tone_fs(
     if ((k.mode & LUMINOUS_LENS_TONE_CLARITY) != 0)
     {
         // how far the pixel's luminance stands from its surroundings', in stops, limited to two either way and
-        // weighed down as it grows (exp(-d^2), as luminousClarityF.glsl), so bright points and hard edges leave
+        // weighed down as it grows (exp(-d^2)), so bright points and hard edges leave
         // next to no ring
         const float3 around = mix(blur.sample(lensLinearClamp, uv, level(0.0)).rgb,
                                   lensTent9(clarityUp, uv, k.clarityTexel), k.clarityWeight);

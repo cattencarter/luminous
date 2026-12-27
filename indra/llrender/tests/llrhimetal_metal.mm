@@ -30,7 +30,6 @@
 #include "../llcubemap.h"
 #include "../llgl.h"
 #include "../llgltexture.h" // t143: LLGLTexture::OTHER, as doMediaTexUpdate passes it (P3-01g)
-#include "llsdserialize.h" // t135, t139: the CGL store (P3-01f)
 #include "llsdutil.h"
 #include "llsys.h"
 #include "../llglslshader.h"
@@ -71,7 +70,6 @@
 #include <vector>
 
 #include <pthread.h>
-#include <sys/sysctl.h>
 #include <unistd.h>
 
 // llrhimetal_test.cpp's tests call runMetalTest with their number; the device's tests are here,
@@ -133,7 +131,7 @@ namespace
     Ref<Device> anotherDevice()
     {
         DeviceCreateInfo info;
-        info.backend = chooseBackend(BackendType::Metal);
+        info.backend = chooseBackend();
         Ref<Device> made = Device::create(info);
         tut::ensure("another Metal device", made.notNull());
         return made;
@@ -3096,8 +3094,7 @@ void main() { frag_color = vertex_color * tint; }
 
 namespace
 {
-    /// S4: the viewer's device on Metal, as ViewerDeviceRun (llrhigl_test.cpp) makes GL's: the backend is chosen first, so
-    /// LLVertexBuffer's pool is the device's copy pool, and LLGLManager is told the render context exists (P3-01c).
+    /// S4: the viewer's device on Metal: the backend is chosen first, so LLVertexBuffer's pool is the device's copy pool, and LLGLManager is told the render context exists (P3-01c).
     struct API_AVAILABLE(macos(26.0)) MetalViewerRun
     {
         MetalDevice* device = nullptr;
@@ -3105,18 +3102,20 @@ namespace
         // calls glTexParameteri(GL_GENERATE_MIPMAP) only without it, and this process has no GL context, so a mipmapped
         // createGLTexture died there (t131, t135, t175: judge r3's should-fix 5). Put back at the end
         const bool coreProfile = LLRender::sGLCoreProfile;
+        // initFromDevice sets every field the viewer reads; the values before it are put back at the end, so a later
+        // test without a device sees the defaults
+        const LLGLManager glManager = gGLManager;
 
         MetalViewerRun()
         {
             LLRender::sGLCoreProfile = true;
-            setViewerBackend(BackendType::Metal);
             DeviceCreateInfo info;
-            info.backend = chooseBackend(BackendType::Metal);
+            info.backend = chooseBackend();
             info.width = 64;
             info.height = 32;
             device = static_cast<MetalDevice*>(createViewerDevice(info));
             tut::ensure("the viewer's Metal device", device != nullptr);
-            gGLManager.initForDevice(device->capabilities());
+            gGLManager.initFromDevice(device->capabilities());
             gGL.init(false);
             LLVertexBuffer::initClass(nullptr);
         }
@@ -3126,8 +3125,7 @@ namespace
             LLVertexBuffer::cleanupClass();
             gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
             releaseViewerDevice();
-            setViewerBackend(BackendType::GL);
-            gGLManager.mInited = false;
+            gGLManager = glManager;
             LLRender::sGLCoreProfile = coreProfile;
         }
     };
@@ -4849,7 +4847,7 @@ void main()
     API_AVAILABLE(macos(26.0)) Ref<Device> metalDevice()
     {
         DeviceCreateInfo info;
-        info.backend = chooseBackend(BackendType::Metal);
+        info.backend = chooseBackend();
         Ref<Device> device = Device::create(info);
         tut::ensure("a second Metal device", device.notNull());
         return device;
@@ -6325,7 +6323,7 @@ void main() { frag_color = vertex_color * texture(unbound, vec4(vary_texcoord0 *
     API_AVAILABLE(macos(26.0)) Ref<Device> otherMetalDevice(bool debug)
     {
         DeviceCreateInfo info;
-        info.backend = chooseBackend(BackendType::Metal);
+        info.backend = chooseBackend();
         Ref<Device> made;
         if (debug)
         {
@@ -8871,233 +8869,12 @@ void main()
         }
     }
 
-    /// t135's view of LLGLState's map, which initGL's initGLStates sets.
-    struct StoreStateMap : public LLGLState
-    {
-        static std::unordered_map<LLGLenum, LLGLboolean>& map() { return sStateMap; }
-    };
-
-    /// t135: the fields the CGL query sets (S5's list), the test's own, independent of llgl.cpp's GL_STORE_FIELDS.
-    struct StoreBool
-    {
-        const char* name;
-        bool LLGLManager::*field;
-    };
-    struct StoreInt
-    {
-        const char* name;
-        S32 LLGLManager::*field;
-    };
-    struct StoreString
-    {
-        const char* name;
-        std::string LLGLManager::*field;
-    };
-    const StoreBool STORE_BOOLS[] = {
-        { "mIsAMD", &LLGLManager::mIsAMD },
-        { "mIsNVIDIA", &LLGLManager::mIsNVIDIA },
-        { "mIsIntel", &LLGLManager::mIsIntel },
-        { "mIsApple", &LLGLManager::mIsApple },
-        { "mHasCubeMapArray", &LLGLManager::mHasCubeMapArray },
-        { "mHasTransformFeedback", &LLGLManager::mHasTransformFeedback },
-        { "mHasDebugOutput", &LLGLManager::mHasDebugOutput },
-        { "mHasAnisotropic", &LLGLManager::mHasAnisotropic },
-        { "mHasNVXGpuMemoryInfo", &LLGLManager::mHasNVXGpuMemoryInfo },
-        { "mHasATIMemInfo", &LLGLManager::mHasATIMemInfo },
-    };
-    const StoreInt STORE_INTS[] = {
-        { "mDriverVersionMajor", &LLGLManager::mDriverVersionMajor },
-        { "mDriverVersionMinor", &LLGLManager::mDriverVersionMinor },
-        { "mDriverVersionRelease", &LLGLManager::mDriverVersionRelease },
-        { "mGLSLVersionMajor", &LLGLManager::mGLSLVersionMajor },
-        { "mGLSLVersionMinor", &LLGLManager::mGLSLVersionMinor },
-        { "mGLMaxVertexRange", &LLGLManager::mGLMaxVertexRange },
-        { "mGLMaxIndexRange", &LLGLManager::mGLMaxIndexRange },
-        { "mGLMaxTextureSize", &LLGLManager::mGLMaxTextureSize },
-        { "mNumTextureImageUnits", &LLGLManager::mNumTextureImageUnits },
-        { "mMaxColorTextureSamples", &LLGLManager::mMaxColorTextureSamples },
-        { "mMaxDepthTextureSamples", &LLGLManager::mMaxDepthTextureSamples },
-        { "mMaxIntegerSamples", &LLGLManager::mMaxIntegerSamples },
-        { "mMaxSampleMaskWords", &LLGLManager::mMaxSampleMaskWords },
-        { "mMaxSamples", &LLGLManager::mMaxSamples },
-        { "mMaxVaryingVectors", &LLGLManager::mMaxVaryingVectors },
-        { "mMaxUniformBlockSize", &LLGLManager::mMaxUniformBlockSize },
-    };
-    const StoreString STORE_STRINGS[] = {
-        { "mGLVendor", &LLGLManager::mGLVendor },
-        { "mGLRenderer", &LLGLManager::mGLRenderer },
-        { "mDriverVersionVendorString", &LLGLManager::mDriverVersionVendorString },
-        { "mGLVersionString", &LLGLManager::mGLVersionString },
-        { "mGLVendorShort", &LLGLManager::mGLVendorShort },
-        { "mRawVendor", &LLGLManager::mRawVendor },
-        { "mRawRenderer", &LLGLManager::mRawRenderer },
-        { "mRawVersion", &LLGLManager::mRawVersion },
-    };
-    // The bools, ints and strings above, mGLVersion, mMaxAnisotropy, mVRAM, mAliasedLineRange and mGLExtensions.
-    constexpr size_t STORE_FIELD_COUNT = std::size(STORE_BOOLS) + std::size(STORE_INTS) + std::size(STORE_STRINGS) + 5;
-
-    /// A manager with every stored field set for the round: bool k is bit round of k + 1 (so any two bools differ in
-    /// some round), or its complement; the other values differ by field and round, or are a stale value.
-    void fillStoreFields(LLGLManager& gl, int round, bool stale)
-    {
-        for (size_t k = 0; k < std::size(STORE_BOOLS); ++k)
-        {
-            const bool bit = (((k + 1) >> round) & 1) != 0;
-            gl.*STORE_BOOLS[k].field = stale ? !bit : bit;
-        }
-        for (size_t k = 0; k < std::size(STORE_INTS); ++k)
-        {
-            gl.*STORE_INTS[k].field = stale ? -1 - S32(k) : 1000 + 10 * S32(k) + round;
-        }
-        for (size_t k = 0; k < std::size(STORE_STRINGS); ++k)
-        {
-            gl.*STORE_STRINGS[k].field = stale ? std::string("stale") : llformat("%s r%d", STORE_STRINGS[k].name, round);
-        }
-        gl.mGLVersion = stale ? 1.f : 4.1f + 0.5f * F32(round);
-        gl.mMaxAnisotropy = stale ? 0.f : 16.f - F32(round);
-        gl.mVRAM = stale ? 0 : 36864 + U32(round);
-        gl.mAliasedLineRange = stale ? LLVector2(1.f, 1.f) : LLVector2(0.5f, 7.375f + F32(round));
-        gl.mGLExtensions = stale ? std::set<std::string>{ "stale" }
-                                 : std::set<std::string>{ "GL_ARB_a", llformat("GL_EXT_b r%d", round) };
-    }
-
-    /// Each stored field of a and b equal; the first difference fails with its name.
-    void ensureStoreFieldsEqual(const std::string& what, const LLGLManager& a, const LLGLManager& b)
-    {
-        for (const StoreBool& entry : STORE_BOOLS)
-        {
-            ensureEqual(what + ": " + entry.name, a.*entry.field, b.*entry.field);
-        }
-        for (const StoreInt& entry : STORE_INTS)
-        {
-            ensureEqual(what + ": " + entry.name, a.*entry.field, b.*entry.field);
-        }
-        for (const StoreString& entry : STORE_STRINGS)
-        {
-            ensureEqual(what + ": " + entry.name, a.*entry.field, b.*entry.field);
-        }
-        ensureEqual(what + ": mGLVersion", a.mGLVersion, b.mGLVersion);
-        ensureEqual(what + ": mMaxAnisotropy", a.mMaxAnisotropy, b.mMaxAnisotropy);
-        ensureEqual(what + ": mVRAM", a.mVRAM, b.mVRAM);
-        ensureEqual(what + ": mAliasedLineRange x", a.mAliasedLineRange.mV[VX], b.mAliasedLineRange.mV[VX]);
-        ensureEqual(what + ": mAliasedLineRange y", a.mAliasedLineRange.mV[VY], b.mAliasedLineRange.mV[VY]);
-        tut::ensure(what + ": mGLExtensions", a.mGLExtensions == b.mGLExtensions);
-    }
-
-    /// The LLSD as the viewer's metal_gl_query.xml holds it: written as pretty XML and read back.
-    LLSD throughXML(const LLSD& value)
-    {
-        std::ostringstream out;
-        LLSDSerialize::toPrettyXML(value, out);
-        std::istringstream in(out.str());
-        LLSD read;
-        tut::ensure("the store's XML parses", LLSDSerialize::fromXML(read, in) != LLSDParser::PARSE_FAILURE);
-        return read;
-    }
-
-    /// t135 (P3-01f M26): the CGL store's round trip. A manager with every field the CGL query sets goes through
-    /// toStoredLLSD, LLSD XML as the viewer writes the store, and fromStoredLLSD into a manager whose fields are all stale:
-    /// each field comes back equal, over four rounds in which every two bools differ once; mInited and the fields the
-    /// store does not hold keep their values. As initGL does, fromStoredLLSD logs the 'GL:' line, keeps
-    /// LLImageGL::sCompressTextures from GL 2.1 on and clears it below, and sets LLGLState's map (GL_DITHER on,
-    /// GL_MULTISAMPLE off). A value missing or of another type gives false and changes nothing. Run with Metal as the
-    /// viewer's backend, as the viewer runs it, so initClass's gl_set_enabled makes no GL call.
-    void storeRoundTripTest()
-    {
-        struct MetalBackend
-        {
-            MetalBackend() { setViewerBackend(BackendType::Metal); }
-            ~MetalBackend() { setViewerBackend(BackendType::GL); }
-        } metal;
-        const bool compress = LLImageGL::sCompressTextures;
-        const std::unordered_map<LLGLenum, LLGLboolean> states = StoreStateMap::map();
-        struct Restore
-        {
-            bool compress;
-            std::unordered_map<LLGLenum, LLGLboolean> states;
-            ~Restore()
-            {
-                LLImageGL::sCompressTextures = compress;
-                StoreStateMap::map() = states;
-            }
-        } restore{ compress, states };
-
-        for (int round = 0; round < 4; ++round)
-        {
-            const std::string what = "round " + std::to_string(round);
-            LLGLManager source;
-            fillStoreFields(source, round, false);
-            source.mInited = true; // not stored
-            const LLSD stored = throughXML(source.toStoredLLSD());
-            ensureEqual(what + ": the stored values", size_t(stored.size()), STORE_FIELD_COUNT);
-
-            LLGLManager target;
-            fillStoreFields(target, round, true);
-            target.mDownScaleMethod = 3; // not stored
-            target.mHasRequirements = false;
-            StoreStateMap::map().clear();
-            LLImageGL::sCompressTextures = true;
-            {
-                CaptureLog log(LLError::LEVEL_INFO);
-                tut::ensure(what + ": fromStoredLLSD", target.fromStoredLLSD(stored));
-                ensureEqual(what + ": initGL's 'GL:' line", occurrences(log, "GL: " + source.mGLVersionString), size_t(1));
-            }
-            ensureStoreFieldsEqual(what, target, source);
-            tut::ensure(what + ": mInited stays false (initForDevice's)", !target.mInited);
-            ensureEqual(what + ": mDownScaleMethod kept", target.mDownScaleMethod, U32(3));
-            tut::ensure(what + ": mHasRequirements kept", !target.mHasRequirements);
-            tut::ensure(what + ": texture compression kept from GL 2.1", LLImageGL::sCompressTextures);
-            ensureEqual(what + ": LLGLState's map", StoreStateMap::map().size(), size_t(2));
-            tut::ensure(what + ": GL_DITHER on", StoreStateMap::map()[GL_DITHER] == GL_TRUE);
-            tut::ensure(what + ": GL_MULTISAMPLE off", StoreStateMap::map()[GL_MULTISAMPLE] == GL_FALSE);
-        }
-
-        // initGL's texture compression: off below GL 2.1, and never turned on.
-        LLGLManager source;
-        fillStoreFields(source, 0, false);
-        source.mGLVersion = 2.f;
-        LLGLManager target;
-        LLImageGL::sCompressTextures = true;
-        tut::ensure("GL 2.0: fromStoredLLSD", target.fromStoredLLSD(source.toStoredLLSD()));
-        tut::ensure("GL 2.0: texture compression off", !LLImageGL::sCompressTextures);
-        source.mGLVersion = 4.1f;
-        tut::ensure("GL 4.1: fromStoredLLSD", target.fromStoredLLSD(source.toStoredLLSD()));
-        tut::ensure("GL 4.1 after off: texture compression stays off", !LLImageGL::sCompressTextures);
-
-        // An incomplete or mistyped store: false, nothing changed.
-        const LLSD good = source.toStoredLLSD();
-        const std::pair<const char*, std::function<void(LLSD&)>> broken[] = {
-            { "mGLVersion missing", [](LLSD& sd) { sd.erase("mGLVersion"); } },
-            { "mRawVersion missing", [](LLSD& sd) { sd.erase("mRawVersion"); } },
-            { "mVRAM a string", [](LLSD& sd) { sd["mVRAM"] = "big"; } },
-            { "mIsApple an integer", [](LLSD& sd) { sd["mIsApple"] = 1; } },
-            { "mAliasedLineRange of one value", [](LLSD& sd) { sd["mAliasedLineRange"].erase(1); } },
-            { "mGLExtensions missing", [](LLSD& sd) { sd.erase("mGLExtensions"); } },
-            { "not a map", [](LLSD& sd) { sd = LLSD::emptyArray(); } },
-        };
-        for (const auto& [name, change] : broken)
-        {
-            LLSD stored = good;
-            change(stored);
-            LLGLManager stale;
-            fillStoreFields(stale, 0, true);
-            LLGLManager untouched = stale;
-            tut::ensure(std::string(name) + ": false", !stale.fromStoredLLSD(stored));
-            ensureStoreFieldsEqual(std::string(name) + ": nothing changed", stale, untouched);
-        }
-    }
-
     /// t142 (P3-01f, review render-2): with Metal as the viewer's backend getGLString, which the About box and the release
-    /// notes reach through LLAppViewer::getViewerInfo, gives the CGL query's strings for GL_VENDOR, GL_RENDERER and
+    /// notes reach through LLAppViewer::getViewerInfo, gives initFromDevice's strings for GL_VENDOR, GL_RENDERER and
     /// GL_VERSION, not glGetString's (the viewer has no GL context then), and for any other name an empty string with
     /// one WARN line per name, once.
     void getGLStringTest()
     {
-        struct MetalBackend
-        {
-            MetalBackend() { setViewerBackend(BackendType::Metal); }
-            ~MetalBackend() { setViewerBackend(BackendType::GL); }
-        } metal;
         struct Restore
         {
             std::string vendor = gGLManager.mRawVendor;
@@ -9398,59 +9175,6 @@ void main()
         log.streamto(warnings);
         tut::ensure("t147: no WARN: " + warnings.str(), occurrences(log, "WARNING") == 0);
         device.endFrame();
-    }
-
-    /// t139 (P3-01f M26, M18; review delta-2, delta-3): the CGL store's key differs when the store's format, the viewer
-    /// build (a new build can derive a value differently with the same layout), the macOS version, the macOS build
-    /// (kern.osversion: a beta or security build can bring a new GL driver), the Mac's memory (hw.memsize, which the
-    /// query's mVRAM follows; 48 and 64 GB have the same low 32 bits) or the Metal device's name differs, and only then.
-    /// This Mac's key has kGLStoreFormat, the caller's viewer build, LLOSInfo's version and sysctl's build and memory, and
-    /// the startup check's device name is the device's (BackendChoice::gpuName).
-    API_AVAILABLE(macos(26.0)) void storeKeyTest(MetalDevice& device)
-    {
-        const S32 format = LLGLManager::kGLStoreFormat;
-        const std::string viewer = "Viewer Lab Test 7.2.3.1 2B5E7C1A-0000-4000-8000-000000000139";
-        const U64 gb48 = 48ULL << 30;
-        const LLSD key = LLGLManager::storeKey(format, viewer, "26.6.2", "25G83", gb48, "Apple M4 Max");
-        tut::ensure("the same facts: the same key",
-                    llsd_equals(key, LLGLManager::storeKey(format, viewer, "26.6.2", "25G83", gb48, "Apple M4 Max")));
-        const std::pair<const char*, LLSD> others[] = {
-            { "another format", LLGLManager::storeKey(format + 1, viewer, "26.6.2", "25G83", gb48, "Apple M4 Max") },
-            { "another viewer build",
-              LLGLManager::storeKey(format, "Viewer Lab Test 7.2.3.1 2B5E7C1A-0000-4000-8000-000000000140", "26.6.2", "25G83",
-                                    gb48, "Apple M4 Max") },
-            { "another viewer version",
-              LLGLManager::storeKey(format, "Viewer Lab Test 7.2.4.1 2B5E7C1A-0000-4000-8000-000000000139", "26.6.2", "25G83",
-                                    gb48, "Apple M4 Max") },
-            { "another macOS version", LLGLManager::storeKey(format, viewer, "26.6.3", "25G83", gb48, "Apple M4 Max") },
-            { "another macOS build", LLGLManager::storeKey(format, viewer, "26.6.2", "25G84", gb48, "Apple M4 Max") },
-            { "another memory size", LLGLManager::storeKey(format, viewer, "26.6.2", "25G83", 64ULL << 30, "Apple M4 Max") },
-            { "another device", LLGLManager::storeKey(format, viewer, "26.6.2", "25G83", gb48, "Apple M4 Pro") },
-        };
-        for (const auto& [name, other] : others)
-        {
-            tut::ensure(std::string(name) + ": another key", !llsd_equals(key, other));
-        }
-        const LLSD through = throughXML(key);
-        tut::ensure("the key through LLSD XML, as the store holds it: the same key", llsd_equals(key, through));
-
-        char   text[256] = {};
-        size_t size = sizeof(text) - 1;
-        tut::ensure("kern.osversion", sysctlbyname("kern.osversion", text, &size, nullptr, 0) == 0);
-        const std::string build = text;
-        tut::ensure("this Mac has a build string", !build.empty());
-        U64 memory = 0;
-        size = sizeof(memory);
-        tut::ensure("hw.memsize", sysctlbyname("hw.memsize", &memory, &size, nullptr, 0) == 0);
-        tut::ensure("this Mac has a memory size", memory > 0);
-        const BackendChoice choice = chooseBackend(BackendType::Metal);
-        ensureEqual("the startup check's device name", choice.gpuName, device.capabilities().renderer);
-        tut::ensure("a device name", !choice.gpuName.empty());
-        const LLSD mine = LLGLManager::storeKey(viewer, choice.gpuName);
-        tut::ensure("this Mac's key",
-                    llsd_equals(mine, LLGLManager::storeKey(format, viewer, LLOSInfo::instance().getOSVersionString(), build,
-                                                              memory, choice.gpuName)));
-        LL_INFOS("RHI") << "t139: this Mac's CGL store key " << mine << LL_ENDL;
     }
 
     /// t138 (P3-01f M21 a): LLTexUnit::bind(target, true) on a Metal target with a depth, whose GL name is 0, gives true and
@@ -10768,7 +10492,7 @@ void main()
     Ref<Device> deviceOnLayer(CAMetalLayer* layer, U32 width, U32 height)
     {
         DeviceCreateInfo info;
-        info.backend = chooseBackend(BackendType::Metal);
+        info.backend = chooseBackend();
         info.window.window = (__bridge void*)layer;
         info.width = width;
         info.height = height;
@@ -10885,7 +10609,7 @@ void main()
             CaptureLog log(LLError::LEVEL_WARN);
             CALayer* plain = [CALayer layer];
             DeviceCreateInfo info;
-            info.backend = chooseBackend(BackendType::Metal);
+            info.backend = chooseBackend();
             info.window.window = (__bridge void*)plain;
             info.width = 16;
             info.height = 8;
@@ -11559,7 +11283,7 @@ void main() { frag_color = vertex_color * texture(slot, vec4(vary_texcoord0 * 2.
 
     /// t140 (P3-01f M17; the design's t130, whose number S3's surface test has): Capabilities on Metal equals P0-05's
     /// list (tasks/P0-05.md:740-753) field by field. maxSamples is the largest of 8, 4 and 2 the device takes, capped at
-    /// GL's mMaxSamples after the CGL query, else at 4; devices of their own show both caps.
+    /// 4.
     API_AVAILABLE(macos(26.0)) void capabilitiesTest(MetalDevice& device)
     {
         const Capabilities& caps = device.capabilities();
@@ -11578,8 +11302,7 @@ void main() { frag_color = vertex_color * texture(slot, vec4(vary_texcoord0 * 2.
                 break;
             }
         }
-        const S32 queried = gGLManager.mMaxSamples;
-        ensureEqual("maxSamples", caps.maxSamples, std::min(metalSamples, queried > 0 ? U32(queried) : 4u));
+        ensureEqual("maxSamples", caps.maxSamples, std::min(metalSamples, 4u));
         ensureEqual("maxSamplersPerStage", caps.maxSamplersPerStage, 16u);
         ensureEqual("maxTexturesPerStage", caps.maxTexturesPerStage, 16u);
         // [Viewer Lab] P3-UX2 (the 16-sampler fix): this device's 16 samplers judge the feature table's texture-unit
@@ -11633,24 +11356,6 @@ void main() { frag_color = vertex_color * texture(slot, vec4(vary_texcoord0 * 2.
                     std::string([[[NSProcessInfo processInfo] operatingSystemVersionString] UTF8String]));
         tut::ensure("driverVersion is set", !caps.driverVersion.empty());
 
-        // The cap: GL's count after the query (2 below the device's, 8 at or above it), else 4.
-        struct RestoreSamples
-        {
-            S32 samples = gGLManager.mMaxSamples;
-            ~RestoreSamples() { gGLManager.mMaxSamples = samples; }
-        } restore;
-        const auto samplesWithGL = [](S32 gl)
-        {
-            gGLManager.mMaxSamples = gl;
-            DeviceCreateInfo info;
-            info.backend = chooseBackend(BackendType::Metal);
-            Ref<Device> other = Device::create(info);
-            tut::ensure("a device of its own", other.notNull());
-            return other->capabilities().maxSamples;
-        };
-        ensureEqual("GL's 2 after the query", samplesWithGL(2), 2u);
-        ensureEqual("GL's 8 after the query", samplesWithGL(8), metalSamples);
-        ensureEqual("no query: 4", samplesWithGL(0), std::min(metalSamples, 4u));
         LL_INFOS("RHI") << "t140: the device takes up to " << metalSamples << " samples; maxSamples " << caps.maxSamples
                         << ", vramMB " << caps.vramMB << ", driverVersion '" << caps.driverVersion << "'" << LL_ENDL;
     }
@@ -12212,19 +11917,19 @@ void main() { frag_color = vertex_color * texture(slot, vec4(vary_texcoord0 * 2.
     {
         MetalDevice* device = nullptr;
         const bool coreProfile = LLRender::sGLCoreProfile; // <Luminous/> as MetalViewerRun
+        const LLGLManager glManager = gGLManager; // as MetalViewerRun
 
         MetalViewerSurfaceRun(CAMetalLayer* layer, U32 width, U32 height)
         {
             LLRender::sGLCoreProfile = true;
-            setViewerBackend(BackendType::Metal);
             DeviceCreateInfo info;
-            info.backend = chooseBackend(BackendType::Metal);
+            info.backend = chooseBackend();
             info.window.window = (__bridge void*)layer;
             info.width = width;
             info.height = height;
             device = static_cast<MetalDevice*>(createViewerDevice(info));
             tut::ensure("the viewer's Metal device on the layer", device != nullptr && device->surface() != nullptr);
-            gGLManager.initForDevice(device->capabilities());
+            gGLManager.initFromDevice(device->capabilities());
             gGL.init(false);
             LLVertexBuffer::initClass(nullptr);
         }
@@ -12234,8 +11939,7 @@ void main() { frag_color = vertex_color * texture(slot, vec4(vary_texcoord0 * 2.
             LLVertexBuffer::cleanupClass();
             gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
             releaseViewerDevice();
-            setViewerBackend(BackendType::GL);
-            gGLManager.mInited = false;
+            gGLManager = glManager;
             LLRender::sGLCoreProfile = coreProfile;
         }
     };
@@ -18787,8 +18491,8 @@ kernel void t_decode(texture2d<float, access::sample> src [[texture(0)]],
         if (@available(macOS 26.0, *))
         {
             using namespace LL::RHI;
-            const BackendChoice choice = chooseBackend(BackendType::Metal);
-            if (choice.type != BackendType::Metal)
+            const BackendChoice choice = chooseBackend();
+            if (!choice.reason.empty())
             {
                 LL_INFOS("RHI") << "No Metal device on this Mac: " << choice.reason << LL_ENDL;
                 return false;
@@ -18937,11 +18641,9 @@ kernel void t_decode(texture2d<float, access::sample> src [[texture(0)]],
             case 132: drawableFlipTest(); break;
             case 133: surfaceResizeTest(); break;
             case 134: zeroSizeTargetTest(); break;
-            case 135: storeRoundTripTest(); break;
             case 136: scaleDownTest(); break;
             case 137: dontCareAlphaTest(device); break;
             case 138: bindDepthTest(); break;
-            case 139: storeKeyTest(device); break;
             case 140: capabilitiesTest(device); break;
             case 141: lazyScissorTest(device); break;
             case 142: getGLStringTest(); break;

@@ -48,15 +48,8 @@
 
 using namespace LL::RHI;
 
-// The device the next Device::create() for GL gives, which a test sets; null when none is set.
-static Ref<Device> sNextGLDevice;
-
-// The GL backend is tested on its own (llrhigl_test.cpp); Device::create() reaches it here only
-// through this stub.
-Ref<Device> LL::RHI::createGLDevice(const DeviceCreateInfo&)
-{
-    return std::exchange(sNextGLDevice, nullptr);
-}
+// The device the next Device::create() gives, which a test sets; null when none is set.
+static Ref<Device> sNextDevice;
 
 #if LL_RHI_METAL
 // What the Mac offers in the next metalBackend(), which a test sets, and how often it was asked.
@@ -64,12 +57,13 @@ static MetalSupport sMetalSupport;
 static int sMetalBackendCalls = 0;
 
 // The real entry point is in llrhimetaldevice-objc.mm and runs in INTEGRATION_TEST_llrhimetal;
-// llrhi.cpp reaches it here only through this stub.
-Ref<Device> LL::RHI::metalBackend(MetalSupport& support, const DeviceCreateInfo*)
+// llrhi.cpp reaches it here only through this stub, which gives sNextDevice to a creation (info) and nothing to the
+// startup check.
+Ref<Device> LL::RHI::metalBackend(MetalSupport& support, const DeviceCreateInfo* info)
 {
     ++sMetalBackendCalls;
     support = sMetalSupport;
-    return nullptr;
+    return info ? std::exchange(sNextDevice, nullptr) : nullptr;
 }
 #endif
 
@@ -523,7 +517,7 @@ namespace
             mLifecycle.releaseAll();
         }
 
-        BackendType backend() const override { return BackendType::GL; }
+        BackendType backend() const override { return BackendType::Metal; }
         const Capabilities& capabilities() const override { return mCaps; }
 
         Ref<Buffer> createBuffer(const BufferDesc& desc, std::span<const std::byte> initial,
@@ -745,8 +739,7 @@ namespace
         ~ViewerDeviceGuard()
         {
             releaseViewerDevice();
-            setViewerBackend(BackendType::GL);
-            sNextGLDevice = nullptr;
+            sNextDevice = nullptr;
         }
     };
 }
@@ -1755,8 +1748,10 @@ namespace tut
 
     // The viewer's device (P2-10) ----------------------------------------------------------------
     // The tests hold the device only as the pointer createViewerDevice() gives, so the accessor's
-    // reference is the only one.
+    // reference is the only one. createViewerDevice() gives sNextDevice only through the metalBackend
+    // stub above, so these tests are built only with Metal.
 
+#if LL_RHI_METAL
     template<> template<>
     void object::test<37>()
     {
@@ -1765,11 +1760,11 @@ namespace tut
         NativeCounter native;
         ViewerDeviceGuard guard;
         ensure("no device at first", viewerDevice() == nullptr);
-        ensure("GL is the backend", viewerBackend() == BackendType::GL);
+        ensure("Metal is the backend", viewerBackend() == BackendType::Metal);
         ensure("a failed creation gives null", createViewerDevice(DeviceCreateInfo()) == nullptr);
         ensure("and keeps nothing", viewerDevice() == nullptr);
 
-        sNextGLDevice = new TestDevice(gpu, native);
+        sNextDevice = new TestDevice(gpu, native);
         Device* device = createViewerDevice(DeviceCreateInfo());
         ensure("created", device != nullptr);
         ensure("the accessor gives it", viewerDevice() == device);
@@ -1813,7 +1808,7 @@ namespace tut
         Device* device = nullptr;
         {
             ViewerFrame without; // no device: nothing begins
-            sNextGLDevice = new TestDevice(gpu, native);
+            sNextDevice = new TestDevice(gpu, native);
             device = createViewerDevice(DeviceCreateInfo());
             ensure("created", device != nullptr);
         }
@@ -1833,7 +1828,7 @@ namespace tut
         TestGpu gpu;
         NativeCounter native;
         ViewerDeviceGuard guard;
-        sNextGLDevice = new TestDevice(gpu, native);
+        sNextDevice = new TestDevice(gpu, native);
         TestDevice* device = static_cast<TestDevice*>(createViewerDevice(DeviceCreateInfo()));
         ensure("created", device != nullptr);
         {
@@ -1857,12 +1852,12 @@ namespace tut
     template<> template<>
     void object::test<40>()
     {
-        set_test_name("a frame ends only on its own device, and the backend changes only without a device");
+        set_test_name("a frame ends only on its own device");
         TestGpu gpu;
         NativeCounter native;
         ViewerDeviceGuard guard;
         CaptureLog log(LLError::LEVEL_WARN);
-        sNextGLDevice = new TestDevice(gpu, native);
+        sNextDevice = new TestDevice(gpu, native);
         Device* first = createViewerDevice(DeviceCreateInfo());
         ensure("first device", first != nullptr);
         const U64 firstId = first->id();
@@ -1870,27 +1865,14 @@ namespace tut
         {
             ViewerFrame frame;
             releaseViewerDevice(); // the first device is gone from here on
-            sNextGLDevice = new TestDevice(gpu, native);
+            sNextDevice = new TestDevice(gpu, native);
             second = createViewerDevice(DeviceCreateInfo());
             ensure("second device", second != nullptr && second->id() != firstId);
         }
         ensure_equals("the frame did not end on the new device", second->frameNumber(), U64(1));
         releaseViewerDevice();
-
-        setViewerBackend(BackendType::Metal);
-        ensure("Metal", viewerBackend() == BackendType::Metal);
-        ensure("a GL device is refused while the backend is Metal", createViewerDevice(DeviceCreateInfo()) == nullptr);
-        log.messageWith("asked for GL, but the viewer's backend is Metal");
-        ensure("and nothing kept", viewerDevice() == nullptr);
-        setViewerBackend(BackendType::GL);
-        ensure("GL again", viewerBackend() == BackendType::GL);
-
-        sNextGLDevice = new TestDevice(gpu, native);
-        ensure("a device", createViewerDevice(DeviceCreateInfo()) != nullptr);
-        setViewerBackend(BackendType::Metal);
-        log.messageWith("cannot change while its render device exists");
-        ensure("still GL", viewerBackend() == BackendType::GL);
     }
+#endif // LL_RHI_METAL
 
     template<> template<>
     void object::test<41>()
@@ -2060,7 +2042,7 @@ namespace tut
                       "all facts give Metal with the device's name, and GL asked for gives GL");
         PlatformFacts all;
         all.built = all.arm64 = all.metalDevice = all.macOS26 = all.metal4 = all.apple7 = true;
-        all.gpuName = "Test GPU"; // P3-01f, M18: the CGL store's key
+        all.gpuName = "Test GPU"; // P3-01f, M18: the Metal shader cache's key
 
         struct Refusal
         {
@@ -2087,45 +2069,30 @@ namespace tut
             PlatformFacts facts = all;
             refusal.change(facts);
             CaptureLog log(LLError::LEVEL_WARN);
-            const BackendChoice choice = chooseBackend(BackendType::Metal, facts);
-            ensure(name + ": GL", choice.type == BackendType::GL);
+            const BackendChoice choice = chooseBackend(facts);
             ensure_equals(name + ": the reason", choice.reason, std::string(refusal.reason));
-            ensure(name + ": no device name on GL", choice.gpuName.empty());
+            ensure(name + ": no device name", choice.gpuName.empty());
             ensure_equals(name + ": one WARN", occurrences(log, "WARNING"), size_t(1));
             ensure_equals(name + ": tagged RHI", occurrences(log, "WARNING #RHI#"), size_t(1));
-            log.messageWith(std::string("Render backend: GL, because ") + refusal.reason);
+            log.messageWith(std::string("Render backend: none, because ") + refusal.reason);
         }
 
         {
             CaptureLog log(LLError::LEVEL_INFO);
-            const BackendChoice choice = chooseBackend(BackendType::Metal, all);
-            ensure("all facts: Metal", choice.type == BackendType::Metal);
-            ensure("all facts: no reason", choice.reason.empty());
+            const BackendChoice choice = chooseBackend(all);
+            ensure("all facts: Metal (no reason)", choice.reason.empty());
             ensure_equals("all facts: the device's name", choice.gpuName, std::string("Test GPU"));
             ensure_equals("all facts: no WARN", occurrences(log, "WARNING"), size_t(0));
             log.messageWith("Render backend: Metal");
-        }
-        const PlatformFacts none;
-        const PlatformFacts* const asked[] = { &all, &none };
-        for (const PlatformFacts* facts : asked)
-        {
-            CaptureLog log(LLError::LEVEL_INFO);
-            const BackendChoice choice = chooseBackend(BackendType::GL, *facts);
-            ensure("GL asked for: GL", choice.type == BackendType::GL);
-            ensure("GL asked for: no reason", choice.reason.empty());
-            ensure("GL asked for: no device name", choice.gpuName.empty());
-            ensure_equals("GL asked for: no WARN", occurrences(log, "WARNING"), size_t(0));
-            log.messageWith("Render backend: GL (Metal not asked for)");
         }
     }
 
     template<> template<>
     void object::test<45>()
     {
-        set_test_name("chooseBackend gathers the facts only for Metal, and Device::create refuses a hand-made "
-                      "Metal choice with one WARN");
+        set_test_name("chooseBackend asks the backend once, and Device::create refuses a hand-made Metal choice with one "
+                      "WARN");
         DeviceCreateInfo info;
-        info.backend.type = BackendType::Metal;
 #if LL_RHI_METAL
         sMetalSupport = MetalSupport();
         sMetalSupport.macOS26 = sMetalSupport.device = sMetalSupport.metal4 = true;
@@ -2133,21 +2100,17 @@ namespace tut
         {
             CaptureLog log(LLError::LEVEL_WARN);
             const int calls = sMetalBackendCalls;
-            const BackendChoice choice = chooseBackend(BackendType::Metal);
-            ensure_equals("Metal asked for: the backend is asked once", sMetalBackendCalls, calls + 1);
-            ensure("no Apple7: GL", choice.type == BackendType::GL);
+            const BackendChoice choice = chooseBackend();
+            ensure_equals("the backend is asked once", sMetalBackendCalls, calls + 1);
             ensure_equals("no Apple7: the reason", choice.reason, std::string("the GPU lacks MTLGPUFamilyApple7"));
             ensure_equals("no Apple7: one WARN", occurrences(log, "WARNING #RHI#"), size_t(1));
             ensure("no Apple7: no device name", choice.gpuName.empty());
         }
         sMetalSupport.apple7 = true;
         {
-            const BackendChoice choice = chooseBackend(BackendType::Metal);
-            ensure("full support: Metal", choice.type == BackendType::Metal && choice.reason.empty());
+            const BackendChoice choice = chooseBackend();
+            ensure("full support: Metal (no reason)", choice.reason.empty());
             ensure_equals("full support: the asked device's name (P3-01f, M18)", choice.gpuName, std::string("Stub GPU"));
-            const int calls = sMetalBackendCalls;
-            ensure("GL asked for: GL", chooseBackend(BackendType::GL).type == BackendType::GL);
-            ensure_equals("GL asked for: the backend is not asked", sMetalBackendCalls, calls);
         }
         sMetalSupport = MetalSupport();
         {
@@ -2157,8 +2120,8 @@ namespace tut
             log.messageWith("Could not create device 'Metal': macOS is older than 26.0");
         }
 #else
-        const BackendChoice choice = chooseBackend(BackendType::Metal);
-        ensure("no Metal backend: GL", choice.type == BackendType::GL);
+        const BackendChoice choice = chooseBackend();
+        ensure("no Metal backend: refused", !choice.reason.empty());
 #if defined(__arm64__) || defined(__aarch64__)
         ensure_contains("and why", choice.reason, "not built into this viewer");
 #else
@@ -2221,64 +2184,39 @@ namespace tut
     template<> template<>
     void object::test<47>()
     {
-        set_test_name("the normal backend choice (P3-01h): --backend over GraphicsBackend, and a saved Metal whose last "
-                      "session did not end normally gives GL once");
+        set_test_name("the backend request (P3-01h): Metal is the only backend; --backend opengl, an unknown --backend "
+                      "and a saved GraphicsBackend other than Metal are logged and change nothing");
         struct Case
         {
             const char* name;
             const char* saved;
             const char* commandLine;
-            bool marker;
-            bool markerApplies;
-            BackendType type;
-            bool fellBack;
-            bool setMarker;
-            bool clearMarker;
             size_t warnings;
+            size_t infos;
             const char* logged; ///< a text the log must have; nullptr: the log stays empty
         };
         const Case cases[] = {
-            { "default", "OpenGL", "", false, true, BackendType::GL, false, false, false, 0, nullptr },
-            { "saved Metal", "Metal", "", false, true, BackendType::Metal, false, true, false, 0, nullptr },
-            { "saved metal in lower case", "metal", "", false, true, BackendType::Metal, false, true, false, 0, nullptr },
-            { "saved Metal and the marker", "Metal", "", true, true, BackendType::GL, true, false, true, 1,
-              "Render backend: GL, because the last Metal session did not end normally" },
-            { "command-line metal ignores the marker", "Metal", "metal", true, true, BackendType::Metal, false, true,
-              false, 0, nullptr },
-            { "command-line METAL over saved OpenGL", "OpenGL", "METAL", false, true, BackendType::Metal, false, true,
-              false, 0, nullptr },
-            { "command-line opengl over saved Metal", "Metal", "opengl", false, true, BackendType::GL, false, false, false,
-              0, nullptr },
-            { "command-line opengl keeps the marker for the saved Metal", "Metal", "opengl", true, true, BackendType::GL,
-              false, false, false, 0, nullptr },
-            { "a stale marker under saved OpenGL is cleared", "OpenGL", "", true, true, BackendType::GL, false, false,
-              true, 0, "Graphics backend: MetalSessionOpen cleared, since GraphicsBackend is not Metal" },
-            { "unknown saved value", "Vulkan", "", false, true, BackendType::GL, false, false, false, 1,
-              "Graphics backend: GraphicsBackend 'Vulkan' is neither OpenGL nor Metal; GL" },
-            { "empty saved value", "", "", false, true, BackendType::GL, false, false, false, 1,
-              "Graphics backend: GraphicsBackend '' is neither OpenGL nor Metal; GL" },
-            { "unknown command line: the saved Metal decides", "Metal", "vulkan", false, true, BackendType::Metal, false,
-              true, false, 1, "Graphics backend: --backend 'vulkan' is neither metal nor opengl; GraphicsBackend decides" },
-            { "dev mode or second instance: saved Metal and the marker", "Metal", "", true, false, BackendType::Metal,
-              false, false, false, 0, nullptr },
-            { "dev mode or second instance: command-line metal", "OpenGL", "metal", false, false, BackendType::Metal,
-              false, false, false, 0, nullptr },
+            { "saved Metal", "Metal", "", 0, 0, nullptr },
+            { "saved metal in lower case", "metal", "", 0, 0, nullptr },
+            { "command-line metal", "Metal", "metal", 0, 0, nullptr },
+            { "command-line METAL", "Metal", "METAL", 0, 0, nullptr },
+            { "command-line opengl", "Metal", "opengl", 1, 0,
+              "Graphics backend: --backend opengl: this version has no OpenGL; Metal" },
+            { "command-line OpenGL", "Metal", "OpenGL", 1, 0,
+              "Graphics backend: --backend opengl: this version has no OpenGL; Metal" },
+            { "unknown command line", "Metal", "vulkan", 1, 0,
+              "Graphics backend: --backend 'vulkan' is neither metal nor opengl; Metal" },
+            { "saved OpenGL", "OpenGL", "", 0, 1, "Graphics backend: GraphicsBackend 'OpenGL' is not read; Metal" },
+            { "unknown saved value", "Vulkan", "", 0, 1, "Graphics backend: GraphicsBackend 'Vulkan' is not read; Metal" },
+            { "empty saved value", "", "", 0, 1, "Graphics backend: GraphicsBackend '' is not read; Metal" },
         };
         for (const Case& c : cases)
         {
             const std::string name = c.name;
-            BackendRequestFacts facts;
-            facts.saved            = c.saved;
-            facts.commandLine      = c.commandLine;
-            facts.metalSessionOpen = c.marker;
-            facts.markerApplies    = c.markerApplies;
             CaptureLog log(LLError::LEVEL_INFO);
-            const BackendRequest request = resolveBackendRequest(facts);
-            ensure(name + ": the backend", request.type == c.type);
-            ensure_equals(name + ": fellBack", request.fellBack, c.fellBack);
-            ensure_equals(name + ": setMarker", request.setMarker, c.setMarker);
-            ensure_equals(name + ": clearMarker", request.clearMarker, c.clearMarker);
+            logBackendRequest(c.commandLine, c.saved);
             ensure_equals(name + ": WARN lines", occurrences(log, "WARNING #RHI#"), c.warnings);
+            ensure_equals(name + ": INFO lines", occurrences(log, "INFO #RHI#"), c.infos);
             if (c.logged)
             {
                 log.messageWith(c.logged);
@@ -2291,56 +2229,22 @@ namespace tut
             }
         }
 
-        // At a normal quit only a session that set the marker and still runs on Metal clears it. After the in-process
-        // GL fallback the marker stays, so the next start is the case "saved Metal and the marker" above (M-3).
-        ensure("a Metal session clears its marker", clearsMetalSessionAtQuit(true, BackendType::Metal));
-        ensure("a session that fell back to GL keeps it", !clearsMetalSessionAtQuit(true, BackendType::GL));
-        ensure("a session that did not set it leaves it", !clearsMetalSessionAtQuit(false, BackendType::Metal));
-
         // The main window's title names the backend the viewer runs on (P3-UX1). This is the helper alone; that
-        // initWindow calls it after the device, and so after the in-process GL fallback, the login screen runs' log
-        // lines check (level2.py, metal_login_check).
-        ensure_equals("title on Metal", windowTitleWithBackend("Second Life", BackendType::Metal),
+        // initWindow calls it after the device, the login screen runs' log lines check (level2.py, metal_login_check).
+        ensure_equals("title on Metal", windowTitleWithBackend("Second Life"),
                       std::string("Second Life (Metal)"));
-        ensure_equals("title on GL", windowTitleWithBackend("Second Life", BackendType::GL),
-                      std::string("Second Life (OpenGL)"));
         ensure_equals("a debug build's title keeps its tag",
-                      windowTitleWithBackend("Second Life [DEBUG]", BackendType::Metal),
+                      windowTitleWithBackend("Second Life [DEBUG]"),
                       std::string("Second Life [DEBUG] (Metal)"));
 
-        // The Preferences > Graphics switch (IN-6): its entry for the saved value, what it saves from the next start on,
-        // and where it shows.
-        const std::string none;
-        ensure_equals("entry for Metal", graphicsBackendEntry("Metal"), std::string("Metal"));
-        ensure_equals("entry for metal in lower case", graphicsBackendEntry("metal"), std::string("Metal"));
-        ensure_equals("entry for OpenGL", graphicsBackendEntry("OpenGL"), std::string("OpenGL"));
-        ensure_equals("entry for an unknown value", graphicsBackendEntry("Vulkan"), std::string("OpenGL"));
-        ensure_equals("entry for an empty value", graphicsBackendEntry(""), std::string("OpenGL"));
-        ensure_equals("the switch to Metal saves Metal", graphicsBackendToSave("OpenGL", "Metal"), std::string("Metal"));
-        ensure_equals("the switch to OpenGL saves OpenGL", graphicsBackendToSave("Metal", "OpenGL"),
-                      std::string("OpenGL"));
-        ensure_equals("Metal over an unknown value", graphicsBackendToSave("Vulkan", "Metal"), std::string("Metal"));
-        ensure_equals("an unchanged Metal keeps its spelling", graphicsBackendToSave("metal", "Metal"), none);
-        ensure_equals("an unchanged OpenGL saves nothing", graphicsBackendToSave("OpenGL", "OpenGL"), none);
-        ensure_equals("OpenGL over an unknown value saves nothing (it starts GL already)",
-                      graphicsBackendToSave("Vulkan", "OpenGL"), none);
-        ensure_equals("no entry saves nothing", graphicsBackendToSave("Metal", ""), none);
-        for (const char* chosen : { "Metal", "OpenGL" })
-        {
-            BackendRequestFacts facts;
-            facts.saved = graphicsBackendToSave(std::string(chosen) == "Metal" ? "OpenGL" : "Metal", chosen);
-            CaptureLog log(LLError::LEVEL_INFO);
-            ensure(std::string("the next start runs the saved ") + chosen,
-                   resolveBackendRequest(facts).type ==
-                       (std::string(chosen) == "Metal" ? BackendType::Metal : BackendType::GL));
-        }
+        // Where a start can ask for Metal without a device.
 #if LL_RHI_METAL
         const bool built = true;
 #else
         const bool built = false;
 #endif
-        ensure("no switch before macOS 26", !metalSelectable(15) && !metalSelectable(25));
-        ensure_equals("the switch on macOS 26 and later where Metal is built", metalSelectable(26), built);
+        ensure("not before macOS 26", !metalSelectable(15) && !metalSelectable(25));
+        ensure_equals("macOS 26 and later where Metal is built", metalSelectable(26), built);
         ensure_equals("macOS 27 as 26", metalSelectable(27), metalSelectable(26));
     }
 
@@ -2360,15 +2264,7 @@ namespace tut
         ensure("Metal's two are on by default", defaults.metalTextures && defaults.metalMedia);
         {
             CaptureLog log(LLError::LEVEL_INFO);
-            const UploadThreads gl = uploadThreads(BackendType::GL, defaults);
-            ensure("GL by default: no load thread", !gl.textures && !gl.media);
-            std::ostringstream caught;
-            log.streamto(caught);
-            ensure_equals("GL logs nothing", caught.str(), std::string());
-        }
-        {
-            CaptureLog log(LLError::LEVEL_INFO);
-            const UploadThreads metal = uploadThreads(BackendType::Metal, defaults);
+            const UploadThreads metal = uploadThreads(defaults);
             ensure_equals("Metal by default: textures on the load thread where Metal is built", metal.textures, built);
             ensure_equals("Metal by default: media on the load thread where Metal is built", metal.media, built);
             if (built)
@@ -2378,8 +2274,8 @@ namespace tut
                                 "RenderGLMultiThreadedMedia 0)");
             }
         }
-        // Every combination of the four, each load on its own: GL follows Linden's setting alone; Metal is on when
-        // Linden's or its own is (a hand-set RenderGLMultiThreaded* 1 holds on both, Metal's 0 turns Metal's off).
+        // Every combination of the four, each load on its own: Metal is on when Linden's or its own is (a hand-set
+        // RenderGLMultiThreaded* 1 holds, Metal's 0 turns Metal's off).
         for (U32 bits = 0; bits < 16; ++bits)
         {
             UploadThreadSettings settings;
@@ -2389,10 +2285,7 @@ namespace tut
             settings.metalMedia       = (bits & 8) != 0;
             const std::string name = "settings " + std::to_string(bits);
             CaptureLog log(LLError::LEVEL_INFO);
-            const UploadThreads gl = uploadThreads(BackendType::GL, settings);
-            ensure_equals(name + ": GL's textures are Linden's", gl.textures, settings.renderGLTextures);
-            ensure_equals(name + ": GL's media are Linden's", gl.media, settings.renderGLMedia);
-            const UploadThreads metal = uploadThreads(BackendType::Metal, settings);
+            const UploadThreads metal = uploadThreads(settings);
             ensure_equals(name + ": Metal's textures", metal.textures,
                           settings.renderGLTextures || (built && settings.metalTextures));
             ensure_equals(name + ": Metal's media", metal.media,
@@ -2409,7 +2302,7 @@ namespace tut
             off.metalTextures = false;
             off.metalMedia    = false;
             CaptureLog log(LLError::LEVEL_INFO);
-            const UploadThreads metal = uploadThreads(BackendType::Metal, off);
+            const UploadThreads metal = uploadThreads(off);
             ensure("Metal with its switches off: no load thread", !metal.textures && !metal.media);
             if (built)
             {
@@ -5249,13 +5142,6 @@ namespace tut
         wide.maxSamplersPerStage = 32;
         ensure("32 samplers and a GL of 32: no caps", hardwareSettingCaps(wide, 32, table).empty());
         ensure_equals("32 samplers and a GL of 16: GL's units decide", hardwareSettingCaps(wide, 16, table).size(), size_t(1));
-        Capabilities gl = testCapabilities();
-        ensure("testCapabilities is GL", gl.backend == BackendType::GL);
-        ensure_equals("GL: its own units", featureTableTextureUnits(gl, 32), 32);
-        ensure("GL at 16 units: no caps", hardwareSettingCaps(gl, 16, table).empty());
-        ensure("GL at 8 units: no caps", hardwareSettingCaps(gl, 8, table).empty());
-        ensure_equals("GL: detail 0 unchanged", cappedSetting(hardwareSettingCaps(gl, 16, table), "RenderTerrainPBRDetail", 0.f),
-                      0.f);
     }
     // [Viewer Lab] P3-UX2 end
 

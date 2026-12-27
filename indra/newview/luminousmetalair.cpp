@@ -155,11 +155,6 @@ namespace LuminousMetal
         // login, so the compilation runs in the background of the world's first frames.
         bool poll()
         {
-            if (!metal())
-            {
-                sPolling = false;
-                return true;
-            }
             Device* device = viewerDevice();
             if (!device || LLStartUp::getStartupState() < STATE_STARTED)
             {
@@ -495,14 +490,13 @@ namespace LuminousMetal
             // Settled, shafts otherwise gathered at full size go into a sum of the frame's size.
             const bool full_in_sum = settled && shafts && params.shaftsHalf == 0;
 
-            // The shafts' mask: half of the frame, as the reference's (sShaftMask, from the live view's own size).
+            // The shafts' mask: half of the frame.
             const U32 mask_width = std::max(width / 2, 1U);
             const U32 mask_height = std::max(height / 2, 1U);
             // The half-size sum: with the volumetric light in it, the size its live budget allows
-            // (LuminousPhotoMode::volumetricLiveSize, as the reference's sVolumetric), the shafts and the beams
-            // drawn into it at that size too (on OpenGL they keep their own: the mask's and sBeams'); with only the
-            // beams, half of the full window, which they are only above half the window's size (fillAirParams), as
-            // the reference's sBeams; else the shafts' gather alone, at the mask's size.
+            // (LuminousPhotoMode::volumetricLiveSize), the shafts and the beams drawn into it at that size too; with
+            // only the beams, half of the full window, which they are only above half the window's size
+            // (fillAirParams); else the shafts' gather alone, at the mask's size.
             const F32 live_scale = std::max(params.liveScale, 0.01f);
             U32 vol_width = 0;
             U32 vol_height = 0;
@@ -687,10 +681,7 @@ namespace LuminousMetal
         table.fn[size_t(Pass::SunShafts)] = drawnWithMask;
         table.fn[size_t(Pass::VolumetricLight)] = drawFromVolumetricLight;
         table.fn[size_t(Pass::ProjectorBeams)] = drawFromProjectorBeams;
-        if (metal())
-        {
-            startPolling();
-        }
+        startPolling();
     }
 
     void releaseAirLightTargets()

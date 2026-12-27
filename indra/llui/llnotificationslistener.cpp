@@ -148,10 +148,12 @@ void LLNotificationsListener::listChannelNotifications(const LLSD& params) const
     if (channel)
     {
         LLSD notifications(LLSD::emptyArray());
-        std::function<void(LLNotificationPtr)> func = [notifications](LLNotificationPtr ni) mutable
+        // <Luminous> by reference: a copy captured by value was filled and thrown away, so the list was always empty
+        std::function<void(LLNotificationPtr)> func = [&notifications](LLNotificationPtr ni)
             {
                 notifications.append(asLLSD(ni));
             };
+        // </Luminous>
         channel->forEachNotification(func);
         response["notifications"] = notifications;
     }

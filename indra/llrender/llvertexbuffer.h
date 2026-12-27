@@ -256,13 +256,9 @@ public:
 
     static void unbind(); //unbind any bound vertex buffer
 
-    // [Viewer Lab] Buffer names from the same pool, and deleted with the same delay, as the
-    // vertex buffers' own, for the render interface's GL backend (llrhigl.cpp).
-    static U32 genGLBuffer();
-    static void deleteGLBuffers(S32 count, U32* buffers);
     // [Viewer Lab] The GL storage of LLVertexBuffer's buffers, from the VBO pool initClass picked,
-    // with its GL calls, memory accounting and deletion delays, for the render interface's GL
-    // backend (llrhigl.cpp). Main thread.
+    // with its GL calls, memory accounting and deletion delays. Main thread. Without a GL backend
+    // there is no pool: allocateGLStorage gives false, the other two do nothing.
     static bool allocateGLStorage(U32 target, U32 size, U32& name);
     static void updateGLStorage(U32 target, U32 size, U32& name, U32 offset, const U8* data, U32 bytes);
     static void freeGLStorage(U32 target, U32 size, U32 name);
@@ -346,7 +342,7 @@ public:
     // LLVertexBuffer's GL backend functions make the GL calls themselves.
     static bool makesOwnGLDraws();
     // [Viewer Lab] That scope. It puts the previous value back, as LLRenderTarget's does, so it nests; main thread only
-    // (a static, not thread_local). A GL backend switch, part of its contract with llrender (llrhigl.cpp).
+    // (a static, not thread_local). Nothing reads it without a GL backend.
     struct OwnGLDraws
     {
         OwnGLDraws();

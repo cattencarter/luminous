@@ -6015,7 +6015,7 @@
     <key>GraphicsBackend</key>
     <map>
       <key>Comment</key>
-      <string>[Viewer Lab] The graphics backend, Metal or OpenGL; Metal by default. Read once at startup, so a change takes effect at the next start; --backend overrides it for one start. Metal needs Apple Silicon and macOS 26: elsewhere the viewer starts on OpenGL without saving it here, so a later Mac that can run Metal starts on Metal. After a Metal session that did not end normally the viewer starts on OpenGL and saves OpenGL here.</string>
+      <string>[Viewer Lab] Not read: the viewer draws with Metal only. Kept so that a settings file that names a backend loads without a warning; a value other than Metal is logged once at startup.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -6026,7 +6026,7 @@
     <key>GraphicsBackendThisStart</key>
     <map>
       <key>Comment</key>
-      <string>[Viewer Lab] The graphics backend for this start only, from --backend metal or --backend opengl; empty: GraphicsBackend decides. Never saved.</string>
+      <string>[Viewer Lab] What --backend asked for this start, logged only: the viewer draws with Metal whatever it says (opengl or an unknown value gives a warning). Never saved.</string>
       <key>Persist</key>
       <integer>0</integer>
       <key>HideFromEditor</key>
@@ -8436,7 +8436,7 @@
   <key>MetalMultiThreadedMedia</key>
   <map>
     <key>Comment</key>
-    <string>[Viewer Lab] Metal only: media texture updates on the load thread (LLImageGLThread, through the Metal backend's upload context). On by default; read once at startup and used only when the backend is Metal. RenderGLMultiThreadedMedia on also turns it on, on either backend; GL and the feature table never read this setting.</string>
+    <string>[Viewer Lab] Metal only: media texture updates on the load thread (LLImageGLThread, through the Metal backend's upload context). On by default; read once at startup. RenderGLMultiThreadedMedia on also turns it on; the feature table never reads this setting.</string>
     <key>Persist</key>
     <integer>1</integer>
     <key>Type</key>
@@ -8447,7 +8447,7 @@
   <key>MetalMultiThreadedTextures</key>
   <map>
     <key>Comment</key>
-    <string>[Viewer Lab] Metal only: fetched textures are made on the load thread (LLImageGLThread, through the Metal backend's upload context). On by default; read once at startup and used only when the backend is Metal. RenderGLMultiThreadedTextures on also turns it on, on either backend; GL and the feature table never read this setting.</string>
+    <string>[Viewer Lab] Metal only: fetched textures are made on the load thread (LLImageGLThread, through the Metal backend's upload context). On by default; read once at startup. RenderGLMultiThreadedTextures on also turns it on; the feature table never reads this setting.</string>
     <key>Persist</key>
     <integer>1</integer>
     <key>Type</key>
@@ -8455,10 +8455,10 @@
     <key>Value</key>
     <integer>1</integer>
   </map>
-  <key>MetalSessionOpen</key>
+  <key>MetalStartOpen</key>
   <map>
     <key>Comment</key>
-    <string>[Viewer Lab] Set while a session runs on Metal and cleared when it ends normally: a start that finds it set with GraphicsBackend Metal starts on OpenGL, sets GraphicsBackend to OpenGL and says so once.</string>
+    <string>[Viewer Lab] Set when a start is about to make its Metal device and cleared once the GPU has finished that start's first frame, or at a normal quit before that (in the settings file alone after a settings restore or import): a start that finds it set is a safe start, which saves the graphics settings as the preset "Before safe start", lowers the graphics to level 0 and says so once. A session that ends for any reason after its first frame leaves it cleared. Not read or written by a second instance, the Metal UI development mode or a golden run; not part of a settings backup.</string>
     <key>Persist</key>
     <integer>1</integer>
     <key>HideFromEditor</key>
@@ -8466,6 +8466,53 @@
     <key>Type</key>
     <string>Boolean</string>
     <key>Value</key>
+    <integer>0</integer>
+    <key>Backup</key>
+    <integer>0</integer>
+  </map>
+  <key>MetalFailed</key>
+  <map>
+    <key>Comment</key>
+    <string>[Viewer Lab] Set when Metal fails in a session and the viewer closes for it: the Metal device failed after the window, the graphics processor stopped responding (also when a quit finds the device lost), or Metal's shaders failed. It is written into the settings file alone; the other settings are not saved for it. The next start reads and clears it and is a safe start, as after MetalStartOpen. A crash in Metal's own code leaves the file Luminous.metal_crash_marker in the logs folder instead, with the same effect. Not read or written by a second instance, the Metal UI development mode or a golden run; not part of a settings backup.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>HideFromEditor</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>Boolean</string>
+    <key>Value</key>
+    <integer>0</integer>
+    <key>Backup</key>
+    <integer>0</integer>
+  </map>
+  <key>MetalSafeStartOpen</key>
+  <map>
+    <key>Comment</key>
+    <string>[Viewer Lab] Set when a safe start begins and cleared with MetalStartOpen, once the GPU has finished that start's first frame or at a normal quit before that. A start that finds both set says that the last two starts did not finish, clears this one, so the next start is a safe start again, and closes. Not read or written by a second instance, the Metal UI development mode or a golden run; not part of a settings backup.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>HideFromEditor</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>Boolean</string>
+    <key>Value</key>
+    <integer>0</integer>
+    <key>Backup</key>
+    <integer>0</integer>
+  </map>
+  <key>MetalSafeStartApplied</key>
+  <map>
+    <key>Comment</key>
+    <string>[Viewer Lab] Set when a safe start lowers the graphics; a later start that finds it set while RenderQualityPerformance is no longer 0 (a preset loaded or another graphics level chosen) clears it. While it is set and RenderQualityPerformance is 0, the graphics settings are taken to be a safe start's, and a further safe start keeps the preset "Before safe start" as it is. Not read or written by a second instance, the Metal UI development mode or a golden run; not part of a settings backup.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>HideFromEditor</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>Boolean</string>
+    <key>Value</key>
+    <integer>0</integer>
+    <key>Backup</key>
     <integer>0</integer>
   </map>
   <key>FSMeshLowestLodSuffix</key>
@@ -10897,7 +10944,7 @@ Change of this parameter will affect the layout of buttons in notification toast
     <key>RenderAppleUseMultGL</key>
     <map>
       <key>Comment</key>
-      <string>Whether we want to use multi-threaded OpenGL on Apple hardware (requires restart of SL).</string>
+      <string>Apple's multi-threaded OpenGL engine. Not read: on macOS the viewer draws with Metal and has no OpenGL context.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -11613,7 +11660,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>RenderMetalUIDev</key>
   <map>
     <key>Comment</key>
-    <string>[Viewer Lab] Metal UI development mode from --metal-ui-dev (a test flag): the world off, settings saved to their own file, no benchmark; the backend comes from --backend or GraphicsBackend as in a normal start, and MetalSessionOpen is neither read nor written. Read once at startup; development and test only.</string>
+    <string>[Viewer Lab] Metal UI development mode from --metal-ui-dev (a test flag): the world off, settings saved to their own file, no benchmark; the viewer draws with Metal as in a normal start, and MetalStartOpen, MetalFailed and the safe start's settings are neither read nor written. Read once at startup; development and test only.</string>
     <key>Persist</key>
     <integer>0</integer>
     <key>HideFromEditor</key>
@@ -11626,7 +11673,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>RenderMetalUIDevInjectRefusal</key>
   <map>
     <key>Comment</key>
-    <string>[Viewer Lab] Test only: in the Metal UI development mode, 1 refuses Metal at the startup check, 2 fails the Metal device after the window, so the viewer falls back to GL with the world still off, and 3 crashes the viewer on Metal right after RenderInitError is saved (a SIGSEGV, as a driver crash would). 0 for normal runs.</string>
+    <string>[Viewer Lab] Test only: in the Metal UI development mode, 1 refuses Metal at the startup check and 2 fails the Metal device after the window; either way the viewer closes as it does for a real failure, with the dialog only logged. 3 crashes the viewer on Metal right after RenderInitError is saved (a SIGSEGV, as a driver crash would). 0 for normal runs.</string>
     <key>Persist</key>
     <integer>0</integer>
     <key>HideFromEditor</key>
@@ -14781,6 +14828,8 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <integer>0</integer>
   </map>
+  <!-- <Lumen> Local control endpoint. Off by default: this is a listening
+       socket inside the program holding the user's credentials. -->
   <key>LumenUseStockLoginPage</key>
     <map>
       <key>Comment</key>
@@ -15898,13 +15947,24 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMemoryStepDown</key>
     <map>
       <key>Comment</key>
-      <string>When the scene leaves no room for a render at the window's size, textures on screen load with a little less detail too, and after 20 seconds objects are drawn with half the object detail, until there is room again. macOS compresses and swaps memory rather than saying it is short, so Second Life on its own would not notice.</string>
+      <string>When the scene leaves no room for a render at the window's size, textures on screen load with a little less detail too, until there is room again. macOS compresses and swaps memory rather than saying it is short, so Second Life on its own would not notice.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
       <string>Boolean</string>
       <key>Value</key>
       <integer>1</integer>
+  </map>
+  <key>LuminousMemoryStepDownObjects</key>
+    <map>
+      <key>Comment</key>
+      <string>With LuminousMemoryStepDown: when the scene has left no room for 20 seconds, objects are also drawn with half the object detail (not below 1), which saves memory in a crowd but makes objects lose their shape. The detail comes back only after a minute with 3 GB to spare, which a Mac that stays near its limit may never have in a session. Off as Luminous ships.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
   </map>
   <key>LuminousSnapshotOpen</key>
     <map>
@@ -15931,7 +15991,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalPhotoModeDev</key>
     <map>
       <key>Comment</key>
-      <string>Developer switch, Metal only, not in the interface: photo mode runs on the Metal renderer. Off, Metal draws as Second Life does. No effect on OpenGL.</string>
+      <string>Developer switch, Metal only, not in the interface: photo mode runs on the Metal renderer. Off, Metal draws as Second Life does.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -15942,7 +16002,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalSunShafts</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the sun shafts (native passes only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the sun shafts (native passes only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -15953,7 +16013,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalVolumetricLight</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the volumetric light (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the volumetric light (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -15964,7 +16024,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalProjectorBeams</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the projector beams (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the projector beams (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -15975,7 +16035,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalSoftShadows</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the soft shadows, translated with Second Life's shadow code. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the soft shadows, translated with Second Life's shadow code. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -15986,7 +16046,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalContactShadows</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the contact shadows, translated with Second Life's sun and spot light passes. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the contact shadows, translated with Second Life's sun and spot light passes. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -15997,7 +16057,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalGTAO</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: GTAO, translated with Second Life's sun pass; at half size live only with its native pass. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: GTAO, translated with Second Life's sun pass; at half size live only with its native pass. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16008,7 +16068,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalAOLights</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the AO on lamps, translated with Second Life's light passes; needs GTAO. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the AO on lamps, translated with Second Life's light passes; needs GTAO. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16019,7 +16079,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalReflections</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the enhanced reflections, translated with Second Life's reflection code. 0 off (in renders too), 1 on (default): drawn in renders, as on OpenGL. While they are drawn, the frame's mip chain is made each frame, and on Metal that makes a scratch texture of the frame's size with all its levels each time. No effect on OpenGL.</string>
+      <string>Metal only: the enhanced reflections, translated with Second Life's reflection code. 0 off (in renders too), 1 on (default): drawn in renders. While they are drawn, the frame's mip chain is made each frame, which makes a scratch texture of the frame's size with all its levels each time.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16030,7 +16090,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalDepthOfField</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: Enhance, photo mode's own depth of field (native passes only; Second Life's blur otherwise). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: Enhance, photo mode's own depth of field (native passes only; Second Life's blur otherwise). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16041,7 +16101,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalBloom</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: bloom (native passes only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: bloom (native passes only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16052,7 +16112,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalClarity</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: clarity (native passes only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: clarity (native passes only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16063,7 +16123,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalHalation</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: halation (native passes only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: halation (native passes only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16074,7 +16134,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalAnamorphic</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the anamorphic streaks (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the anamorphic streaks (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16085,7 +16145,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalLensFlare</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the lens flare (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the lens flare (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16096,7 +16156,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalChromaticAberration</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the chromatic aberration (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the chromatic aberration (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16107,7 +16167,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalDistortion</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the lens distortion (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the lens distortion (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16118,7 +16178,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalGlitch</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: Glitch (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: Glitch (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16129,7 +16189,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalVignette</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the vignette (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the vignette (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16140,7 +16200,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalLook</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the Look in the tonemap pass, translated, its 3D tables as RHI textures. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the Look in the tonemap pass, translated, its 3D tables as RHI textures. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16151,7 +16211,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalGrain</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: film grain, translated with the tonemap and sharpening passes. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: film grain, translated with the tonemap and sharpening passes. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16162,7 +16222,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalWorn</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: Worn photo, translated with the tonemap and sharpening passes. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: Worn photo, translated with the tonemap and sharpening passes. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16173,7 +16233,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalLightLeak</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the light leak, translated with the tonemap pass; needs the Look. 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the light leak, translated with the tonemap pass; needs the Look. 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16184,7 +16244,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalPictureFrame</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: the live picture frame of a render's shape (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: the live picture frame of a render's shape (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16195,7 +16255,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalUpscale</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: a live view rendered smaller, scaled up to the window (native pass only; full size otherwise). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: a live view rendered smaller, scaled up to the window (native pass only; full size otherwise). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16206,7 +16266,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalFXTemporal</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: a live view rendered smaller (Preview resolution) is scaled up with Apple's MetalFX temporal scaler, which builds detail from the frames before; the camera moves a fraction of a pixel each frame for it, and SMAA and FXAA are left out. Off (or where it cannot be used), the plain Catmull-Rom filter. Made for a Retina screen with HiDPI on: switched on in the world on another screen, or with HiDPI off, Luminous asks first (LuminousMetalFXNoHiDPI), and the Optimise window does not switch it on there. Finished pictures are not affected. Off as Luminous ships. No effect on OpenGL.</string>
+      <string>Metal only: a live view rendered smaller (Preview resolution) is scaled up with Apple's MetalFX temporal scaler, which builds detail from the frames before; the camera moves a fraction of a pixel each frame for it, and SMAA and FXAA are left out. Off (or where it cannot be used), the plain Catmull-Rom filter. Made for a Retina screen with HiDPI on: switched on in the world on another screen, or with HiDPI off, Luminous asks first (LuminousMetalFXNoHiDPI), and the Optimise window does not switch it on there. Finished pictures are not affected. Off as Luminous ships.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16228,7 +16288,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalFXObjectMotion</key>
     <map>
       <key>Comment</key>
-      <string>Metal only, with MetalFX upscaling: what moves or changes by itself -- rigged meshes and animesh (breathing, dancing, walking), the system avatar, attachments that are not rigged, vehicles and other moving or turning objects, impostored avatars, texture animations and flexible prims -- gives MetalFX its own motion, or marks where its own motion does not carry the change (LuminousMetalFXObjectReactive), drawn in a pass of its own, so its detail does not trail behind it; depth of field, glow and Enhance follow that motion too. Off, MetalFX and those effects get the camera's motion only (the closest-depth dilation has its own switch, LuminousMetalFXMotionDilate). No effect on OpenGL.</string>
+      <string>Metal only, with MetalFX upscaling: what moves or changes by itself -- rigged meshes and animesh (breathing, dancing, walking), the system avatar, attachments that are not rigged, vehicles and other moving or turning objects, impostored avatars, texture animations and flexible prims -- gives MetalFX its own motion, or marks where its own motion does not carry the change (LuminousMetalFXObjectReactive), drawn in a pass of its own, so its detail does not trail behind it; depth of field, glow and Enhance follow that motion too. Off, MetalFX and those effects get the camera's motion only (the closest-depth dilation has its own switch, LuminousMetalFXMotionDilate).</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16239,7 +16299,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalFXObjectReactive</key>
     <map>
       <key>Comment</key>
-      <string>Developer tool for MetalFX temporal, with LuminousMetalFXObjectMotion on: how strongly a surface that changes in a way its motion does not give -- a flexible prim in the frames it bends, a texture animation's frame step (any step on a cut-out or alpha surface), an impostored avatar whose picture is made again -- marks a pixel as not to be taken from earlier frames, 0 to 1, faded with distance as the mark of alpha is (LuminousMetalFXTemporalMaskFade). 0 marks nothing. No effect on OpenGL.</string>
+      <string>Developer tool for MetalFX temporal, with LuminousMetalFXObjectMotion on: how strongly a surface that changes in a way its motion does not give -- a flexible prim in the frames it bends, a texture animation's frame step (any step on a cut-out or alpha surface), an impostored avatar whose picture is made again -- marks a pixel as not to be taken from earlier frames, 0 to 1, faded with distance as the mark of alpha is (LuminousMetalFXTemporalMaskFade). 0 marks nothing.</string>
       <key>Persist</key>
       <integer>0</integer>
       <key>Type</key>
@@ -16250,7 +16310,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalFXMotionDilate</key>
     <map>
       <key>Comment</key>
-      <string>Metal only, with MetalFX upscaling: a pixel beside a nearer surface across a depth edge gives MetalFX the motion of that surface (the nearest of the 3 x 3 pixels round it, where it lies in front of the pixel's own surface by more than about 1 % of the distance well inside the draw distance, less toward its end: half of that at half the draw distance), so the thin outline round a moving avatar or object moves with it; flat and sloped surfaces keep their own motion. The motion view (LuminousMetalFXMotionView 1) shows the dilated motion. Off: each pixel gives its own motion. No effect on OpenGL.</string>
+      <string>Metal only, with MetalFX upscaling: a pixel beside a nearer surface across a depth edge gives MetalFX the motion of that surface (the nearest of the 3 x 3 pixels round it, where it lies in front of the pixel's own surface by more than about 1 % of the distance well inside the draw distance, less toward its end: half of that at half the draw distance), so the thin outline round a moving avatar or object moves with it; flat and sloped surfaces keep their own motion. The motion view (LuminousMetalFXMotionView 1) shows the dilated motion. Off: each pixel gives its own motion.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16261,7 +16321,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalFXMotionView</key>
     <map>
       <key>Comment</key>
-      <string>Developer tool for MetalFX temporal: what the live view shows in frames MetalFX scales. 0 the picture. 1 this frame's motion texture, nearest texel per pixel: red and green 0.5 plus 0.05 per texel of motion along x and y (where the point was in the last frame minus where it is now, in texels of the live view, y up; dilated with LuminousMetalFXMotionDilate), blue 1 where the object motion pass drew the texel and 0 where it did not. 2 that blue over a grey copy of the picture. 3 the reactive mask MetalFX was given in that frame, nearest texel per pixel, as grey from black (0, its history trusted) to white (1, not trusted); black where it was given none. The hold stays off while it is not 0. Not kept across a restart. No effect on OpenGL.</string>
+      <string>Developer tool for MetalFX temporal: what the live view shows in frames MetalFX scales. 0 the picture. 1 this frame's motion texture, nearest texel per pixel: red and green 0.5 plus 0.05 per texel of motion along x and y (where the point was in the last frame minus where it is now, in texels of the live view, y up; dilated with LuminousMetalFXMotionDilate), blue 1 where the object motion pass drew the texel and 0 where it did not. 2 that blue over a grey copy of the picture. 3 the reactive mask MetalFX was given in that frame, nearest texel per pixel, as grey from black (0, its history trusted) to white (1, not trusted); black where it was given none. The hold stays off while it is not 0. Not kept across a restart.</string>
       <key>Persist</key>
       <integer>0</integer>
       <key>Type</key>
@@ -16346,6 +16406,39 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <real>8.0</real>
   </map>
+  <key>LuminousMetalFXDoFAfter</key>
+    <map>
+      <key>Comment</key>
+      <string>Metal only, with MetalFX upscaling: Second Life's depth of field is drawn after MetalFX instead of before it. MetalFX is given the picture sharp; the blur is gathered from the scaled picture at the live view's size times CameraDoFResScale and mixed in where the picture is drawn to the window. Off: the blur is drawn into the picture before MetalFX and averaged over the frames (LuminousMetalFXTemporalSettleDoF). No effect without MetalFX upscaling, on Enhance or on renders.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousMetalFXDoFAfterEdge</key>
+    <map>
+      <key>Comment</key>
+      <string>Developer setting for LuminousMetalFXDoFAfter: how the blur's edge is found where something in focus meets the blur. 7: as 6, and the size of the blur each pixel of the smaller live view gathers is the mean of the last 8 frames the same way, so which pixels the blur takes in beside an outline does not change from frame to frame while the view stands still. 6: how much blur each pixel of the smaller live view takes, as the mean of the last 8 frames, one for each of the 8 places the jitter moves the camera to, so that while the view stands still it is how much of the pixel the blurred side covers and does not change from frame to frame; each frame's value follows the motion, and the mean is read smoothly between those pixels, so the line between sharp and blurred lies where the edge lies within a pixel; and the blur beside an outline in focus is taken only from the blur's pixels that are blurred themselves, so none of the outline's colour runs into it. 4: as 6, how much blur each pixel takes averaged over the last frames (about 8) instead, which moves a little with the jitter. 5: as 4, the blur read smoothly between all its pixels. 2: the circle of confusion averaged over the last frames (about 8), following the motion, and each pixel of the window takes the circles of the four nearest pixels of the smaller live view by how alike their colours are to its own in the scaled picture, so an outline in focus keeps its own circle and the line between sharp and blurred follows the scaled picture at the window's pixels. 3: as 2, the same weights taken over how much blur each of the four circles gives rather than over the circles. 1: the average alone, read smoothly between the live view's pixels, so an outline lies where it does within one of them and holds still. 0: each frame's own circle, and where the colours round a place differ the sharpest of the four nearest wins. Not kept across a restart. No effect without LuminousMetalFXDoFAfter.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>7</integer>
+  </map>
+  <key>LuminousMetalFXDoFAfterShow</key>
+    <map>
+      <key>Comment</key>
+      <string>Developer setting for LuminousMetalFXDoFAfter: what is drawn to the window in place of the depth of field, every part of it still made as usual. 0: the depth of field. 1: the scaled picture alone, without the blur. 2: the blur alone, as it is mixed in at each pixel. 3: how much blur each pixel takes, as grey (black none, white all). 4: the size of the blur each pixel of the smaller live view gathers, as grey (black none, white the largest). Not kept across a restart. No effect without LuminousMetalFXDoFAfter.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
   <key>LuminousMetalFXTemporalSettleDoF</key>
     <map>
       <key>Comment</key>
@@ -16356,6 +16449,17 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>F32</string>
       <key>Value</key>
       <real>8.0</real>
+  </map>
+  <key>LuminousMetalFXTemporalSettleDoFClamp</key>
+    <map>
+      <key>Comment</key>
+      <string>Developer tool for MetalFX temporal, with LuminousMetalFXTemporalSettleDoF: 1: before the average of the frames before is taken in, its colour is kept within the colours this frame's blur holds round each place, so where something in focus moved off a place (an avatar's pose changing, the camera moving past an outline) the blur showing there keeps no copies of it. 0: the average is left only where the blur's brightness changed much. Not kept across a restart. No effect where the depth of field is drawn after MetalFX (LuminousMetalFXDoFAfter).</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>1</integer>
   </map>
   <key>LuminousTestStallMainThread</key>
     <map>
@@ -16445,6 +16549,17 @@ Change of this parameter will affect the layout of buttons in notification toast
       <key>Value</key>
       <real>8.0</real>
   </map>
+  <key>LuminousMetalFXTemporalSettleEnhanceClamp</key>
+    <map>
+      <key>Comment</key>
+      <string>Developer tool for MetalFX temporal, with LuminousMetalFXTemporalSettleEnhance: 1: before the average of the frames before is taken in, its colour and weight are kept within those this frame's Enhance blur holds round each place, so where something in focus moved off a place or onto it (an avatar's pose changing, the camera moving past an outline) the blur showing there keeps no copies of it, even near the focus. 0: the average is left only where the blur's weight changed much. Not kept across a restart.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
   <key>LuminousMetalFXTemporalSettleFlare</key>
     <map>
       <key>Comment</key>
@@ -16481,7 +16596,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalAlphaSort</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: alpha sorting. 1 on (default): by hashed coverage; 0 off. No effect on OpenGL.</string>
+      <string>Metal only: alpha sorting. 1 on (default): by hashed coverage; 0 off.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16492,7 +16607,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalAccumulation</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: a render's frames averaged as light (native pass only). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: a render's frames averaged as light (native pass only). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16503,7 +16618,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalHDRSnapshot</key>
     <map>
       <key>Comment</key>
-      <string>Metal only: renders read back as light (native pass only; renders need it and Accumulation). 0 off, 1 on. No effect on OpenGL.</string>
+      <string>Metal only: renders read back as light (native pass only; renders need it and Accumulation). 0 off, 1 on.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16514,7 +16629,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalTextureCompression</key>
     <map>
       <key>Comment</key>
-      <string>Metal's texture compression (the Preferences checkbox "texture compression" while Metal runs; OpenGL has RenderCompressTextures): textures from the grid are stored on the GPU as BC7 (normal maps of PBR materials as BC5), about a quarter of the memory; a texture that would show it stays uncompressed. Off: stored uncompressed. A change applies to textures made after it (the checkbox asks for a restart, so that every texture follows it). Not in the feature table, so the default here is the one value to flip.</string>
+      <string>Texture compression (the Preferences checkbox "texture compression"; RenderCompressTextures is not used): textures from the grid are stored on the GPU as BC7 (normal maps of PBR materials as BC5), about a quarter of the memory; a texture that would show it stays uncompressed. Off: stored uncompressed. A change applies to textures made after it (the checkbox asks for a restart, so that every texture follows it). Not in the feature table, so the default here is the one value to flip.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
@@ -16569,7 +16684,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalPassTimes</key>
     <map>
       <key>Comment</key>
-      <string>Developer tool, Metal only: switched on, times every render and compute pass on the GPU over the next 120 frames, writes the table (sorted by time per frame, beside the GPU's busy time) to the log and to luminous-pass-times.txt in the logs folder, and switches itself off. Costs nothing while off. Does nothing on OpenGL. Not kept across a restart.</string>
+      <string>Developer tool, Metal only: switched on, times every render and compute pass on the GPU over the next 120 frames, writes the table (sorted by time per frame, beside the GPU's busy time) to the log and to luminous-pass-times.txt in the logs folder, and switches itself off. Costs nothing while off. Not kept across a restart.</string>
       <key>Persist</key>
       <integer>0</integer>
       <key>Type</key>
@@ -16580,7 +16695,7 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousMetalPresentDirect</key>
     <map>
       <key>Comment</key>
-      <string>Developer tool, Metal only, VSync off: on, each frame presents its own drawable from the end of its own GPU work, behind the frames in flight, as earlier builds did. Off as Luminous ships: the window server gets the newest frame the GPU has finished, copied into a drawable on a second queue, so about the display's refresh reaches the screen. For a comparison run. Does nothing on OpenGL or with VSync on. Not kept across a restart.</string>
+      <string>Developer tool, Metal only, VSync off: on, each frame presents its own drawable from the end of its own GPU work, behind the frames in flight, as earlier builds did. Off as Luminous ships: the window server gets the newest frame the GPU has finished, copied into a drawable on a second queue, so about the display's refresh reaches the screen. For a comparison run. Does nothing with VSync on. Not kept across a restart.</string>
       <key>Persist</key>
       <integer>0</integer>
       <key>Type</key>
@@ -17049,6 +17164,17 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>F32</string>
       <key>Value</key>
       <real>0.0</real>
+  </map>
+  <key>LuminousExposureLock</key>
+    <map>
+      <key>Comment</key>
+      <string>The Look's Exposure lock: while on, the automatic exposure keeps the value it had when the lock went on, for the live view and every render; the Look's Exposure still applies on top. Off at each start.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
   </map>
   <key>LuminousPhotoContrast</key>
     <map>
@@ -18526,13 +18652,13 @@ Change of this parameter will affect the layout of buttons in notification toast
   <key>LuminousPhotoLowQualityLiveShadows</key>
     <map>
       <key>Comment</key>
-      <string>Photo mode: Firestorm's shadow maps instead of LuminousPhotoShadowMapSize while the shot is set up; rendered pictures always get full quality. Off as Luminous ships; the set-up for the Mac turns it on for a base chip (up to 10 graphics cores), where the full maps cost the most and take about 1 GB more memory.</string>
+      <string>Photo mode: Firestorm's shadow maps instead of LuminousPhotoShadowMapSize while the shot is set up; rendered pictures always get full quality. On as Luminous ships, and the set-up for the Mac turns it on: four full-size maps are drawn every frame, which costs the most where much is drawn into them (trees, grass, a crowded place) and takes about 1 GB more memory. Off, the live view draws the full maps only while soft shadows or volumetric light is drawn there.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
       <string>Boolean</string>
       <key>Value</key>
-      <integer>0</integer>
+      <integer>1</integer>
   </map>
   <key>LuminousLiveShadowMapsChecked</key>
     <map>
@@ -18775,6 +18901,39 @@ Change of this parameter will affect the layout of buttons in notification toast
       <string>F32</string>
       <key>Value</key>
       <real>15</real>
+  </map>
+  <key>LuminousQuietFan</key>
+    <map>
+      <key>Comment</key>
+      <string>Quiet fan: the live view's frame rate is measured where you are and held as the frame limit, and the live view is made cheaper one step at a time (the live effects at low quality, a lower preview resolution, the costly effects kept for renders) until the Mac rests LuminousQuietFanRest of every frame. The steps are not saved: your own settings come back when it is switched off. Where cheaper frames do not give the rest, the frame limit is lowered instead. Renders are not affected.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousQuietFanLog</key>
+    <map>
+      <key>Comment</key>
+      <string>Quiet fan writes a log line for every window it judges: the frame rate, the limit held, the rest, the GPU's busy share and the step.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+  <key>LuminousQuietFanRest</key>
+    <map>
+      <key>Comment</key>
+      <string>Quiet fan: the share of every frame the Mac rests, 0.05 to 0.5.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>0.2</real>
   </map>
   <key>LuminousOptimiseTargetFPS</key>
     <map>
@@ -31537,13 +31696,13 @@ Change of this parameter will affect the layout of buttons in notification toast
     <key>FSShowWhitelistReminder</key>
     <map>
       <key>Comment</key>
-      <string>Show the whitelist reminder on first install.</string>
+      <string>Show the antivirus whitelist reminder once, at the next start. Off as Luminous ships.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
       <string>Boolean</string>
       <key>Value</key>
-      <integer>1</integer>
+      <integer>0</integer>
     </map>
     <key>FSLimitTextureVRAMUsage</key>
     <map>
@@ -32189,5 +32348,327 @@ Change of this parameter will affect the layout of buttons in notification toast
         <key>Value</key>
         <integer>10</integer>
     </map>
+    <!-- <Luminous> The AI assistant. LuminousAI*: its switch (Preferences > Extras); LumenAI*: the
+         assistant's own. While the switch is off, all but LuminousAIEnabled are hidden here. -->
+  <key>LuminousAIEnabled</key>
+  <map>
+    <key>Comment</key>
+    <string>Allow an AI assistant (Preferences &gt; Extras). Off: Luminous has no AI anywhere: no menus, buttons, windows or AI tab, and nothing of it runs. Read at startup: a change takes effect at the next start.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>Boolean</string>
+    <key>Value</key>
+    <integer>0</integer>
   </map>
+  <key>LuminousAITurnedOn</key>
+  <map>
+    <key>Comment</key>
+    <string>How many times the AI assistant was turned on. Its toolbar buttons are added once for each (LuminousAIButtonsAddedFor).</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>U32</string>
+    <key>Value</key>
+    <integer>0</integer>
+  </map>
+  <key>LuminousAIRemoveData</key>
+  <map>
+    <key>Comment</key>
+    <string>Set by "Turn off and remove my keys and its memory": the AI assistant's files are removed again at the next start, before anything could write them.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>Boolean</string>
+    <key>Value</key>
+    <integer>0</integer>
+  </map>
+  <key>LumenAILogRequests</key>
+  <map>
+    <key>Comment</key>
+    <string>Write each full request sent to the AI provider into the log. Large and noisy; for diagnosing a bad answer.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>Boolean</string>
+    <key>Value</key>
+    <integer>0</integer>
+  </map>
+  <key>LumenAIProvider</key>
+    <map>
+      <key>Comment</key>
+      <string>Which AI the in-viewer assistant talks to: none, anthropic, openai, codex, claudecode or local. Defaults to none, so a fresh install is an ordinary viewer until somebody chooses.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>none</string>
+  </map>
+  <key>LumenAILocalURL</key>
+    <map>
+      <key>Comment</key>
+      <string>Address of a model running on this computer. Ollama is http://localhost:11434/v1/chat/completions and LM Studio is http://localhost:1234/v1/chat/completions.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>http://localhost:11434/v1/chat/completions</string>
+  </map>
+  <key>LumenAILocalModel</key>
+    <map>
+      <key>Comment</key>
+      <string>Which model the local server should use. Whatever name that server knows it by.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>llama3.1</string>
+  </map>
+  <key>LumenAILocalThinking</key>
+    <map>
+      <key>Comment</key>
+      <string>Let a local model think before it answers. Off sends reasoning_effort "none", which LM Studio honours: qwen3.8-27b spent 800-1,700 tokens thinking before every tool call, one to two minutes a step, and answered in seconds with thinking off. On sends nothing, so a server that refuses a field it does not know is unaffected.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+  </map>
+  <key>LumenAIAnthropicURL</key>
+    <map>
+      <key>Comment</key>
+      <string>Where to send Anthropic-dialect requests. Empty means Anthropic themselves. Set it to reach a compatible gateway or a local server instead.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+  </map>
+  <key>LumenAIOpenAIURL</key>
+    <map>
+      <key>Comment</key>
+      <string>Where to send OpenAI-dialect requests. Empty means OpenAI themselves. Ollama is http://localhost:11434/v1/chat/completions and LM Studio is http://localhost:1234/v1/chat/completions -- both speak this dialect, cost nothing, and send nothing off the machine.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+  </map>
+  <key>LumenAIAnthropicModel</key>
+    <map>
+      <key>Comment</key>
+      <string>Anthropic model for the in-viewer assistant. Editable: model names change faster than viewer releases. Sonnet by default: asked to put a cube over two prims, Haiku set cubes on top and Sonnet enclosed them, as was meant. Sonnet 5.5 rather than Sonnet 5: through the whole test list it was a third faster and checked its own work more (about a fifth more tokens for it).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>claude-sonnet-5-5</string>
+  </map>
+  <key>LumenAIMistralModel</key>
+    <map>
+      <key>Comment</key>
+      <string>Mistral model for the in-viewer assistant. Editable: model names change faster than viewer releases. Mistral Medium by default, which Mistral describes as built for agentic use -- to be settled by trying it, as the other providers' defaults were.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>mistral-medium-latest</string>
+  </map>
+  <key>LumenAIMistralURL</key>
+    <map>
+      <key>Comment</key>
+      <string>Where to send Mistral requests. Empty means Mistral themselves (https://api.mistral.ai/v1/chat/completions), which speak OpenAI's dialect.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+  </map>
+  <key>LumenAIOpenAIModel</key>
+    <map>
+      <key>Comment</key>
+      <string>OpenAI model for the in-viewer assistant. Editable: model names change faster than viewer releases.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>gpt-6-sol</string>
+  </map>
+  <key>LumenAICodexModel</key>
+    <map>
+      <key>Comment</key>
+      <string>Model Codex is asked for. Editable: the list comes from the ChatGPT subscription and changes faster than viewer releases. Empty means whatever Codex would pick itself.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>gpt-6.2-sol</string>
+  </map>
+  <key>LumenAICodexEffort</key>
+    <map>
+      <key>Comment</key>
+      <string>How hard Codex thinks before answering. Codex would otherwise inherit whatever is in the user's own config.toml, which on a developer machine is high -- slow, and billed against their ChatGPT allowance.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>low</string>
+  </map>
+  <key>LumenAIClaudeCodeModel</key>
+    <map>
+      <key>Comment</key>
+      <string>Model Claude Code is asked for, by exact name. Not its aliases: "sonnet" meant Sonnet 5 when Sonnet 5.5 was out, so an alias does not mean the newest. Empty means whatever Claude Code would pick itself.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>claude-sonnet-5-5</string>
+  </map>
+  <key>LumenAIVibeModel</key>
+    <map>
+      <key>Comment</key>
+      <string>Model Mistral Vibe is asked for, by Vibe's own alias: mistral-medium-3.5 is Vibe's default, mistral-small-4 is added by Lumen's settings for Vibe.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string>mistral-medium-3.5</string>
+  </map>
+    <key>LumenAISpeechLanguage</key>
+    <map>
+      <key>Comment</key>
+      <string>The language the Assistant's mic button listens for, as a locale such as da-DK or en-US. Empty means the computer's own language.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
+    <key>LumenAISpeechAutoSend</key>
+    <map>
+      <key>Comment</key>
+      <string>Send what was said to the Assistant's mic button as soon as the person stops talking. Off: the words wait in the typing box for Enter.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
+    <key>LumenAISpeechKeepListening</key>
+    <map>
+      <key>Comment</key>
+      <string>With LumenAISpeechAutoSend on: one click on the Assistant's mic is a conversation -- it listens again after each answer until the mic is clicked off, and stops by itself after two minutes of silence.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>LumenAICatchUpAtLogin</key>
+    <map>
+      <key>Comment</key>
+      <string>When the Assistant window is first opened after a login, summarise the notices and instant messages that were waiting.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>1</integer>
+    </map>
+    <key>LumenAIAllowBulkInventory</key>
+    <map>
+      <key>Comment</key>
+      <string>Let the assistant change the inventory in bulk -- many items moved, renamed or deleted to the Trash in one run -- and empty the Trash. Off until the person turns it on in Preferences &gt; AI &gt; Permissions, after a warning. The viewer still asks before each run; anything that deletes asks every time. The assistant cannot change it.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>LumenAIUndoEndpointCalls</key>
+    <map>
+      <key>Comment</key>
+      <string>For testing: list each inventory change made through the endpoint outside an Assistant turn as a step of its own in Undo. Off, such calls -- a host application's, or a test's -- are not listed.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>LumenAIAllowSaveScripts</key>
+    <map>
+      <key>Comment</key>
+      <string>Let the assistant save a script it has written into a script window, so it compiles and runs without the person pressing Save. Off until the person turns it on in Preferences &gt; AI &gt; Permissions, after a warning. The viewer still asks before each save, and a script's own request for permissions is still only the person's to answer. The assistant cannot change it.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>LumenAIControlPort</key>
+    <map>
+      <key>Comment</key>
+      <string>Developer override for the assistant endpoint port. 0, the default, picks a free one at random each start. Not in any panel: the endpoint is plumbing for Codex and Claude Code, not a feature.</string>
+      <key>Persist</key>
+      <integer>0</integer>
+      <key>Type</key>
+      <string>U32</string>
+      <key>Value</key>
+      <integer>0</integer>
+  </map>
+    <key>LumenAISetupOfferShown</key>
+    <map>
+      <key>Comment</key>
+      <string>The Assistant has opened by itself once, at a login with no AI chosen, to offer the subscriptions somebody may already pay for. Not opened that way again.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>LumenAICodexModelNoteShown</key>
+    <map>
+      <key>Comment</key>
+      <string>The Assistant has said once which Codex model is recommended, to somebody who had picked another. Not said again.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>LumenAIShowPictures</key>
+    <map>
+      <key>Comment</key>
+      <string>Debugging: every picture the assistant takes of the world appears in the Assistant window, small; a click opens it full size. Off by default -- the model sees the pictures, the person sees the world.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <!-- </Luminous> -->
+</map>
 </llsd>

@@ -970,8 +970,8 @@ bool MetalEncoder::bindForDraw(const char* call, U32 first, U32 count, bool inde
                 return refuse(where() + " as a sampler2DShadow, and texture '" + texture->debugName() +
                               "' has no depth format");
             }
-            // The sampler is chosen at the draw as the GL backend chooses it
-            // (llrhigl.cpp:2244-2252): samplerForDraw, and mips only for a texture that has them.
+            // The sampler is chosen at the draw:
+            // samplerForDraw, and mips only for a texture that has them.
             desc = samplerForDraw(desc, type, texture->desc().format);
             desc.mipmapped = desc.mipmapped && texture->desc().mipLevels > 1;
             // The scene's LOD bias (setSceneLodBias) on a 2D texture made with TEXTURE_SCENE_LOD_BIAS (an image's own

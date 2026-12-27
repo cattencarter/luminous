@@ -139,11 +139,10 @@ bool shouldChange(const LLVector4& v1, const LLVector4& v2)
     return v1 != v2;
 }
 
-// [Viewer Lab] LLGLSLShader's GL backend functions. Each holds today's GL calls and
-// does nothing, or gives the neutral value, when GL is not the backend chosen at startup, as llimagegl.cpp's.
-static bool gl_is_backend()
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
+    return false;
 }
 
 // createShader's program. On another backend there is no GL program, which is not a failure.
@@ -1232,7 +1231,7 @@ void LLGLSLShader::attachObjects(GLuint* objects, S32 count)
 }
 
 // [Viewer Lab] The GL reflection of a linked GL program: mapUniforms' and mapUniform's
-// read-only queries, for the GL backend and for LLGLSLShader without the viewer's device. A uniform whose location is -1
+// read-only queries, for LLGLSLShader without the viewer's device on a GL backend. A uniform whose location is -1
 // (a block member, or GL's own) is left out, as mapUniform leaves it out. No glGetError, so a pending error stays.
 // static
 void LLGLSLShader::reflectGLUniforms(U32 program, const std::string& label, LL::RHI::ProgramReflection& reflection,
@@ -1247,6 +1246,10 @@ void LLGLSLShader::reflectGLUniforms(U32 program, const std::string& label, LL::
     if (types)
     {
         types->clear();
+    }
+    if (!gl_is_backend())
+    {
+        return; // no GL program to query: an empty reflection
     }
 
     //get the number of active uniforms
@@ -1336,6 +1339,10 @@ void LLGLSLShader::reflectGLUniforms(U32 program, const std::string& label, LL::
 // static
 U32 LLGLSLShader::reflectGLAttributes(U32 program, const std::vector<std::string>& reserved)
 {
+    if (!gl_is_backend())
+    {
+        return 0; // no GL program to query
+    }
     U32 mask = 0;
     for (U32 i = 0; i < reserved.size() && i < 32; i++)
     {

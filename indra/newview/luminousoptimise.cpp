@@ -38,7 +38,6 @@
 #include "llfeaturemanager.h"
 #include "llfloaterpreference.h" // LLAvatarComplexityControls
 #include "llfloaterreg.h"
-#include "llrhi.h"
 #include "llfocusmgr.h"
 #include "llframetimer.h"
 #include "llnotificationsutil.h"
@@ -302,16 +301,15 @@ namespace
 
     // Second Life's graphics level for the tier. Second Life caps every Apple GPU at Mid-High
     // (LLFeatureManager::init: "high throughput, low capability"), which leaves shadows, transparent
-    // water and ambient occlusion off, and with them soft shadows, volumetric light and GTAO. Metal
-    // draws faster than OpenGL, so a Pro or Max chip gets a level more on Metal.
-    U32 levelFor(Tier tier, bool metal)
+    // water and ambient occlusion off, and with them soft shadows, volumetric light and GTAO.
+    U32 levelFor(Tier tier)
     {
         switch (tier)
         {
-        case Tier::Ultra: return 6;                // Ultra
-        case Tier::Max:   return metal ? 6 : 5;    // Ultra, or High-Ultra (projectors' shadows too)
-        case Tier::Pro:   return metal ? 5 : 4;    // High-Ultra, or High
-        default:          return 4;                // High: sun shadows, transparent water, AO
+        case Tier::Ultra: return 6;    // Ultra
+        case Tier::Max:   return 6;    // Ultra
+        case Tier::Pro:   return 5;    // High-Ultra (projectors' shadows too)
+        default:          return 4;    // High: sun shadows, transparent water, AO
         }
     }
 
@@ -366,15 +364,15 @@ namespace
     }
 
     // The Luminous settings that follow the Mac, as the set-up chooses them: the live view's resolution, the live
-    // shadow maps (full size, as in renders, except on a base chip: they cost the same whatever the display and take
-    // about 1 GB more memory), and on a base chip volumetric light and projector beams in renders only. Nothing of
-    // Second Life's graphics settings. Returns the live view's scale (0: Standard).
+    // shadow maps (smaller than a render's on every chip: the full maps cost the most where much is drawn into them,
+    // whatever the display, and take about 1 GB more memory), and on a base chip volumetric light and projector beams
+    // in renders only. Nothing of Second Life's graphics settings. Returns the live view's scale (0: Standard).
     F32 applyForTier(Tier tier, F64 pixels)
     {
         const F32 live_scale = setUpLiveScale(tier, pixels);
         gSavedSettings.setF32("LuminousPhotoLiveScale", live_scale);
         gSavedSettings.setBOOL("LuminousPhotoLiveScaleStandardChecked", true);
-        gSavedSettings.setBOOL("LuminousPhotoLowQualityLiveShadows", tier == Tier::Base);
+        gSavedSettings.setBOOL("LuminousPhotoLowQualityLiveShadows", true);
         gSavedSettings.setBOOL("LuminousLiveShadowMapsChecked", true);
         if (tier == Tier::Base)
         {
@@ -399,8 +397,7 @@ namespace
         const F64 pixels = displayPixelCount(display_x, display_y);
 
         std::vector<std::string> chosen;
-        const bool metal = LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
-        const U32 level = levelFor(tier, metal);
+        const U32 level = levelFor(tier);
         LLFeatureManager::getInstance()->setGraphicsLevel(level, false);
         gSavedSettings.setU32("RenderQualityPerformance", level);
         // SMAA: FXAA keeps the live view at full size (chosenLiveScale). No level picks FXAA now.
@@ -408,7 +405,7 @@ namespace
         {
             gSavedSettings.setU32("RenderFSAAType", 2);
         }
-        chosen.push_back(std::string("graphics quality ") + levelName(level) + " on " + (metal ? "Metal" : "OpenGL")
+        chosen.push_back(std::string("graphics quality ") + levelName(level) + " on Metal"
                          + ": shadows, transparent water and ambient occlusion on, with SMAA anti-aliasing");
 
         // The live view at Standard, one pixel per point, or smaller where the display has more pixels than the
@@ -429,7 +426,6 @@ namespace
         if (tier == Tier::Base)
         {
             chosen.push_back(lights + " in renders only: they show in every render, not while you set up the shot");
-            chosen.push_back("smaller shadow maps in the live view: close-up shadows are sharper in renders");
         }
         else
         {
@@ -438,8 +434,8 @@ namespace
             chosen.push_back(gtao_live ? lights + " and GTAO live, at low quality"
                                        : lights + " live, at low quality; GTAO in renders only: it shows in every "
                                                   "render, not while you set up the shot");
-            chosen.push_back("full-size shadow maps in the live view, as in renders");
         }
+        chosen.push_back("smaller shadow maps in the live view: close-up shadows are sharper in renders");
 
         std::string mac = chip.empty() ? std::string("this Mac") : chip;
         if (cores > 0)
@@ -452,9 +448,9 @@ namespace
         }
         gSavedSettings.setString("LuminousSetUpFor", mac);
         LL_INFOS("LuminousOptimise") << "Set up for " << mac << ": graphics level " << level << " ("
-            << (metal ? "Metal" : "OpenGL") << "), live scale " << live_scale
-            << (tier == Tier::Base ? ", volumetric light and projector beams in renders only, smaller live shadow maps"
-                                   : ", full live shadow maps") << LL_ENDL;
+            << "Metal), live scale " << live_scale
+            << (tier == Tier::Base ? ", volumetric light and projector beams in renders only" : "")
+            << ", smaller live shadow maps" << LL_ENDL;
 
         std::string message = "Luminous has set itself up for this Mac (" + mac + "):\n";
         for (const std::string& line : chosen)
@@ -569,7 +565,7 @@ namespace LuminousOptimise
 
     U32 levelForThisMac()
     {
-        return levelFor(tierOf(graphicsCores(), chipName()), LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal);
+        return levelFor(tierOf(graphicsCores(), chipName()));
     }
 
     void setUpForThisMac()
@@ -624,27 +620,15 @@ namespace LuminousOptimise
         LuminousPhotoMode::HoldSettingTips quiet;
         const F32 live_scale = applyForTier(tier, pixels);
         LL_INFOS("LuminousOptimise") << "Settings for this Mac again: live scale " << live_scale
-            << (tier == Tier::Base ? ", volumetric light and projector beams in renders only, smaller live shadow maps"
-                                   : ", full live shadow maps") << LL_ENDL;
+            << (tier == Tier::Base ? ", volumetric light and projector beams in renders only" : "")
+            << ", smaller live shadow maps" << LL_ENDL;
     }
 
     void checkLiveShadowMaps()
     {
-        if (gSavedSettings.getBOOL("LuminousLiveShadowMapsChecked"))
-        {
-            return;
-        }
+        // The smaller live shadow maps are the default on every chip, so there is nothing to set: a saved value,
+        // which differs from the default, stays.
         gSavedSettings.setBOOL("LuminousLiveShadowMapsChecked", true);
-        // The live view's full-size shadow maps are the default now. A base chip that never changed the setting keeps
-        // the smaller maps it had; a value the user chose stays, and any other chip gets the full maps.
-        LLControlVariable* control = gSavedSettings.getControl("LuminousPhotoLowQualityLiveShadows").get();
-        if (!control || !control->isDefault() || tierOf(graphicsCores(), chipName()) != Tier::Base)
-        {
-            return;
-        }
-        LL_INFOS("LuminousOptimise") << "Live shadow maps: kept small on this base chip" << LL_ENDL;
-        LuminousPhotoMode::HoldSettingTips quiet;
-        gSavedSettings.setBOOL("LuminousPhotoLowQualityLiveShadows", true);
     }
 
     void init()

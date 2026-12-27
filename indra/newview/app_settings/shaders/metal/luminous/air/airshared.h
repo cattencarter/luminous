@@ -1,7 +1,7 @@
 // The air light group's parameters, shared by C++ and MSL: sun shafts, volumetric light and
-// projector beams. LuminousPhotoMode::fillAirParams fills LuminousAirParams with what the translated
-// passes bind (their own uniforms and those bindDeferredShader gives them); fillAirBeams fills one
-// LuminousAirBeam per projector as addProjectorBeam computes it. LuminousAirDraw is the native
+// projector beams. LuminousPhotoMode::fillAirParams fills LuminousAirParams from photo mode's
+// settings and the frame's deferred state (what bindDeferredShader gives Firestorm's programs);
+// fillAirBeams fills one LuminousAirBeam per projector. LuminousAirDraw is the native
 // passes' own: the sizes and what one dispatch or draw adds.
 // The types are <simd/simd.h>'s, which have MSL's sizes and alignment on both sides.
 
@@ -74,7 +74,7 @@ struct LuminousAirParams
 
 static_assert(sizeof(LuminousAirParams) == 640, "LuminousAirParams must be 640 bytes in C++ and MSL");
 
-/// One projector, as addProjectorBeam binds it.
+/// One projector's beam.
 struct LuminousAirBeam
 {
     simd_float4x4 projMat;   ///< luminous_pb_proj_mat: eye space to the projector's texture space

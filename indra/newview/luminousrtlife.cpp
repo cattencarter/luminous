@@ -297,10 +297,6 @@ namespace
         {
             return no("ray-traced reflections are switched off");
         }
-        if (!LuminousMetal::metal())
-        {
-            return no("traced reflections need the Metal renderer, and Luminous draws with OpenGL here");
-        }
         LL::RHI::Device* device = LL::RHI::viewerDevice();
         if (!device)
         {
@@ -1135,10 +1131,6 @@ bool supported()
 {
     // available()'s questions about the Mac, without the option and without its log line
     static LLCachedControl<bool> before_apple9(gSavedSettings, "LuminousRTAllowBeforeApple9", false);
-    if (!LuminousMetal::metal())
-    {
-        return false;
-    }
     LL::RHI::Device* device = LL::RHI::viewerDevice();
     if (!device)
     {

@@ -37,7 +37,7 @@
 #include "llglslshader.h"
 #include "llmemory.h"
 #include "llrhi.h"
-#include "llrhigl.h" // [Viewer Lab] GLNames
+#include "llrhiglnames.h" // [Viewer Lab] GLNames
 #include "llthread.h"
 #include "llrendertarget.h" // [Viewer Lab]
 #include <glm/gtc/type_ptr.hpp>
@@ -142,11 +142,10 @@ static void delete_buffers(S32 count, GLuint* buffers)
 }
 
 
-// [Viewer Lab] The GL backend functions below do nothing when GL is not the backend chosen at
-// startup, as llgl.cpp's gl_is_backend and llrender.cpp's drain_gl_errors.
-static bool gl_is_backend()
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
+    return false;
 }
 
 // [Viewer Lab] LLVertexBuffer's record of the buffer bound on a target
@@ -1484,6 +1483,7 @@ const U32 LLVertexBuffer::sGLMode[LLRender::NUM_MODES] =
 //static
 void LLVertexBuffer::setupClientArrays(U32 data_mask)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL's vertex arrays only
     if (sLastMask != data_mask)
     {
         for (U32 i = 0; i < TYPE_MAX; ++i)
@@ -1675,7 +1675,7 @@ static bool metal_index_check()
 {
     static const bool on = [] {
         const char* debug = getenv("LL_METAL_DEBUG");
-        return debug && std::string(debug) == "1" && LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
+        return debug && std::string(debug) == "1";
     }();
     return on;
 }
@@ -2008,7 +2008,7 @@ void LLVertexBuffer::vertexStreams(U32 data_mask, const U32* offsets, LL::RHI::V
     streams.offset[TYPE_TEXTURE_INDEX] = offsets[TYPE_VERTEX] + 12;
 }
 
-// [Viewer Lab] The factors are eBlendFactor's order (llrhigl.cpp's static_assert)
+// [Viewer Lab] The factors are eBlendFactor's order
 //static
 void LLVertexBuffer::describePipeline(U32 mode, U32 data_mask, const LL::RHI::PassFormats& pass, LL::RHI::PipelineDesc& pipeline)
 {
@@ -2060,20 +2060,6 @@ void LLVertexBuffer::initClass(LLWindow*) // [Viewer Lab] the window is not used
 {
     llassert(sVBOPool == nullptr);
     sVBOPool = create_vbo_pool(); // [Viewer Lab]
-}
-
-// [Viewer Lab]
-//static
-U32 LLVertexBuffer::genGLBuffer()
-{
-    return gen_buffer();
-}
-
-// [Viewer Lab]
-//static
-void LLVertexBuffer::deleteGLBuffers(S32 count, U32* buffers)
-{
-    delete_buffers(count, buffers);
 }
 
 // [Viewer Lab]
@@ -2880,11 +2866,14 @@ void LLVertexBuffer::setBuffer()
 }
 
 // [Viewer Lab] setBuffer's attribute setup for the bound program's mask (gl_set_buffer), with the
-// offsets of the attributes' streams given, so the render interface's GL backend sets attributes
-// up the same way (llrhigl.cpp).
+// offsets of the attributes' streams given. GL code only: nothing without a GL backend.
 //static
 void LLVertexBuffer::setupVertexAttributes(U32 data_mask, const U32* offsets)
 {
+    if (!gl_is_backend())
+    {
+        return;
+    }
     STOP_GLERROR;
     U8* base = nullptr;
 

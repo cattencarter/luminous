@@ -2490,7 +2490,7 @@ bool MetalEncoder::resolveCopy(Texture* src, Texture* dst, U32 level, U32 layer)
     // pass resolves into a destination with usage RenderTarget, Unknown or ShaderRead with no validation line. Store
     // and resolve, not MultisampleResolve alone (MTLRenderPass.h:41-42 are separate actions): the samples are stored
     // too, so a later Load of the source (the next segment of a pass, or another resolve) reads them, as GL's
-    // glBlitFramebuffer leaves its source (llrhigl.cpp copyTexture).
+    // glBlitFramebuffer leaves its source.
     MTL4RenderPassDescriptor* pass = [MTL4RenderPassDescriptor new];
     pass.colorAttachments[0].texture = metalTexture(src);
     pass.colorAttachments[0].loadAction = MTLLoadActionLoad;

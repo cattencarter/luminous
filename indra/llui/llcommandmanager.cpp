@@ -34,6 +34,8 @@
 #include "llerror.h"
 #include "llxuiparser.h"
 
+#include <set>   // <Luminous>
+
 
 //
 // LLCommandId class
@@ -64,6 +66,7 @@ LLCommand::Params::Params()
     , is_flashing_allowed("is_flashing_allowed", false)
     , control_name("control_name")      // <FS:Zi> Add control_name to toolbar buttons
     , checkbox_control("checkbox_control")      // <FS:Zi> Add checkbox control toggle
+    , feature("feature")    // <Luminous>
 {
 }
 
@@ -162,6 +165,29 @@ void LLCommandManager::addCommand(LLCommand * command)
 }
 
 //static
+// <Luminous>
+namespace
+{
+    std::set<std::string>& enabledFeatures()
+    {
+        static std::set<std::string> features;
+        return features;
+    }
+}
+
+void LLCommandManager::setFeatureEnabled(const std::string& feature, bool enabled)
+{
+    if (enabled)
+    {
+        enabledFeatures().insert(feature);
+    }
+    else
+    {
+        enabledFeatures().erase(feature);
+    }
+}
+// </Luminous>
+
 bool LLCommandManager::load()
 {
     LLCommandManager& mgr = LLCommandManager::instance();
@@ -188,6 +214,12 @@ bool LLCommandManager::load()
 
     for (const LLCommand::Params& commandParams : commandsParams.commands)
     {
+        // <Luminous> a command of a feature that is off
+        if (commandParams.feature.isProvided() && !enabledFeatures().count(commandParams.feature()))
+        {
+            continue;
+        }
+        // </Luminous>
         LLCommand * command = new LLCommand(commandParams);
 
         mgr.addCommand(command);

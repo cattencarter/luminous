@@ -107,13 +107,7 @@ void setTitleCocoa(NSWindowRef window, const std::string &title);   // <FS:CR> S
 NSWindowRef createNSWindow(int x, int y, int width, int height);
 bool setNSWindowTitle(NSWindowRef window, const char* title); // [Viewer Lab] UTF-8; false when it is not
 
-#include <OpenGL/OpenGL.h>
-
-void setOpenGLViewMetalLayer(bool use); // [Viewer Lab]
 GLViewRef createOpenGLView(NSWindowRef window, unsigned int samples, bool vsync);
-void createOpenGLContext(GLViewRef view, bool vsync); // [Viewer Lab]
-void glSwapBuffers(void* context);
-unsigned long getVramSize(GLViewRef view); // [Viewer Lab] uses no view: also the CGL query's
 void makeOpenGLViewLayer(GLViewRef view); // [Viewer Lab]
 float getDeviceUnitSize(GLViewRef view);
 float getWindowBackingScale(GLViewRef view); // <Luminous/> the screen's, with HiDPI or without

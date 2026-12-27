@@ -30,7 +30,7 @@
 #include "llrender.h"
 #include "llgl.h"
 #include "llrhi.h" // [Viewer Lab]
-#include "llrhigl.h" // [Viewer Lab] GLNames
+#include "llrhiglnames.h" // [Viewer Lab] GLNames
 #include "llthread.h" // [Viewer Lab] on_main_thread
 
 // [Viewer Lab] metalFacadeClear's declaration, with llrhi.cpp's guard: off Darwin LL_RHI_METAL is 0
@@ -44,11 +44,10 @@
 LLRenderTarget* LLRenderTarget::sBoundTarget = NULL;
 U32 LLRenderTarget::sBytesAllocated = 0;
 
-// [Viewer Lab] LLRenderTarget's GL backend functions below do nothing when GL is not the backend chosen at startup,
-// as llimagegl.cpp's and llvertexbuffer.cpp's gl_is_backend.
-static bool gl_is_backend()
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
 {
-    return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
+    return false;
 }
 
 static LL::RHI::Device* stack_device(); // [Viewer Lab] below, with the stack's passes

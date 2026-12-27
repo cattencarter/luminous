@@ -475,6 +475,9 @@ public:
     virtual void deleteProtectedData(const std::string& data_type,
                                      const std::string& data_id)=0;
 
+    // <Luminous> delete every item of one type from the store
+    virtual void deleteProtectedDataType(const std::string& data_type) {}
+
     // persist data in a protected store's map
     virtual void addToProtectedMap(const std::string& data_type,
                                    const std::string& data_id,

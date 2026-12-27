@@ -54,8 +54,7 @@ extern bool gSnapshot;
 // - DoFGather: one native render pass into the HDR frame, colour only.
 // Live, a tile whose every blur in and round it is large is gathered at half size (at least 8 pixels of
 // blur) or quarter size (at least 32), its samples spaced as far apart as its texels; every other blurred
-// tile, and every tile of a picture's frame, is gathered at each pixel exactly as the translated gather
-// does.
+// tile, and every tile of a picture's frame, is gathered at each pixel.
 //
 // In a frame drawn for MetalFX temporal (LuminousMetal::temporalSettles, LuminousMetalFXTemporalSettleEnhance) the
 // camera is jittered, and a blur gathered from the jittered frame and its circle of confusion changes its shape at
@@ -217,10 +216,6 @@ namespace
     bool pollLibrary()
     {
         State& s = state();
-        if (!LuminousMetal::metal())
-        {
-            return true; // never on OpenGL
-        }
         if (s.layer.notNull() && s.layerFrame + 2 < LuminousMetal::context().frame)
         {
             s.layer = nullptr;
@@ -385,7 +380,7 @@ namespace
 
     // The coarse gathers' spirals, and the reach and mip levels everything needs, from what
     // fillDoFParams gave. A coarse tile's samples lie at least its texels' spacing apart: fewer of them,
-    // read at a coarser level to match, as the translated gather thins its spiral for its budget.
+    // read at a coarser level to match.
     void fillNativeParams(LuminousDoFParams& p, bool coarse, U32 chain_levels)
     {
         // The layer's texels read the source up to half a pixel off their own: a pixel more of reach.
@@ -692,10 +687,6 @@ namespace LuminousMetal
     {
         table.fn[size_t(Pass::DoFTiles)] = drawTiles;
         table.fn[size_t(Pass::DoFGather)] = drawGather;
-        if (!metal())
-        {
-            return;
-        }
         RHI::onViewerDeviceRelease(forgetDevice);
         doOnIdleRepeating(pollLibrary);
     }

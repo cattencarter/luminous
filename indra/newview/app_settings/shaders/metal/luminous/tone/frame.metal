@@ -1,7 +1,6 @@
 // The picture frame over the finished live view: what a render in a shape of its own keeps. Outside the
 // picture the view is dimmed, not hidden, so what is near can still be seen; a thin light line runs along
-// the picture's edge, just inside. One fullscreen pass into the next post-processing target, as the
-// OpenGL pass (luminousFrameF.glsl) draws it.
+// the picture's edge, just inside. One fullscreen pass into the next post-processing target.
 
 #include "luminous/common/fullscreen.h"
 #include "luminous/tone/toneshared.h"

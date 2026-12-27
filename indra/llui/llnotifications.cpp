@@ -1311,7 +1311,9 @@ bool LLNotifications::uniqueFilter(LLNotificationPtr pNotif)
     }
 
     // checks against existing unique notifications
-    for (LLNotificationMap::iterator existing_it = mUniqueNotifications.find(pNotif->getName());
+    // <Luminous/> lower_bound(), not find(): on a multimap find() gives any entry with that key, and the
+    // walk below needs the first one.
+    for (LLNotificationMap::iterator existing_it = mUniqueNotifications.lower_bound(pNotif->getName());
         existing_it != mUniqueNotifications.end();
         ++existing_it)
     {
@@ -1373,7 +1375,9 @@ bool LLNotifications::failedUniquenessTest(const LLSD& payload)
         // Update the existing unique notification with the data from this particular instance...
         // This guarantees that duplicate notifications will be collapsed to the one
         // most recently triggered
-        for (LLNotificationMap::iterator existing_it = mUniqueNotifications.find(pNotif->getName());
+        // <Luminous/> lower_bound(), not find(): on a multimap find() gives any entry with that key, and the
+        // walk below needs the first one.
+        for (LLNotificationMap::iterator existing_it = mUniqueNotifications.lower_bound(pNotif->getName());
             existing_it != mUniqueNotifications.end();
             ++existing_it)
         {
@@ -1393,7 +1397,9 @@ bool LLNotifications::failedUniquenessTest(const LLSD& payload)
         // Add to the existing unique notification with the data from this particular instance...
         // This guarantees that duplicate notifications will be collapsed to the one
         // most recently triggered
-        for (LLNotificationMap::iterator existing_it = mUniqueNotifications.find(pNotif->getName());
+        // <Luminous/> lower_bound(), not find(): on a multimap find() gives any entry with that key, and the
+        // walk below needs the first one.
+        for (LLNotificationMap::iterator existing_it = mUniqueNotifications.lower_bound(pNotif->getName());
             existing_it != mUniqueNotifications.end();
             ++existing_it)
         {

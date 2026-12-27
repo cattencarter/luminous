@@ -563,7 +563,7 @@ public:
         std::string tip;
         if (!LuminousPhotoMode::isOn())
         {
-            tip = LuminousPhotoMode::needsOpenGLText();
+            tip = LuminousPhotoMode::unavailableText();
         }
         else if (LLTabContainer* tabs = mOwner->tabs())
         {
@@ -964,17 +964,6 @@ bool LuminousFloater::postBuild()
                 }
             }, current))->getFile();
         });
-    }
-    // MetalFX temporal runs on Metal only: its rows are not shown on OpenGL
-    if (!LuminousMetal::metal())
-    {
-        for (const char* name : { "metalfx_temporal_lp", "metalfx_temporal_rest_lp" })
-        {
-            if (LLView* row = findChild<LLView>(name))
-            {
-                row->setVisible(false);
-            }
-        }
     }
     for (const char* tab : TABS)
     {
@@ -1784,12 +1773,12 @@ void LuminousFloater::refreshLogSliders()
 
 namespace
 {
-    // An effect's rows show when it can be switched on and off on this renderer. On OpenGL every
-    // effect can; on Metal alpha sorting shows while LuminousMetalAlphaSort is set (as it is by default).
+    // An effect's rows show when it can be switched on and off: alpha sorting shows while
+    // LuminousMetalAlphaSort is set (as it is by default).
     bool alphaSortOffered()
     {
         static LLCachedControl<U32> on_metal(gSavedSettings, "LuminousMetalAlphaSort", 1);
-        return !LuminousMetal::metal() || on_metal() != 0;
+        return on_metal() != 0;
     }
 
     const char* const ALPHA_SORT_ROW = "alpha_sort_lp";
@@ -2631,7 +2620,7 @@ void LuminousFloater::refreshRTReflections()
     }
     showRestLine("rt_reflections_rest", "rt_reflections_rest_lp",
                  supported ? std::string()
-                           : getString(LuminousMetal::metal() ? "rt_reflections_needs_m3" : "rt_reflections_needs_metal"));
+                           : getString("rt_reflections_needs_m3"));
 }
 
 bool LuminousFloater::handleToolTip(S32 x, S32 y, MASK mask)
@@ -3669,37 +3658,18 @@ namespace
         {
             return; // drawn only during a render, which photo mode makes
         }
-        if (!LuminousMetal::translatedPasses())
+        // The back buffer's own pass of the target stack, cleared
+        // to black with its depth, the interface drawn into it and the
+        // frame presented, as display_startup draws. Between a render's
+        // frames rawSnapshot has unbound its targets; with one still
+        // bound, the back buffer is not the stack's, and nothing is drawn.
+        gGL.flush();
+        if (LLRenderTarget::getCurrentBoundTarget())
         {
-            // Metal: the back buffer's own pass of the target stack, cleared
-            // to black with its depth, the interface drawn into it and the
-            // frame presented, as display_startup draws. Between a render's
-            // frames rawSnapshot has unbound its targets; with one still
-            // bound, the back buffer is not the stack's, and nothing is drawn.
-            gGL.flush();
-            if (LLRenderTarget::getCurrentBoundTarget())
-            {
-                return;
-            }
-            LLRenderTarget::setClearColor(0.f, 0.f, 0.f, 0.f);
-            LLRenderTarget::clearCurrent(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
-            {
-                LLGLSUIDefault gls_ui;
-                gViewerWindow->setup2DRender();
-                gViewerWindow->draw();
-                gGL.flush();
-            }
-            LLVertexBuffer::unbind();
-            if (LL::RHI::Device* device = LL::RHI::viewerDevice(); device && device->surface())
-            {
-                device->surface()->present();
-            }
-            gViewerWindow->getWindow()->swapBuffers();
             return;
         }
-        gGL.flush();
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+        LLRenderTarget::setClearColor(0.f, 0.f, 0.f, 0.f);
+        LLRenderTarget::clearCurrent(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
         {
             LLGLSUIDefault gls_ui;
             gViewerWindow->setup2DRender();
@@ -3707,6 +3677,10 @@ namespace
             gGL.flush();
         }
         LLVertexBuffer::unbind();
+        if (LL::RHI::Device* device = LL::RHI::viewerDevice(); device && device->surface())
+        {
+            device->surface()->present();
+        }
         gViewerWindow->getWindow()->swapBuffers();
     }
 }

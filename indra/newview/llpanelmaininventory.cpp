@@ -26,6 +26,7 @@
 
 #include "llviewerprecompiledheaders.h"
 #include "llpanelmaininventory.h"
+#include "luminousai.h"   // <Luminous>
 
 #include "llagent.h"
 #include "llagentbenefits.h"
@@ -2167,6 +2168,7 @@ void LLPanelMainInventory::initListCommandsHandlers()
     //mEnableCallbackRegistrar.add("Inventory.GearDefault.Visible", boost::bind(&LLPanelMainInventory::isActionVisible, this, _2));
     // </FS:Ansariel>
     mMenuGearDefault = LLUICtrlFactory::getInstance()->createFromFile<LLToggleableMenu>("menu_inventory_gear_default.xml", gMenuHolder, LLViewerMenuHolderGL::child_registry_t::instance());
+    LuminousAI::removeMenuItems(mMenuGearDefault);   // <Luminous> the assistant's Undo and Redo, while it is off
     mGearMenuButton->setMenu(mMenuGearDefault, LLMenuButton::MP_BOTTOM_LEFT, true);
     mMenuViewDefault = LLUICtrlFactory::getInstance()->createFromFile<LLToggleableMenu>("menu_inventory_view_default.xml", gMenuHolder, LLViewerMenuHolderGL::child_registry_t::instance());
     if (mViewMenuButton) // <FS:Ansariel> Keep better inventory layout

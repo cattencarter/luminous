@@ -53,20 +53,21 @@ class LLVOAvatar;
  */
 namespace LuminousPhotoMode
 {
-    /// True with the OpenGL renderer; with Metal while LuminousMetalPhotoModeDev
-    /// is on, each effect then by its own switch (LuminousMetal::on). Asked so
+    /// True while LuminousMetalPhotoModeDev is on, each effect then by its own
+    /// switch (LuminousMetal::on). Asked so
     /// that photo mode's hooks in Firestorm's files stay marked as such. Off,
     /// every feature below is off, and nothing of photo mode is drawn,
     /// allocated or bound.
     bool isOn();
-    /// Renders (accumulated frames, read back as light): with OpenGL always,
-    /// with Metal once the render group's native passes are on.
+    /// Renders (accumulated frames, read back as light): once the render
+    /// group's native passes are on.
     bool rendersAvailable();
-    /// rendersAvailable(); when not, the notice that a render needs OpenGL.
+    /// rendersAvailable(); when not, the notice that says why (unavailableText).
     bool rendersAvailableOrSay();
-    /// What the sidebar and the ways into a render say when photo mode is off.
-    std::string needsOpenGLText();
-    /// isOn(); when off, a notice that photo mode needs OpenGL first. For the
+    /// What the sidebar and the ways into a render say when photo mode or a
+    /// pass a render needs is off: the switches that turn them off with Metal.
+    std::string unavailableText();
+    /// isOn(); when off, the notice that says why (unavailableText). For the
     /// commands that start a render.
     bool availableOrSay();
     /// While photo mode is off, and with it the sidebar: shows Firestorm's own
@@ -129,12 +130,10 @@ namespace LuminousPhotoMode
     /// Faint worn layers drawn as Second Life draws them, writing their
     /// depth (LuminousPhotoAlphaSortFaintSL).
     bool alphaSortFaintAsSecondLife();
-    void allocateBuffers(U32 resX, U32 resY);
     void releaseBuffers();
     /// A 1 x 1 shadow map read in place of an empty projector slot's: the
-    /// sun pass reads both slots' maps always, and Apple's GL gives a map
-    /// its memory once it is read -- 250 MB at the peak of a render at
-    /// twice a 2560-wide window, no projector casting shadows.
+    /// sun pass reads both slots' maps always, and a projector's map is made
+    /// only when a projector casts into its slot.
     void allocateNoSpotShadow();
     LLRenderTarget* noSpotShadow(); ///< null until allocated
     /// At start-up (LLAppViewer::init), once per install: a word on a Mac
@@ -169,9 +168,9 @@ namespace LuminousPhotoMode
 
     /// Photo mode's depth of field, LuminousPhotoDoF: Firestorm's, with its
     /// focus and its lens settings, but blurred at full resolution in HDR,
-    /// before tonemapping. depthOfField() says whether its shader is built;
-    /// drawsDepthOfField() whether it replaces Firestorm's blur this frame
-    /// (it falls back to Firestorm's if its shader did not build).
+    /// before tonemapping. depthOfField() says whether it is on with its
+    /// native passes ready; drawsDepthOfField() whether it replaces
+    /// Firestorm's blur this frame.
     bool depthOfField();
     bool drawsDepthOfField();
     /// Whether depth of field (RenderDepthOfField) is drawn in this frame:
@@ -181,11 +180,12 @@ namespace LuminousPhotoMode
     bool depthOfFieldNow();
 
     /// The target Firestorm's circle-of-confusion pass draws into for the
-    /// blur below, at the frame's size, with mip levels its flush makes.
+    /// blur below, at the frame's size; the native gather makes the mip
+    /// levels it reads.
     LLRenderTarget* depthOfFieldSource(U32 width, U32 height);
     /// The blur itself, called from LLPipeline::renderDoF after Firestorm's
     /// circle-of-confusion pass has written colour and blur radius to cof
-    /// (depthOfFieldSource(), or any target, which is then copied there).
+    /// (depthOfFieldSource(), or any target).
     /// Writes hdr_screen's colour; max_cof is the largest radius, in pixels.
     void renderDepthOfField(LLRenderTarget* cof, LLRenderTarget* hdr_screen, F32 max_cof);
 
@@ -259,7 +259,7 @@ namespace LuminousPhotoMode
 
     /// Photo mode's live view (LuminousPhotoLiveScale): while a shot is set
     /// up, the 3D frame renders at this fraction of the window's pixels each
-    /// way and is scaled up to it (upscaling() then), the interface drawn
+    /// way and is scaled up to it (liveViewSmaller() then), the interface drawn
     /// sharp over it. 0 in the setting, Standard, as Luminous ships: one pixel
     /// per point, one over the backing scale of the screen the window is on,
     /// so a Retina display renders as many pixels as a standard one of its
@@ -275,7 +275,7 @@ namespace LuminousPhotoMode
     /// over the display's backing scale.
     F32 settingLiveScale();
     /// MetalFX temporal (LuminousMetalFXTemporal) at the chosen preview resolution: Off -- switched off, or Metal
-    /// cannot run it here (OpenGL, no temporal scaler) -- Scales, or rests: at full size there is nothing to scale,
+    /// cannot run it here (no temporal scaler) -- Scales, or rests: at full size there is nothing to scale,
     /// and below a third each way (Quarter) is beyond the scaler's range, where the plain filter scales.
     enum class Temporal { Off, Scales, RestsAtFull, RestsBeyondRange };
     Temporal temporal();
@@ -319,8 +319,6 @@ namespace LuminousPhotoMode
     };
     /// A HoldSettingTips or a HoldShaderRebuilds is held.
     bool settingTipsHeld();
-    /// The present pass scales a smaller frame up to the window.
-    bool upscaling();
     /// The main targets are smaller than the world view: the live view is
     /// rendered at a smaller scale and must be scaled up when presented.
     bool liveViewSmaller();
@@ -374,9 +372,8 @@ namespace LuminousPhotoMode
     /// Held while settings are set together -- a style, a preset, a tab's
     /// reset -- so that the shaders are rebuilt once, as the hold ends, and
     /// not once for every setting that changes them (handleSetShaderChanged
-    /// rebuilds all of them at once). Apple's OpenGL keeps about 1.5 MB of
-    /// every rebuild, and without the hold twenty styles applied in turn
-    /// rebuild them 28 times.
+    /// rebuilds all of them at once): without the hold twenty styles applied
+    /// in turn rebuild them 28 times.
     class HoldShaderRebuilds
     {
     public:
@@ -387,13 +384,17 @@ namespace LuminousPhotoMode
     };
     /// True while held: the rebuild asked for is noted, for the hold's end.
     bool holdShaderRebuild();
-    /// On Metal, true while held: the pipeline's buffers asked to be made again (releaseGLBuffers and
+    /// True while held: the pipeline's buffers asked to be made again (releaseGLBuffers and
     /// createGLBuffers) are made again once, as the hold ends, before the shaders. Metal gives each set of targets
     /// its memory at once and keeps the sets it replaces until the frame ends, so a change of graphics level,
-    /// whose settings each made them again, held eight sets at once (7-10 GB at a 5K window). False on OpenGL.
+    /// whose settings each made them again, held eight sets at once (7-10 GB at a 5K window).
     bool holdBufferRebuild();
 
     bool holdExposure(); ///< a frame after the first of an accumulated render: keep the exposure
+    /// The Look's Exposure lock (LuminousExposureLock, not kept between sessions): while on, the dynamic
+    /// exposure is not metered, so the live view and every render keep the value it had when the lock went on.
+    /// Independent of photo mode.
+    bool exposureLocked();
     void setAccumulationFrame(S32 frame); ///< -1 when no snapshot is being accumulated
     void setAccumulationFrames(S32 frames); ///< how many the render has; 0 after it
     /// A render's margin (LuminousSnapshotMargin): the frame is drawn this
@@ -489,7 +490,7 @@ namespace LuminousPhotoMode
     /// contrast, saturation, white balance, black and white and sepia on the
     /// exposed scene-linear frame, and a choice of tonemapper -- Firestorm's
     /// two, AgX, AgX Punchy, Hable's filmic. At its defaults it changes
-    /// nothing. Always on in photo mode with OpenGL; with Metal by its switch.
+    /// nothing. On in photo mode by its switch.
     bool look();
     /// Called from LLPipeline::tonemap, after Firestorm's own uniforms.
     void bindLookUniforms(LLGLSLShader& shader);

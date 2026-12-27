@@ -34,12 +34,13 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llfloaterpreference.h"
+#include "luminousai.h"   // <Luminous>
 
 #include "message.h"
 #include "llfloaterautoreplacesettings.h"
 #include "llagent.h"
 #include "llagentcamera.h"
-#include "llappviewer.h" // [Viewer Lab] save_user_settings
+#include "llappviewer.h" // [Viewer Lab] save_user_settings, metal_session_settings
 #include "llcheckboxctrl.h"
 #include "llcolorswatch.h"
 #include "llcombobox.h"
@@ -686,6 +687,7 @@ bool LLFloaterPreference::postBuild()
     gSavedPerAccountSettings.getControl("AnimationUploadFolder")->getSignal()->connect(boost::bind(&LLFloaterPreference::onChangeAnimationFolder, this));
 
     LLTabContainer* tabcontainer = getChild<LLTabContainer>("pref core");
+    LuminousAI::addPreferencesTab(tabcontainer);   // <Luminous> the AI tab, only while the assistant is on
     if (!tabcontainer->selectTab(gSavedSettings.getS32("LastPrefTab")))
         tabcontainer->selectFirstTab();
 
@@ -1128,6 +1130,8 @@ void LLFloaterPreference::cancel(const std::vector<std::string> settings_to_skip
 
 void LLFloaterPreference::onOpen(const LLSD& key)
 {
+    LuminousAI::refreshSwitch(this);   // <Luminous> the AI switch is not tied to its setting
+
     // this variable and if that follows it are used to properly handle do not disturb mode response message
     static bool initialized = false;
     // if user is logged in and we haven't initialized do not disturb mode response yet, do it
@@ -1286,12 +1290,6 @@ void LLFloaterPreference::onOpen(const LLSD& key)
             panel->onOpen(key);
     }
     // </FS:Ansariel>
-
-    LLPanelPreferenceGraphics* graphics_panel = findChild<LLPanelPreferenceGraphics>("display");
-    if (graphics_panel)
-    {
-        graphics_panel->refreshBackendSwitch();
-    }
 
     // Make sure the current state of prefs are saved away when
     // when the floater is opened.  That will make cancel do its
@@ -1618,7 +1616,7 @@ void LLFloaterPreference::onBtnOK(const LLSD& userdata)
         }
 
         LLUIColorTable::instance().saveUserSettings();
-        save_user_settings(); // [Viewer Lab] keeps the stored MetalSessionOpen in a second instance
+        save_user_settings(); // [Viewer Lab] keeps the stored MetalStartOpen in a second instance
 // [SL:KB] - Patch: Viewer-CrashReporting | Checked: 2011-10-02 (Catznip-2.8.0e) | Added: Catznip-2.8.0e
         // We need to save all crash settings, even if they're defaults [see LLCrashLogger::loadCrashBehaviorSetting()]
         gCrashSettings.saveToFile(gSavedSettings.getString("CrashSettingsFile"), false);
@@ -4017,7 +4015,6 @@ bool LLPanelPreferenceGraphics::postBuild()
 
     resetDirtyChilds();
     setPresetText();
-    refreshBackendSwitch();
 
     LLPresetsManager* presetsMgr = LLPresetsManager::getInstance();
     presetsMgr->setPresetListChangeCallback(boost::bind(&LLPanelPreferenceGraphics::onPresetsListChange, this));
@@ -4055,14 +4052,9 @@ void luminous_bind_texture_compression(LLPanel* panel)
     {
         return;
     }
-    const bool metal = LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
-    if (metal)
-    {
-        box->setControlName("LuminousMetalTextureCompression");
-    }
-    // on Metal its own tool tip, in every shipped language; on OpenGL the checkbox keeps the XUI's (each language's
-    // text on the driver's compression, which is what OpenGL does)
-    if (metal && panel->hasString("texture_compression_metal_tip"))
+    box->setControlName("LuminousMetalTextureCompression");
+    // Metal's own tool tip, in every shipped language
+    if (panel->hasString("texture_compression_metal_tip"))
     {
         box->setToolTip(panel->getString("texture_compression_metal_tip"));
     }
@@ -4070,12 +4062,8 @@ void luminous_bind_texture_compression(LLPanel* panel)
 
 bool luminous_texture_compression_available()
 {
-    if (LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal)
-    {
-        LL::RHI::Device* device = LL::RHI::viewerDevice();
-        return device && device->capabilities().bcEncode;
-    }
-    return LLFeatureManager::getInstance()->isFeatureAvailable("RenderCompressTextures");
+    LL::RHI::Device* device = LL::RHI::viewerDevice();
+    return device && device->capabilities().bcEncode;
 }
 // </Luminous>
 void LLPanelPreferenceGraphics::draw()
@@ -4239,48 +4227,11 @@ void LLPanelPreferenceGraphics::resetDirtyChilds()
     }
 }
 
-void LLPanelPreferenceGraphics::refreshBackendSwitch()
-{
-    // The graphics backend switch (OpenGL or Metal from the next start) has no control_name: presets take every
-    // control of this panel, and a bound switch would make a preset change the backend. Shown only where Metal can run.
-    const bool selectable = LL::RHI::metalSelectable(LLOSInfo::instance().mMajorVer);
-    getChildView("graphics_backend_label")->setVisible(selectable);
-    getChildView("graphics_backend_note")->setVisible(selectable);
-    LLComboBox* backend = getChild<LLComboBox>("graphics_backend");
-    backend->setVisible(selectable);
-    backend->selectByValue(LLSD(LL::RHI::graphicsBackendEntry(gSavedSettings.getString("GraphicsBackend"))));
-    backend->resetDirty();
-    // <Luminous> MetalFX temporal (LuminousMetalFXTemporal), under the backend switch and shown with it; it applies
-    // at once, and only while Metal runs, so it is greyed on OpenGL and its hint says so
-    const bool on_metal = LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
-    LLUICtrl* temporal = getChild<LLUICtrl>("luminous_metalfx_temporal");
-    static const std::string temporal_tip = temporal->getToolTip();
-    temporal->setVisible(selectable);
-    temporal->setEnabled(on_metal);
-    temporal->setToolTip(on_metal ? temporal_tip : temporal_tip + " It works with Metal only.");
-    // </Luminous>
-}
-
-void LLPanelPreferenceGraphics::apply()
-{
-    LLPanelPreference::apply();
-    // The switch applies from the next start; the saved choice is what the start reads.
-    LLComboBox* backend = getChild<LLComboBox>("graphics_backend");
-    const std::string value =
-        LL::RHI::graphicsBackendToSave(gSavedSettings.getString("GraphicsBackend"), backend->getValue().asString());
-    if (!value.empty())
-    {
-        gSavedSettings.setString("GraphicsBackend", value);
-        LL_INFOS() << "Graphics backend: GraphicsBackend " << value << " from Preferences, from the next start" << LL_ENDL;
-    }
-}
-
 void LLPanelPreferenceGraphics::cancel(const std::vector<std::string> settings_to_skip)
 {
     // <FS:Ansariel> Improved graphics preferences
     resetDirtyChilds();
     LLPanelPreference::cancel(settings_to_skip);
-    refreshBackendSwitch();
 }
 void LLPanelPreferenceGraphics::saveSettings()
 {
@@ -5961,12 +5912,14 @@ void FSPanelPreferenceBackup:: doRestoreSettings(const LLSD& notification, const
 
         // start clean
         LL_INFOS("SettingsBackup") << "clearing global settings" << LL_ENDL;
+        const LLSD metal_session = metal_session_settings(); // <Luminous/> this session's, never a backup's
         gSavedSettings.resetToDefaults();
-        LLFeatureManager::getInstance()->applyRecommendedSettings();  
+        LLFeatureManager::getInstance()->applyRecommendedSettings();
 
         // run restore on global controls
         LL_INFOS("SettingsBackup") << "restoring global settings from backup" << LL_ENDL;
         gSavedSettings.loadFromFile(backup_global_name);
+        set_metal_session_settings(metal_session); // <Luminous/>
         LL_INFOS("SettingsBackup") << "saving global settings" << LL_ENDL;
         gSavedSettings.saveToFile(global_name, true);
     }

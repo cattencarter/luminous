@@ -46,15 +46,15 @@
 extern bool gSnapshotNoPost;
 
 // The lens on Metal, native: the vignette, the bloom chain with clarity, halation and bloom, the anamorphic streaks,
-// the lens flare, and chromatic aberration, distortion and glitch. Each pass computes what its translated pass in
-// luminousphotomode.cpp computes, from the same numbers (fillLensParams); the lens/*.metal files say how.
+// the lens flare, and chromatic aberration, distortion and glitch. Each pass draws with photo mode's numbers
+// (fillLensParams, luminousphotomode.cpp); the lens/*.metal files say how.
 //
-// What the native passes do differently from the translated ones, where it changes the work and not the picture:
+// How the work is shared between the passes:
 // - The bloom chain is made once a frame for clarity, halation and bloom, not once for each, and each of them only
 //   steps its own up chain. Halation adds light, so bloom after halation makes the chain again from the frame
 //   halation drew; clarity changes only local contrast, so halation and bloom read the chain made before it.
 // - Clarity and halation rewrite the frame in one pass when both are drawn. Bloom, the chain's last reader, steps its
-//   up chain in the down chain itself, as the translated chain does, and blends in place when it has no glow.
+//   up chain in the down chain itself, and blends in place when it has no glow.
 // - Chromatic aberration and distortion are one pass; glitch joins them when aberration is off, reading through the
 //   distortion directly.
 // - The streaks are one dispatch, a threadgroup per row holding the row in its memory through every spread.
@@ -238,10 +238,6 @@ namespace LuminousMetal
         // libraries load and compile in the background; the passes are said ready when every pipeline has compiled.
         bool poll()
         {
-            if (!metal())
-            {
-                return true; // OpenGL: the translated passes, nothing to load
-            }
             Programs& p = programs();
             RHI::Device* device = RHI::viewerDevice();
             if (!device || !device->capabilities().nativePrograms || !device->capabilities().computePasses ||
@@ -339,7 +335,7 @@ namespace LuminousMetal
 
         /// The down chain (half the chain's size and five levels below it) and clarity's and halation's up chains from
         /// a quarter (the half-size level they read is made where they read it). Bloom, the chain's last reader in a
-        /// frame, steps its up chain in the down chain itself, as the translated chain does.
+        /// frame, steps its up chain in the down chain itself.
         struct Chain
         {
             OwnTexture down;
@@ -394,7 +390,7 @@ namespace LuminousMetal
             c.madeFrame = ~0ull;
         }
 
-        /// The down chain's six levels from the frame, as the translated chain sizes them: from the full frame, so
+        /// The down chain's six levels from the frame, sized from the full frame, so
         /// the blur covers the same share of it when the live view renders smaller. In the open compute pass.
         bool makeDownChain(RHI::Encoder& encoder, RHI::Texture* frame, U32 frame_width, U32 frame_height)
         {
@@ -603,7 +599,7 @@ namespace LuminousMetal
             RHI::Encoder* encoder = encoderFor(frame);
             if (!encoder || gSnapshotNoPost)
             {
-                return false; // a snapshot without post-processing has none, as the translated vignette
+                return false; // a snapshot without post-processing has no vignette
             }
             LuminousLensParams params;
             LuminousPhotoMode::fillLensParams(params, targets.frame->getWidth(), targets.frame->getHeight());
@@ -657,7 +653,7 @@ namespace LuminousMetal
             }
             if (params.bloomGlow <= 0.001f)
             {
-                params.bloomGlow = 0.f; // as the translated bloom, which draws no glow below this
+                params.bloomGlow = 0.f; // no glow below this
             }
             // Bloom alone without its glow blends in place; anything else draws the frame anew into the other target.
             const bool in_place = set.bloom && !set.clarity && !set.halation && params.bloomGlow == 0.f;
@@ -760,7 +756,7 @@ namespace LuminousMetal
             targets.swapped = !in_place;
             if (set.halation || set.bloom)
             {
-                // bloom after halation reads the frame halation drew, as the translated chain does; after bloom the
+                // bloom after halation reads the frame halation drew; after bloom the
                 // down chain holds bloom's blur
                 c.stale = true;
             }

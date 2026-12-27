@@ -469,22 +469,27 @@ extern bool gSimulateMemLeak;
 // LLAppViewer::init before the window, and never read again, so a later change of the setting cannot open
 // the world. The world is off in the mode (llstartup.cpp, llpanellogin.cpp).
 extern bool gMetalUIDev;
-// [Viewer Lab] The Metal device's name from the startup check (BackendChoice::gpuName), for the CGL store's key in
-// create_viewer_device; empty on GL.
+// [Viewer Lab] The Metal device's name from the startup check (BackendChoice::gpuName), for the Metal shader cache's
+// key in create_viewer_device.
 extern std::string gMetalGPUName;
-// [Viewer Lab] This start is GL because the last Metal session did not end normally: STATE_FIRST shows
-// MetalFellBackToOpenGL once.
-extern bool gMetalFellBack;
+// [Viewer Lab] A safe start: Metal failed in the last session, so LLViewerWindow lowers the graphics to level 0 and
+// STATE_FIRST shows MetalSafeStart once (llappviewer.cpp, begin_metal_safe_start).
+extern bool gMetalSafeStart;
 // [Viewer Lab] A Metal device that cannot start or go on, or a shader group that
 // fails on Metal: logs the string's text, shows it in a dialog (not in a test run
-// with an injected fault, nor in a golden run) and ends the viewer with fastQuit(1). MetalSessionOpen stays saved, so
-// the next start is GL with MetalFellBackToOpenGL; without the marker (the Metal UI dev mode, a second instance) the
-// text is "<string_name>NoFallback", which promises nothing. Main thread; does not return.
-void stop_for_metal_device_failure(const std::string& string_name);
+// with an injected fault or with injected set, nor in a golden run) and ends the viewer with fastQuit(1).
+// MetalFailed is set in the settings file first, so the next start is a safe start. Main thread; does not return.
+void stop_for_metal_device_failure(const std::string& string_name, bool injected = false);
 
 // [Viewer Lab] Saves gSavedSettings to the user's settings file (ClientSettingsFile, values that differ from the
-// defaults). A second instance first takes the MetalSessionOpen the file has now, so it never writes back the value it
-// read at its start, which a Metal session that ended since may have cleared.
+// defaults). A second instance first takes the Metal start's settings (MetalStartOpen, MetalFailed, the safe start's two) as the file has them
+// now, so it never writes back the values it read at its start, which a Metal session may have changed since.
 void save_user_settings();
+
+// [Viewer Lab] The Metal start's settings as gSavedSettings holds them, and the same values put
+// back: a settings restore keeps this session's values (in a second instance: the values the file has now), so a
+// backup never sets them.
+LLSD metal_session_settings();
+void set_metal_session_settings(const LLSD& values);
 
 #endif // LL_LLAPPVIEWER_H

@@ -422,6 +422,8 @@ bool LLWebRTCImpl::terminate()
     auto done_promise = std::make_shared<std::promise<void> >();
     std::future<void> done_future = done_promise->get_future();
 
+    mTerminating = true; // <Luminous/> the worker starts no device work from here on
+
     // Hand ownership of the connections to the shutdown thread.  Nothing on
     // this thread may touch them afterwards -- in the timeout case below the
     // shutdown thread is detached and may still be working through them.
@@ -430,23 +432,48 @@ bool LLWebRTCImpl::terminate()
 
     // Explicitely unregister observers before shutting down the threads.
     // shutdown_thread, if detached, can outlive observer.
-    mWorkerThread->BlockingCall([this]()
+    // <Luminous> Posted, not a BlockingCall: the worker can be held in the
+    // system's audio for as long as macOS shows its microphone question (a
+    // microphone start waits for the answer), and a BlockingCall here waited
+    // for it with no limit, outside the timeout below. The worker runs this
+    // before the shutdown work posted below, so the observer still goes first.
+    // The gate stops OnDevicesUpdated() first, so that a device change posts
+    // no new work to the worker during the shutdown.
     {
-        if (mDeviceModule)
+        std::lock_guard<std::mutex> lock(mDevicesUpdateGateMutex);
+        mDevicesUpdateGateClosed = true;
+    }
+    mWorkerThread->PostTask([deviceModule = mDeviceModule]()
+    {
+        if (deviceModule)
         {
-            mDeviceModule->SetObserver(nullptr);
+            deviceModule->SetObserver(nullptr);
         }
     });
-    mVoiceDevicesObserverList.clear();
+    // </Luminous>
+    {
+        std::lock_guard<std::mutex> lock(mVoiceDevicesObserverMutex); // <Luminous/>
+        mVoiceDevicesObserverList.clear();
+    }
 
     // shutdown_thread can be detached, then LLWebRTCImpl will be nulled out.
     // Capture what's needed in lambda, don't rely on [this].
+    // <Luminous> The threads, the device module and the factory are not moved out of their members here.
+    // A task that the worker or the signaling thread is in the middle of reads them through `this`
+    // (workerDeployDevices() and its start helpers at every step), and found them emptied under it: a
+    // crash at quit whenever the worker was busy with the audio devices. The shutdown thread works on its
+    // own pointers and references. The device module and the factory are cleared on the thread that uses
+    // them, between its tasks, and the threads are destroyed after the join below, once they have stopped.
+    // `this` stays valid for the shutdown thread: the caller deletes the object only after the join, and
+    // leaks it when the thread is detached.
     std::thread shutdown_thread(
-        [networkThread = std::move(mNetworkThread),
-        workerThread = std::move(mWorkerThread),
-        signalingThread = std::move(mSignalingThread),
-        deviceModule = std::move(mDeviceModule),
-        factory = std::move(mPeerConnectionFactory),
+        [this,
+        networkThread = mNetworkThread.get(),
+        workerThread = mWorkerThread.get(),
+        signalingThread = mSignalingThread.get(),
+        deviceModule = mDeviceModule,
+        factory = mPeerConnectionFactory,
+        // </Luminous>
         connections = std::move(connections),
         done_promise]() mutable
     {
@@ -506,26 +533,32 @@ bool LLWebRTCImpl::terminate()
         // Drain anything the closes posted before dropping the factory.
         signalingThread->BlockingCall([]() {});
 
-        signalingThread->BlockingCall([&factory]() {
+        signalingThread->BlockingCall([&factory, this]() {
             factory = nullptr;
+            mPeerConnectionFactory = nullptr; // <Luminous/> the member's reference too, on this thread
         });
 
         workerThread->BlockingCall(
-            [&deviceModule]()
+            [&deviceModule, this]()
         {
             if (deviceModule)
             {
                 deviceModule->ForceTerminate();
             }
             deviceModule = nullptr;
+            // <Luminous/> The member's reference too: on the worker and between its tasks, so that a
+            // task queued behind this one finds no module and no task sees it go while it runs.
+            mDeviceModule = nullptr;
         });
 
         // Explicitly clean WebRTC threads in dependency order before signalling completion.
         // The connections were closed and destroyed on the signaling thread, so it's safe
         // to clean.
-        signalingThread.reset();
-        workerThread.reset();
-        networkThread.reset();
+        // <Luminous> Stopped here, in that order; terminate() destroys them after the join.
+        signalingThread->Stop();
+        workerThread->Stop();
+        networkThread->Stop();
+        // </Luminous>
 
         done_promise->set_value();
     });
@@ -559,9 +592,27 @@ bool LLWebRTCImpl::terminate()
 
     shutdown_thread.join();
 
+    // <Luminous> The threads have stopped and nothing reads the members any more.
+    mSignalingThread.reset();
+    mWorkerThread.reset();
+    mNetworkThread.reset();
+    // </Luminous>
+
     webrtc::LogMessage::RemoveLogToStream(mLogSink);
     return true;
 }
+
+// <Luminous>
+// Takes only the two locks: the log sink's, which a message being passed on holds, and the device
+// observer list's, which the worker holds while it reports a device change. Neither is held across a
+// call into the system's audio, so this returns at once even when the worker is held there.
+void LLWebRTCImpl::detachCallbacks()
+{
+    mLogSink->detach();
+    std::lock_guard<std::mutex> lock(mVoiceDevicesObserverMutex);
+    mVoiceDevicesObserverList.clear();
+}
+// </Luminous>
 
 
 void LLWebRTCImpl::setAudioConfig(LLWebRTCDeviceInterface::AudioConfig config)
@@ -643,10 +694,15 @@ void LLWebRTCImpl::refreshDevices()
     mWorkerThread->PostTask([this]() { updateDevices(); });
 }
 
-void LLWebRTCImpl::setDevicesObserver(LLWebRTCDevicesObserver *observer) { mVoiceDevicesObserverList.emplace_back(observer); }
+void LLWebRTCImpl::setDevicesObserver(LLWebRTCDevicesObserver *observer)
+{
+    std::lock_guard<std::mutex> lock(mVoiceDevicesObserverMutex); // <Luminous/>
+    mVoiceDevicesObserverList.emplace_back(observer);
+}
 
 void LLWebRTCImpl::unsetDevicesObserver(LLWebRTCDevicesObserver *observer)
 {
+    std::lock_guard<std::mutex> lock(mVoiceDevicesObserverMutex); // <Luminous/>
     std::vector<LLWebRTCDevicesObserver *>::iterator it =
         std::find(mVoiceDevicesObserverList.begin(), mVoiceDevicesObserverList.end(), observer);
     if (it != mVoiceDevicesObserverList.end())
@@ -663,6 +719,13 @@ void LLWebRTCImpl::unsetDevicesObserver(LLWebRTCDevicesObserver *observer)
 // clean re-select; voice off goes through setVoiceEnabled(false).
 void LLWebRTCImpl::workerStartRecording()
 {
+    // <Luminous> No device work once terminate() has begun: the shutdown stops the devices itself.
+    if (mTerminating)
+    {
+        gWebRTCUpdateDevices = false;
+        return;
+    }
+    // </Luminous>
     // Only run capture while voice is enabled, and never cold-start it when
     // it's already running (that would cause the unmute hiss).
     if (!mDeviceModule || !mVoiceEnabled || mDeviceModule->Recording())
@@ -698,6 +761,7 @@ void LLWebRTCImpl::workerStartRecording()
 
     // <FS:minerjr> [FIRE-36022] - Removing my USB headset crashes entire viewer
     // Flag the device is being interacted with for the Co-routine in case something goes wrong.
+    ++gWebRTCDeviceWorkStarts; // <Luminous/>
     gWebRTCUpdateDevices = true;
     // </FS:minerjr> [FIRE-36022]
     int32_t result = 0;
@@ -729,12 +793,20 @@ void LLWebRTCImpl::workerStartRecording()
     // disable before InitRecording so the recording stream is configured to
     // use only WebRTC's software APM.
     workerDisableBuiltInAudioProcessing();
+    // <Luminous> The shutdown began while the calls above ran: the microphone is not started.
+    if (mTerminating)
+    {
+        gWebRTCUpdateDevices = false;
+        return;
+    }
+    // </Luminous>
     // <Lumen> The wrapper ignores InitRecording, because webrtc.lib sends one
     // when a stream connects and on macOS that is what asks for the
     // microphone. This is the app's own start, so it prepares recording itself.
     mDeviceModule->ForceInitRecording();
     // </Lumen>
     mDeviceModule->ForceStartRecording();
+    gWebRTCUpdateDevices = false; // <Luminous/> the device work above is done, also when called on its own
 }
 
 // must be run in the worker thread.  Selects the configured playout device and
@@ -744,6 +816,13 @@ void LLWebRTCImpl::workerStartRecording()
 // changes go through workerDeployDevices(), which stops playout first.
 void LLWebRTCImpl::workerStartPlayout()
 {
+    // <Luminous> No device work once terminate() has begun: the shutdown stops the devices itself.
+    if (mTerminating)
+    {
+        gWebRTCUpdateDevices = false;
+        return;
+    }
+    // </Luminous>
     // Only run playout while voice is enabled and there's a connection to
     // render (running the output device otherwise is heard as a buzz).
     // <FS:TJ> Fix default voice output device always being used instead of the chosen device
@@ -794,6 +873,7 @@ void LLWebRTCImpl::workerStartPlayout()
 
     // <FS:minerjr> [FIRE-36022] - Removing my USB headset crashes entire viewer
     // Flag the device is being interacted with for the Co-routine in case something goes wrong.
+    ++gWebRTCDeviceWorkStarts; // <Luminous/>
     gWebRTCUpdateDevices = true;
     // </FS:minerjr> [FIRE-36022]
 #if WEBRTC_WIN
@@ -812,6 +892,7 @@ void LLWebRTCImpl::workerStartPlayout()
     mDeviceModule->SetStereoPlayout(true);
     mDeviceModule->InitPlayout();
     mDeviceModule->StartPlayout();
+    gWebRTCUpdateDevices = false; // <Luminous/> the device work above is done, also when called on its own
 }
 
 // must be run in the worker thread.  Used for device changes and tuning: forces
@@ -833,6 +914,13 @@ void LLWebRTCImpl::workerDeployDevices(bool reset_module)
         return;
     }
     // </FS:minerjr> [FIRE-36022]
+    // <Luminous> No device work once terminate() has begun: the shutdown stops the devices itself.
+    if (mTerminating)
+    {
+        gWebRTCUpdateDevices = false;
+        return;
+    }
+    // </Luminous>
     if (!mDeviceModule)
     {
         // <FS:minerjr> [FIRE-36022]
@@ -1025,6 +1113,11 @@ void LLWebRTCImpl::updateDevices()
         return;
     }
     // </FS:minerjr> [FIRE-36022]
+    // <Luminous/> No device work once terminate() has begun.
+    if (mTerminating)
+    {
+        return;
+    }
     if (!mDeviceModule)
     {
         return;
@@ -1069,6 +1162,7 @@ void LLWebRTCImpl::updateDevices()
 
     // <FS:minerjr> [FIRE-36022] - Removing my USB headset crashes entire viewer
     // Flag the device is being interacted with for the Co-routine in case something goes wrong.
+    ++gWebRTCDeviceWorkStarts; // <Luminous/>
     gWebRTCUpdateDevices = true;
     // </FS:minerjr> [FIRE-36022]
     int16_t renderDeviceCount  = mDeviceModule->PlayoutDevices();
@@ -1136,9 +1230,12 @@ void LLWebRTCImpl::updateDevices()
     // Flag the device is no longer being interacted with for the Co-routine in case something goes wrong.
     gWebRTCUpdateDevices = false;
     // </FS:minerjr> [FIRE-36022]
-    for (auto &observer : mVoiceDevicesObserverList)
     {
-        observer->OnDevicesChanged(mPlayoutDeviceList, mRecordingDeviceList);
+        std::lock_guard<std::mutex> lock(mVoiceDevicesObserverMutex); // <Luminous/>
+        for (auto &observer : mVoiceDevicesObserverList)
+        {
+            observer->OnDevicesChanged(mPlayoutDeviceList, mRecordingDeviceList);
+        }
     }
 
     // Force a reinit if a device in use disappeared from the list.
@@ -1212,6 +1309,13 @@ void LLWebRTCImpl::OnDevicesUpdated()
 {
     // OnDevicesUpdated() is called on macOS CoreAudio's device-change callback
     // thread.  Calling updateDevices() on that thread causes a deadlock.
+    // <Luminous> Nothing once terminate() has begun: no new device work during the shutdown.
+    std::lock_guard<std::mutex> gate(mDevicesUpdateGateMutex);
+    if (mDevicesUpdateGateClosed)
+    {
+        return;
+    }
+    // </Luminous>
     // <FS:TJ> Try and help crash on Mac with device changes
     // Batch device change events and delay the update to avoid racing stream restarts
 #if WEBRTC_MAC
@@ -2341,5 +2445,15 @@ void terminate()
         gWebRTCImpl = nullptr;
     }
 }
+
+// <Luminous>
+void detachCallbacks()
+{
+    if (gWebRTCImpl)
+    {
+        gWebRTCImpl->detachCallbacks();
+    }
+}
+// </Luminous>
 
 }  // namespace llwebrtc

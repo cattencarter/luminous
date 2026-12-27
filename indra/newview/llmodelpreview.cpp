@@ -4911,6 +4911,10 @@ bool LLModelPreview::render()
                                                 // </FS:Beq>
                                                 buffer->draw(LLRender::LINE_LOOP, 3, i);
                                                 buffer->draw(LLRender::POINTS, 3, i);
+                                                // <Luminous> Filled triangles again, so what the frame draws after the
+                                                // preview (the world) is not drawn as lines
+                                                gGL.setPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+                                                // </Luminous>
                                             }
                                         }
 

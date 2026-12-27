@@ -1,6 +1,6 @@
 /**
  * @file luminousmetalparams.h
- * @brief Photo mode's parameters per group, as the translated passes compute them, for native passes.
+ * @brief Photo mode's parameters per group, for the native passes and Firestorm's programs that read them.
  *
  * $LicenseInfo:firstyear=2026&license=fsviewerlgpl$
  * Luminous Viewer Source Code
@@ -41,10 +41,10 @@ class LLViewerTexture;
 #include "app_settings/shaders/metal/luminous/shadow/shadowshared.h"
 #include "app_settings/shaders/metal/luminous/tone/toneshared.h"
 
-// Each fill function runs the computation the translated passes run, in luminousphotomode.cpp,
-// so a native pass draws with the same numbers. Where a translated pass binds from the same
-// struct (the Look, the lens, depth of field, GTAO, contact shadows, reflections, soft shadows),
-// there is one computation for both.
+// Each fill function computes its group's numbers from photo mode's settings, in
+// luminousphotomode.cpp. Where one of Firestorm's translated programs binds from the same struct
+// (the Look, GTAO, contact shadows, reflections, soft shadows), that program and the native pass
+// read one computation.
 namespace LuminousPhotoMode
 {
     /// The Look's tonemap uniforms, grain and Worn photo in the tonemap and the sharpening
@@ -76,7 +76,7 @@ namespace LuminousPhotoMode
     /// width x height: the passes' own uniforms and those bindDeferredShader gives them.
     void fillAirParams(LuminousAirParams& params, U32 width, U32 height);
 
-    /// The projector beams, nearest first, as addProjectorBeam computes them for the projection now
+    /// The projector beams, nearest first, computed for the projection now
     /// current: up to max (and LuminousPhotoProjectorBeamsMax) projectors in view, each with its
     /// projected texture in textures (the white image when it has none; null when not even that).
     /// A projector whose range is off screen is left out. Returns how many were filled.

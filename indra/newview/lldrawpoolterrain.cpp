@@ -53,6 +53,12 @@
 #include "llsettingsvo.h"
 #include <atomic>
 
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
+{
+    return false;
+}
+
 const F32 DETAIL_SCALE = 1.f/16.f;
 int DebugDetailMap = 0;
 
@@ -670,6 +676,7 @@ void LLDrawPoolTerrain::hilightParcelOwners()
 
 void LLDrawPoolTerrain::renderFull4TU()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL's fixed-function texture coordinates only
     // Hack! Get the region that this draw pool is rendering from!
     LLViewerRegion *regionp = mDrawFace[0]->getDrawable()->getVObj()->getRegion();
     LLVLComposition *compp = regionp->getComposition();
@@ -853,6 +860,7 @@ void LLDrawPoolTerrain::renderFull4TU()
 
 void LLDrawPoolTerrain::renderFull2TU()
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL's fixed-function texture coordinates only
     // Hack! Get the region that this draw pool is rendering from!
     LLViewerRegion *regionp = mDrawFace[0]->getDrawable()->getVObj()->getRegion();
     LLVLComposition *compp = regionp->getComposition();

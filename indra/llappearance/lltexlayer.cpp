@@ -1490,11 +1490,11 @@ void LLTexLayer::renderMorphMasks(S32 x, S32 y, S32 width, S32 height, const LLC
                         // but seems to be fine without
                         if (!textureW || !textureH)
                         {
-                            LLGLint glTemp{};
-                            glGetTexLevelParameteriv(LLTexUnit::TT_TEXTURE, 0, GL_TEXTURE_WIDTH, (GLint*)&glTemp);
-                            textureW = glTemp;
-                            glGetTexLevelParameteriv(LLTexUnit::TT_TEXTURE, 0, GL_TEXTURE_HEIGHT, (GLint*)&glTemp);
-                            textureH = glTemp;
+                            // [Viewer Lab] No target gives a size: the mask's own. readTextureAlpha reads only a
+                            // bound target's texture, so nothing is read and the mask is left out, as after a failed read
+                            LL_WARNS_ONCE("Morph") << "Morph mask readback without a render target: no mask" << LL_ENDL;
+                            textureW = U32(width);
+                            textureH = U32(height);
                         }
                         // </FS>ND>
 

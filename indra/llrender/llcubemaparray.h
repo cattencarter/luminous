@@ -32,11 +32,6 @@
 
 class LLVector3;
 class LLCubeMapArray;
-// [Viewer Lab] The GL backend's name accessor (llrhigl.h), the one way to the array's GL name outside it
-namespace LL::RHI::GLNames
-{
-    U32 of(LLCubeMapArray* array);
-}
 namespace LL::RHI
 {
     class Texture;
@@ -81,8 +76,7 @@ public:
 
 protected:
     friend class LLTexUnit;
-    friend U32 LL::RHI::GLNames::of(LLCubeMapArray* array); // [Viewer Lab]
-    // [Viewer Lab] GL-backend state inside llrender, read through GLNames::of
+    // [Viewer Lab] The GL name of the array's image (LL::RHI::GLNames::of), 0 for a texture of the device
     GLuint getGLName();
     ~LLCubeMapArray();
     LLPointer<LLImageGL> mImage;

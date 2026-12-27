@@ -119,6 +119,7 @@ public:
 
         Optional<std::string>   control_name;   // <FS:Zi> Add control_name to toolbar buttons
         Optional<std::string>   checkbox_control;       // <FS:Zi> Add checkbox control toggle
+        Optional<std::string>   feature;    // <Luminous> loaded only while this feature is on (LLCommandManager::setFeatureEnabled)
 
         Params();
     };
@@ -209,6 +210,11 @@ public:
     LLCommand * getCommand(const std::string& name);
 
     static bool load();
+
+    // <Luminous> A command with feature="name" in commands.xml is loaded only when that
+    // feature was enabled before load(); otherwise it is unknown, as if it were not there.
+    static void setFeatureEnabled(const std::string& feature, bool enabled);
+    // </Luminous>
 
 protected:
     void addCommand(LLCommand * command);

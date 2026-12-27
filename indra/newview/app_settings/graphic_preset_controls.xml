@@ -117,8 +117,10 @@
 		<!-- Preferences > Graphics > Hardware Settings: Preview resolution and MetalFX upscaling -->
 		<string>LuminousPhotoLiveScale</string>
 		<string>LuminousMetalFXTemporal</string>
-		<!-- the texture compression checkbox while Metal runs (RenderCompressTextures above is OpenGL's) -->
+		<!-- the texture compression checkbox (RenderCompressTextures above is not used) -->
 		<string>LuminousMetalTextureCompression</string>
+		<!-- the reflection probe count of Preferences > Graphics, which the graphics level sets -->
+		<string>RenderReflectionProbeCount</string>
 		<!-- </Luminous> -->
 	</array>
 </llsd>

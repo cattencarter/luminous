@@ -1225,7 +1225,7 @@ LLViewerObject* tracedProbeData(const RTProbeData& lighting, RTProbeData& out)
 void pollKernels()
 {
     static bool on_before = false;
-    const bool on = optionOn() && LuminousMetal::metal() && LLStartUp::getStartupState() >= STATE_STARTED;
+    const bool on = optionOn() && LLStartUp::getStartupState() >= STATE_STARTED;
     if (on != on_before)
     {
         on_before = on;
@@ -1294,7 +1294,7 @@ void drawTracedReflections(const ShadeInputs& in)
     sTraced = false;
     sWaterTraced = false;
     sDebugDrawn = false;
-    if (!optionOn() || !LuminousMetal::metal())
+    if (!optionOn())
     {
         return;
     }
@@ -1596,10 +1596,6 @@ void drawTracedReflections(const ShadeInputs& in)
 void bindTracedReflection(LLGLSLShader& soften)
 {
     pollKernels();
-    if (!LuminousMetal::metal())
-    {
-        return;
-    }
     const bool traced = sTraced && !gCubeSnapshot && sFrame == LuminousMetal::context().frame && sResult.notNull();
     Texture* texture = traced ? sResult.get() : standIn();
     const S32 channel = soften.enableTexture(LLShaderMgr::LUMINOUS_RT_REFLECTION, LLTexUnit::TT_TEXTURE);
@@ -1615,10 +1611,6 @@ void bindTracedReflection(LLGLSLShader& soften)
 
 void bindTracedGlow(LLGLSLShader& extract)
 {
-    if (!LuminousMetal::metal())
-    {
-        return;
-    }
     const bool traced = sTraced && !gCubeSnapshot && sFrame == LuminousMetal::context().frame && sGlow.notNull();
     Texture* texture = traced ? sGlow.get() : standIn();
     const S32 channel = extract.enableTexture(LLShaderMgr::LUMINOUS_RT_GLOW, LLTexUnit::TT_TEXTURE);
@@ -1634,10 +1626,6 @@ void bindTracedGlow(LLGLSLShader& extract)
 
 void bindTracedWater(LLGLSLShader& water)
 {
-    if (!LuminousMetal::metal())
-    {
-        return;
-    }
     const bool traced = sTraced && sWaterTraced && !gCubeSnapshot && sFrame == LuminousMetal::context().frame &&
                         sWater.notNull();
     Texture* texture = traced ? sWater.get() : standIn();
@@ -1661,7 +1649,7 @@ void bindTracedWater(LLGLSLShader& water)
 void drawDebugView(LLRenderTarget* screen)
 {
     const U32 view = debugView();
-    if (view == RT_VIEW_NONE || !sDebugDrawn || gCubeSnapshot || !screen || !LuminousMetal::metal() ||
+    if (view == RT_VIEW_NONE || !sDebugDrawn || gCubeSnapshot || !screen ||
         sFrame != LuminousMetal::context().frame || sDebug.isNull() || !sDebugFull)
     {
         return;

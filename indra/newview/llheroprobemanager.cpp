@@ -121,11 +121,10 @@ void LLHeroProbeManager::update()
         U32 res = mProbeResolution;
         U32 count = (U32)(log2((F32)res) + 0.5f);
 
-        // [Viewer Lab] Off GL the mip chain has the cube map array's format (R11G11B10 with HDR, as the reflection
-        // probes' chain; GL_RGBA8 and the array's GL_RGB8 are both RGBA8Unorm), so the two copies into the array are
-        // same-format copies Metal makes; reflectionmipF writes alpha 0 and the array has none. GL as before
-        const bool gl = LL::RHI::viewerBackend() == LL::RHI::BackendType::GL;
-        const U32 hdr_fmt = gl ? GL_RGBA16F : GL_R11F_G11F_B10F;
+        // [Viewer Lab] The mip chain has the cube map array's format (R11G11B10 with HDR, as the reflection probes'
+        // chain; GL_RGBA8 and the array's GL_RGB8 are both RGBA8Unorm), so the two copies into the array are
+        // same-format copies Metal makes; reflectionmipF writes alpha 0 and the array has none
+        const U32 hdr_fmt = GL_R11F_G11F_B10F;
 
         mMipChain.resize(count);
         for (U32 i = 0; i < count; ++i)
@@ -135,15 +134,14 @@ void LLHeroProbeManager::update()
         }
     }
 
-    // [Viewer Lab] Off GL, once per array and before the hero search: every level of every face of the array, down to
+    // [Viewer Lab] Once per array and before the hero search: every level of every face of the array, down to
     // 1x1, is zeroed, as GL's glTexImage3D without data left them. Metal's memory there is undefined; with mirrors on
     // bindReflectionProbes binds the array and tapHeroProbe samples it at (1 - glossiness) * heroMipCount even where its
     // weight is 0, also when no hero probe is rendered (no mirror in the region, out of view or range, occluded), and
     // generateRadiance writes only the first quarter of the levels. An infinity or NaN there took whole channels out of
     // glossy surfaces. Same-format copies of the cleared mip chain level 0, through generateRadiance's copy; the colour
     // mask the clear follows is restored
-    if (!sUnwrittenLevelsZeroed && LL::RHI::viewerBackend() != LL::RHI::BackendType::GL && !mMipChain.empty() &&
-        mMipChain[0].isComplete())
+    if (!sUnwrittenLevelsZeroed && !mMipChain.empty() && mMipChain[0].isComplete())
     {
         sUnwrittenLevelsZeroed = true;
         bool mask_r = true, mask_g = true, mask_b = true, mask_a = true;

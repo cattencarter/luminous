@@ -36,7 +36,6 @@ include(LLWindow)
 include(NDOF)
 include(NVAPI)
 include(OPENAL)
-include(OpenGL)
 include(OpenSSL)
 include(OpenXR)
 include(PNG)
@@ -103,12 +102,27 @@ set(viewer_SOURCE_FILES
     fsareasearch.cpp
     fsareasearchmenu.cpp
     lumenfolders.cpp
+    lumenaichat.cpp
+    lumenaiclaude.cpp
+    lumenaicodex.cpp
+    lumenaictl.cpp
+    lumenaiindex.cpp
+    lumenaikeys.cpp
+    lumenaimemory.cpp
+    lumenainotecache.cpp
+    lumenaisetup.cpp
+    lumenaisight.cpp
+    lumenaiskills.cpp
+    lumenaiundo.cpp
+    lumenaivibe.cpp
+    luminousai.cpp
     luminousenvironmentlistener.cpp
     luminousbenchmark.cpp
     luminousbugreport.cpp
     luminousmediaprivacy.cpp
     luminousnameblock.cpp
     luminousoptimise.cpp
+    luminousquietfan.cpp
     luminousfloater.cpp
     luminoushdrsnapshot.cpp
     luminousmetal.cpp
@@ -567,6 +581,7 @@ set(viewer_SOURCE_FILES
     llmediadataclient.cpp
     llmenuoptionpathfindingrebakenavmesh.cpp
     llmeshrepository.cpp
+    llmetalcrashmarker.cpp
     llmimetypes.cpp
     llmodelpreview.cpp
     llmorphview.cpp
@@ -997,12 +1012,29 @@ set(viewer_HEADER_FILES
     fsareasearch.h
     fsareasearchmenu.h
     lumenfolders.h
+    lumenaichat.h
+    lumenaiclaude.h
+    lumenaicodex.h
+    lumenaictl.h
+    lumenaiindex.h
+    lumenaikeys.h
+    lumenaimemory.h
+    lumenainotecache.h
+    lumenaisetup.h
+    lumenaisight.h
+    lumenaiskills.h
+    lumenaispeech.h
+    lumenaiundo.h
+    lumenaivibe.h
+    lumenaiwin.h
+    luminousai.h
     luminousbenchmark.h
     luminousbugreport.h
     luminousmediaprivacy.h
     luminousmediaurl.h
     luminousnameblock.h
     luminousoptimise.h
+    luminousquietfan.h
     luminousfloater.h
     luminousgridstatus.h
     luminoushdrsnapshot.h
@@ -1463,6 +1495,7 @@ set(viewer_HEADER_FILES
     llmediadataclient.h
     llmenuoptionpathfindingrebakenavmesh.h
     llmeshrepository.h
+    llmetalcrashmarker.h
     llmimetypes.h
     llmodelpreview.h
     llmorphview.h
@@ -1869,27 +1902,14 @@ endif (USE_BUGSPLAT)
 # <FS:Ansariel> Flickr / Discord keys and fsversionvalues headers are generated in here
 include_directories( ${CMAKE_CURRENT_BINARY_DIR} )
 
-# <Luminous> Flickr's app key and secret are Luminous's own, read from a
-# file beside the source, internal/flickr-key: the key on its first line and
-# the secret on its second. They take the place of Variables.cmake's; without
-# the file the build has no Flickr key, and Flickr cannot sign in.
-set(FLICKR_API_KEY "")
-set(FLICKR_API_SECRET "")
-if (EXISTS "${CMAKE_SOURCE_DIR}/../internal/flickr-key")
-  file(STRINGS "${CMAKE_SOURCE_DIR}/../internal/flickr-key" luminous_flickr)
-  list(LENGTH luminous_flickr luminous_flickr_lines)
-  if (luminous_flickr_lines GREATER_EQUAL 2)
-    list(GET luminous_flickr 0 FLICKR_API_KEY)
-    list(GET luminous_flickr 1 FLICKR_API_SECRET)
-    string(REGEX REPLACE "[^0-9a-f]" "" FLICKR_API_KEY "${FLICKR_API_KEY}")
-    string(REGEX REPLACE "[^0-9a-f]" "" FLICKR_API_SECRET "${FLICKR_API_SECRET}")
-  endif ()
-endif ()
-if (FLICKR_API_KEY AND FLICKR_API_SECRET)
-  message(STATUS "Luminous: Flickr key found")
-else ()
-  message(STATUS "Luminous: no Flickr key, Flickr cannot sign in")
-endif ()
+# <Luminous> The keys the build takes from outside the repository are read by
+# LuminousKeys.cmake, which also lists them in luminous-keys.txt for the check
+# luminous/scripts/sign-mac.sh makes before it signs. Flickr's app key and
+# secret are Luminous's own and take the place of Variables.cmake's; without
+# them the build warns, and Flickr cannot sign in.
+include(LuminousKeys)
+luminous_keys_begin()
+luminous_flickr_key()
 # </Luminous>
 
 # <exodus>
@@ -1902,43 +1922,11 @@ configure_file(
 list(APPEND viewer_HEADER_FILES ${CMAKE_CURRENT_BINARY_DIR}/exoflickrkeys.h)
 # </exodus>
 
-# <Luminous> The bug report API's key, kept out of this repository: the
-# environment's LUMINOUS_BUG_REPORT_KEY, or the first line of
-# internal/bug-report-key, a file beside the source. A git worktree has no
-# internal/ of its own, so the file is also looked for beside the checkout
-# the worktree belongs to. Empty: the build cannot send reports, and
-# scripts/sign-mac.sh refuses to sign it.
-if (NOT DEFINED LUMINOUS_BUG_REPORT_KEY)
-  set(LUMINOUS_BUG_REPORT_KEY "$ENV{LUMINOUS_BUG_REPORT_KEY}")
-  set(luminous_key_files "${CMAKE_SOURCE_DIR}/../internal/bug-report-key")
-  find_package(Git QUIET)
-  if (GIT_FOUND)
-    execute_process(
-        COMMAND "${GIT_EXECUTABLE}" rev-parse --path-format=absolute --git-common-dir
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        OUTPUT_VARIABLE luminous_git_common
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-        RESULT_VARIABLE luminous_git_result)
-    if (luminous_git_result EQUAL 0 AND luminous_git_common)
-      get_filename_component(luminous_main_checkout "${luminous_git_common}" DIRECTORY)
-      list(APPEND luminous_key_files "${luminous_main_checkout}/internal/bug-report-key")
-    endif ()
-  endif ()
-  foreach (luminous_key_file IN LISTS luminous_key_files)
-    if (NOT LUMINOUS_BUG_REPORT_KEY AND EXISTS "${luminous_key_file}")
-      file(STRINGS "${luminous_key_file}" LUMINOUS_BUG_REPORT_KEY LIMIT_COUNT 1)
-    endif ()
-  endforeach ()
-endif ()
-string(STRIP "${LUMINOUS_BUG_REPORT_KEY}" LUMINOUS_BUG_REPORT_KEY)
-string(REGEX REPLACE "[^A-Za-z0-9_.-]" "" LUMINOUS_BUG_REPORT_KEY "${LUMINOUS_BUG_REPORT_KEY}")
-if (LUMINOUS_BUG_REPORT_KEY)
-  message(STATUS "Luminous: bug report key found, Report a Bug can send")
-else ()
-  message(WARNING "Luminous: no bug report key, so Report a Bug cannot send. "
-                  "Put the key in internal/bug-report-key or LUMINOUS_BUG_REPORT_KEY.")
-endif ()
+# <Luminous> The bug report API's key, kept out of this repository and read by
+# LuminousKeys.cmake: the environment's LUMINOUS_BUG_REPORT_KEY, or the first
+# line of internal/bug-report-key. Without it the build warns and cannot send
+# reports, and luminous/scripts/sign-mac.sh refuses to sign it.
+luminous_bug_report_key()
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/luminousbugreportkey.h.in
     ${CMAKE_CURRENT_BINARY_DIR}/luminousbugreportkey.h
@@ -2015,8 +2003,25 @@ if (DARWIN)
   )
   # </Luminous>
 
+  # <Luminous> The AI assistant's speech input (Apple's Speech framework), with ARC for this
+  # one file; the rest of the viewer's Objective-C manages memory by hand.
+  LIST(APPEND viewer_SOURCE_FILES lumenaispeech_mac.mm)
+  set_source_files_properties(
+    lumenaispeech_mac.mm
+    PROPERTIES
+    SKIP_PRECOMPILE_HEADERS TRUE
+    COMPILE_FLAGS "-fobjc-arc"
+  )
+  # </Luminous>
+
   # This should be compiled with the viewer.
   LIST(APPEND viewer_SOURCE_FILES llappdelegate-objc.mm)
+  # [Viewer Lab] The module switches only when BugSplat is built (its @import lines are inside LL_BUGSPLAT): a file
+  # compiled with modules asks the linker for every framework its system headers belong to, OpenGL among them
+  set(llappdelegate_module_flags "")
+  if (USE_BUGSPLAT)
+    set(llappdelegate_module_flags "-fmodules -fcxx-modules")
+  endif (USE_BUGSPLAT)
   set_source_files_properties(
     llappdelegate-objc.mm
     PROPERTIES
@@ -2028,7 +2033,7 @@ if (DARWIN)
     # pointer variables. As of 2019-06-26, the BugsplatMac version we're using
     # does not yet do so in its own header files. This -W flag prevents fatal
     # warnings.
-    COMPILE_FLAGS "-fmodules -fcxx-modules -Wno-nullability-completeness"
+    COMPILE_FLAGS "${llappdelegate_module_flags} -Wno-nullability-completeness"
     )
 
 # [FS] Growl libs
@@ -2799,7 +2804,18 @@ if (USE_BUGSPLAT)
   target_link_libraries(${VIEWER_BINARY_NAME}
     ${BUGSPLAT_LIBRARIES}
     )
+  # [Viewer Lab] llappdelegate-objc.mm, compiled with modules for BugSplat, asks the linker for OpenGL among the
+  # frameworks of its system headers; the linker ignores that request, so the viewer links no OpenGL
+  if (DARWIN)
+    target_link_options(${VIEWER_BINARY_NAME} PRIVATE "SHELL:-Xlinker -ignore_auto_link_library -Xlinker OpenGL")
+  endif (DARWIN)
 endif (USE_BUGSPLAT)
+
+# <Luminous> The AI assistant: speech input, and SQLite (its notecard cache) from the macOS SDK.
+if (DARWIN)
+    target_link_libraries(${VIEWER_BINARY_NAME} "-framework Speech" "-framework AVFoundation" sqlite3)
+endif (DARWIN)
+# </Luminous>
 
 # <FS:Ansariel> Growl support
 if (WINDOWS OR DARWIN)

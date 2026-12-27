@@ -187,27 +187,14 @@ namespace LuminousMetal
         }
     }
 
-    bool metal()
-    {
-        return LL::RHI::viewerBackend() == LL::RHI::BackendType::Metal;
-    }
-
     bool photoModeOnMetal()
     {
-        if (!metal())
-        {
-            return true;
-        }
         static LLCachedControl<bool> dev(gSavedSettings, "LuminousMetalPhotoModeDev", true);
         return dev;
     }
 
     bool on(Effect effect)
     {
-        if (!metal())
-        {
-            return true;
-        }
         if (effect >= Effect::Count || !photoModeOnMetal() || setting(effect) == 0)
         {
             return false;
@@ -222,15 +209,11 @@ namespace LuminousMetal
 
     bool native(Effect effect)
     {
-        return metal() && effect < Effect::Count && ownPassesReady(effect);
+        return effect < Effect::Count && ownPassesReady(effect);
     }
 
     bool passReady(Pass pass)
     {
-        if (!metal())
-        {
-            return true;
-        }
         return pass < Pass::Count && table().fn[size_t(pass)] != nullptr && sReady[size_t(pass)];
     }
 
@@ -249,7 +232,7 @@ namespace LuminousMetal
 
     bool drawNative(Pass pass, PassTargets& targets)
     {
-        if (!metal() || pass >= Pass::Count)
+        if (pass >= Pass::Count)
         {
             return false;
         }
@@ -271,14 +254,9 @@ namespace LuminousMetal
         return true;
     }
 
-    bool replaces(Pass pass, PassTargets& targets)
+    void drawReplaced(Pass pass, PassTargets& targets)
     {
-        if (!metal())
-        {
-            return false;
-        }
         drawNative(pass, targets);
-        return true;
     }
 
     PassContext& context()
@@ -288,10 +266,6 @@ namespace LuminousMetal
 
     void beginFrame()
     {
-        if (!metal())
-        {
-            return;
-        }
         const U64 frame = sContext.frame + 1;
         sContext = PassContext();
         sContext.frame = frame;
@@ -305,10 +279,6 @@ namespace LuminousMetal
 
     void releaseRenderSizedTargets()
     {
-        if (!metal())
-        {
-            return;
-        }
         sContext.pool = nullptr; // a group's pool may be among those let go
         releaseLensTargets();
         releaseDepthOfFieldTargets();

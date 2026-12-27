@@ -54,6 +54,12 @@
 #include "llvoavatar.h"
 #include "llviewershadermgr.h"
 
+// [Viewer Lab] This viewer has no GL backend: the branches behind this gate are not compiled into the program.
+static constexpr bool gl_is_backend()
+{
+    return false;
+}
+
 S32 LLDrawPool::sNumDrawPools = 0;
 
 //=============================
@@ -369,6 +375,7 @@ void LLFacePool::LLOverrideFaceColor::setColor(const LLColor4& color)
 
 void LLFacePool::LLOverrideFaceColor::setColor(const LLColor4U& color)
 {
+    if (!gl_is_backend()) return; // [Viewer Lab] GL's current colour only
     glColor4ubv(color.mV);
 }
 

@@ -166,7 +166,10 @@ void SpeakingIndicatorManager::unregisterSpeakingIndicator(const LLUUID& speaker
 {
     LL_DEBUGS("SpeakingIndicator") << "Unregistering indicator: " << speaker_id << "|"<< speaking_indicator << LL_ENDL;
     speaking_indicators_mmap_t::iterator it;
-    it = mSpeakingIndicators.find(speaker_id);
+    // <Luminous/> lower_bound(), not find(): on a multimap find() gives any entry with that key. A walk from
+    // there skipped the entries before it, so an indicator that was being destroyed could stay registered
+    // and be called when that avatar's indicators were next switched.
+    it = mSpeakingIndicators.lower_bound(speaker_id);
     for (;it != mSpeakingIndicators.end(); ++it)
     {
         if (it->second == speaking_indicator)

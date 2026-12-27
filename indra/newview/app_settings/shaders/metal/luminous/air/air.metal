@@ -1,6 +1,4 @@
-// Light in the air: sun shafts, volumetric light and projector beams, the reference's math
-// (luminousSunShaftMaskF, luminousSunShaftBlurF, luminousSunShaftsF, luminousVolumetricLightF,
-// luminousProjectorBeamsF and the tent of luminousBloomUpF), drawn in at most one compute pass and
+// Light in the air: sun shafts, volumetric light and projector beams, drawn in at most one compute pass and
 // one render pass a frame:
 // - luminous_air_mask: the shafts' mask (the darkest of a 3 x 3 grid of the sky round the sun) and
 //   its 5 x 5 tent softening in one kernel, the mask of a tile and its halo kept in threadgroup memory;
@@ -156,7 +154,7 @@ namespace luminous_air
         return dist_atten * dist_atten * 2.0;
     }
 
-    /// One projector's beam along the view ray: luminousProjectorBeamsF's main for one projector.
+    /// One projector's beam along the view ray.
     float3 beam(constant LuminousAirParams& p, constant LuminousAirBeam& b, texture2d<float> tex,
                 depth2d<float> spot0, depth2d<float> spot1, float3 view_dir, float dist, float jit)
     {
@@ -345,7 +343,7 @@ namespace luminous_air
         return min(length(eyePosition(p, tc, depth.read(nearestTexel(tc, depth_size)))), far);
     }
 
-    /// luminousBloomUpF's tent (a 3 x 3 tent of bilinear taps half a texel apart) along one axis: the weight of a
+    /// The tent (a 3 x 3 tent of bilinear taps half a texel apart) along one axis: the weight of a
     /// texel whose centre is x texels from where it is read. Over the texels round any place it adds up to 1.
     inline float tentWeight(float x)
     {
@@ -371,7 +369,7 @@ namespace luminous_air
     /// light in the air marched past an edge (the sky behind an avatar) does not reach across it, nor the avatar's
     /// short march onto the sky. Where no texel in reach saw anything this near (a strand thinner than a texel), the
     /// texel nearest in distance. Where every one saw about here -- most of the frame -- the plain tent of bilinear
-    /// taps (luminousBloomUpF's), as before the edge was kept.
+    /// taps.
     float3 airAcross(constant LuminousAirDraw& draw, texture2d<float> air, float2 uv, float here)
     {
         const float2 size = float2(air.get_width(), air.get_height());
@@ -505,7 +503,7 @@ kernel void luminous_air_mask(
         return;
     }
 
-    // luminousSunShaftBlurF: weights (3 - |x|)(3 - |y|), taps spread mask texels apart.
+    // The blur's weights: (3 - |x|)(3 - |y|), taps spread mask texels apart.
     const float spread = p.shaftSoftness;
     float3 sum = float3(0.0);
     float total = 0.0;
@@ -563,8 +561,8 @@ kernel void luminous_air_half(
     air.write(float4(sum, airDistance(p, depth, tc + draw.jitter, draw.depthSize, draw.airFar)), gid);
 }
 
-/// What this frame draws at full size, and the half-size sum through the tent (luminousBloomUpF: a 3 x 3 tent
-/// of bilinear taps half a texel apart) kept to its side of an edge (airAcross), added to the frame; alpha is
+/// What this frame draws at full size, and the half-size sum through the tent (a 3 x 3 tent of
+/// bilinear taps half a texel apart) kept to its side of an edge (airAcross), added to the frame; alpha is
 /// left alone by the pipeline's mask.
 fragment float4 luminous_air_fs(
     LuminousFullscreenOut in [[stage_in]],

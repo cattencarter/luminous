@@ -47,7 +47,7 @@
 
 // A render's frames on Metal, as native passes: render/render.metal says what each does.
 // - AverageFrames: each frame of a render of several added at 1 / frames into the float sum LuminousHDRSnapshot
-//   keeps (its LLRenderTarget, so that a sixteen-bit TIFF can be tonemapped into it afterwards, as on OpenGL), the
+//   keeps (its LLRenderTarget, so that a sixteen-bit TIFF can be tonemapped into it afterwards), the
 //   first frame's pass clearing it; the last frame's pass adds it and writes the sum into the HDR frame's colour.
 //   The sum is the pass's attachment, read through it: no blending, so a 32-bit float sum works as a half one.
 // - HDRCapture: the frame read into a texture of the picture's size (the margin cut away, box-filtered from a
@@ -176,10 +176,6 @@ namespace
     bool pollLibrary()
     {
         State& s = state();
-        if (!LuminousMetal::metal())
-        {
-            return true; // never on OpenGL
-        }
         if (s.failed || s.ready || LLStartUp::getStartupState() < STATE_STARTED || !LuminousMetal::photoModeOnMetal())
         {
             return false;
@@ -703,7 +699,7 @@ namespace LuminousMetalRender
 
     U64 readBytes(U32 width, U32 height, bool eight_bit, bool light)
     {
-        if (eight_bit || !LuminousMetal::metal())
+        if (eight_bit)
         {
             return 0;
         }
@@ -724,10 +720,6 @@ namespace LuminousMetal
     {
         table.fn[size_t(Pass::AverageFrames)] = drawAverage;
         table.fn[size_t(Pass::HDRCapture)] = drawRead;
-        if (!metal())
-        {
-            return;
-        }
         RHI::onViewerDeviceRelease(forgetDevice);
         doOnIdleRepeating(pollLibrary);
     }

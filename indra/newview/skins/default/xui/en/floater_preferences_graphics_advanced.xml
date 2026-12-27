@@ -8,8 +8,8 @@
   save_rect="true"
   title="Advanced Graphics Preferences"
   width="800">
-  <!-- <Luminous> the "texture compression" checkbox's tool tip on Metal (luminous_bind_texture_compression); on OpenGL the
-       checkbox keeps its own tool tip (each language's: the driver's compression) -->
+  <!-- <Luminous> the "texture compression" checkbox's tool tip on Metal, in every shipped language
+       (luminous_bind_texture_compression) -->
   <string name="texture_compression_metal_tip">Metal: textures are kept as high-quality BC7 (normal maps of PBR materials as BC5) and take about a quarter of the texture memory. Textures that would show it stay uncompressed.</string>
   <!-- </Luminous> -->
 
@@ -384,7 +384,7 @@
     left="30"
     top_delta="16"
     name="texture compression"
-    tool_tip="OpenGL: the graphics driver compresses textures in video memory: less memory, at some cost in colour quality."
+    tool_tip="Metal: textures are kept as high-quality BC7 (normal maps of PBR materials as BC5) and take about a quarter of the texture memory. Textures that would show it stay uncompressed."
     width="315" />
 
   <check_box
@@ -396,7 +396,7 @@
     left="30"
     top_delta="16"
     name="use HiDPI"
-    tool_tip="Enable OpenGL for High-Resolution Drawing."
+    tool_tip="Draws with every pixel of a Retina (high-resolution) screen."
     width="315" />
     <text
       type="string"

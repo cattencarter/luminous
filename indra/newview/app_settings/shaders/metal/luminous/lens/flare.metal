@@ -1,9 +1,8 @@
-// Lens flare, made from the frame's own bright light and from the sun's place, as the translated flare is: ghosts
-// mirrored through the centre, a halo, a starburst with as many spikes as the depth of field's blades give, the sun
-// drawn from its place, and dirt on the lens lit by a wide blur of the light. luminousFlareF.glsl says why each is
-// as it is; the numbers here are its numbers.
+// Lens flare, made from the frame's own bright light and from the sun's place: ghosts mirrored through the centre,
+// a halo, a starburst with as many spikes as the depth of field's blades give, the sun drawn from its place, and dirt
+// on the lens lit by a wide blur of the light.
 //
-// The work is split as the translated passes split it, at half size but the last step:
+// The work, at half size but the last step:
 //   luminous_lens_flare_bright  the light bright enough to flare, and, apart, the brightest of it for the starburst,
 //                               with the sun's region already taken out (the gather then reads one channel and
 //                               needs no test per tap);

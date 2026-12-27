@@ -68,7 +68,7 @@ namespace LuminousObjectMotion
 /// anything was drawn; where draws marked reactive were drawn, a stage of the reactive mask follows
 /// (LuminousMetal::temporalObjectReactive).
 /// Where it does not draw in the main view of frames drawn for the scaler, the log gets one line naming why once the
-/// reason has held for a moment (again only when it changes), and one when it draws again. Nothing on OpenGL.
+/// reason has held for a moment (again only when it changes), and one when it draws again.
 void draw();
 
 /// The target the pass draws into (RGBA16F, the scaler's input size: the motion in red and green, the reactive output

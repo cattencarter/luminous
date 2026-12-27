@@ -106,74 +106,19 @@ namespace LuminousPhotoMode
 {
     namespace
     {
-        // Sun shafts' mask: the sky around the sun, at half resolution.
-        // RGB16F, because it is HDR sky and the blur that reads it sums 96
-        // samples of it.
-        LLRenderTarget sShaftMask;
-        // The same, softened, when Softness is above zero.
-        LLRenderTarget sShaftMaskSoft;
-        // Depth of field reads the circle-of-confusion pass through mip
-        // levels, so it copies that pass here. RGBA16F at the frame's size,
-        // allocated the first time it is drawn: no memory while depth of field
-        // is off.
+        // The circle-of-confusion pass's target for depth of field (depthOfFieldSource). RGBA16F at the frame's
+        // size, allocated the first time it is drawn: no memory while depth of field is off.
         LLRenderTarget sDoFSource;
-        // Its tiles, DOF_TILE pixels square: the largest blur in each, then the
-        // largest that can reach each from the tiles round it. R16F, allocated
-        // with sDoFSource.
+        // Depth of field's tiles are DOF_TILE pixels square: the largest blur in each, then the largest that can
+        // reach each from the tiles round it (fillDoFParams).
         const U32 DOF_TILE = 16;
-        LLRenderTarget sDoFTiles;
-        LLRenderTarget sDoFReach;
-        // Tony McMapface's 48^3 table, RGB9E5, loaded the first time it is
-        // used; released with photo mode's buffers.
-        GLuint sMcMapfaceLut = 0;
-        // The Look's .cube table, as loaded, and which one it is.
-        GLuint sLookLut = 0;
+        // The Look's .cube table: its size and which one it is.
         F32 sLookLutSize = 0.f;
         std::string sLookLutName;
-        // The same two tables on Metal: RHI 3D textures, RGBA16F.
+        // Tony McMapface's 48^3 table and the Look's table: RHI 3D textures, RGBA16F, loaded the first time each is
+        // used; released with photo mode's buffers.
         LLPointer<LL::RHI::Texture> sMcMapfaceLutMetal;
         LLPointer<LL::RHI::Texture> sLookLutMetal;
-        // Bloom's chain: half the frame, a quarter, ... RGB16F, allocated the
-        // first time bloom is drawn.
-        const S32 BLOOM_LEVELS = 6;
-        LLRenderTarget sBloom[BLOOM_LEVELS];
-        // Anamorphic streaks, a quarter of the frame's width; allocated when drawn.
-        LLRenderTarget sStreak;
-        LLRenderTarget sStreak2;    // the streak's other half of a ping-pong
-        // Lens flare: the light bright enough to flare (half size), a softer
-        // copy (quarter size), and the flare itself (half size).
-        LLRenderTarget sFlareBright;
-        LLRenderTarget sFlareSoft;
-        LLRenderTarget sFlare;
-        bool sFlareMips = false; // sFlareBright made with mip levels, for Star blur
-        // Volumetric light at half size while setting up the shot; a
-        // snapshot draws it at full size.
-        LLRenderTarget sVolumetric;
-        LLRenderTarget sBeams; // projector beams at half size, the same way
-        LLRenderTarget sGTAOHalf;  // GTAO at half size live: visibility, view depth
-        // A few pixels, only ever cleared: see storeFrameDepth.
-        LLRenderTarget sPassBreak;
-
-        // The volumetric light and the projector beams draw into the HDR
-        // frame and read the depth buffer, which the frame shares with the
-        // deferred targets. Apple's OpenGL keeps a framebuffer's depth in
-        // tile memory while the same framebuffer stays bound: what the alpha
-        // pass has just written there -- alpha-blended hair, which writes
-        // depth -- is not in the texture yet, and the passes would read
-        // stale tiles, square blocks of wild light on the hair. Clearing
-        // another framebuffer first ends the GPU's render pass and stores
-        // the depth. Firestorm's SSR copy and the sun shafts' mask do the
-        // same when they run; this is for when neither does.
-        void storeFrameDepth()
-        {
-            if (!sPassBreak.isComplete() && !sPassBreak.allocate(4, 4, GL_RGBA))
-            {
-                return;
-            }
-            sPassBreak.bindTarget();
-            sPassBreak.clear();
-            sPassBreak.flush();
-        }
 
         // Says once in the log whenever a feature starts or stops drawing,
         // and why. Luminous has no endpoint to ask, and an effect that seems
@@ -197,172 +142,11 @@ namespace LuminousPhotoMode
         // noise (defined further down, with the frame it reads).
         void bindFrame(LLGLSLShader& shader);
 
-        void drawScreenTriangle()
-        {
-            gPipeline.mScreenTriangleVB->setBuffer();
-            gPipeline.mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
-        }
-
-        // The volumetric light drawn at half size, added onto the frame (bound, with additive blending) through bloom's
-        // tent kept to its side of an edge (luminousAirUpF.glsl): a half-size texel counts as far as the distance its
-        // march saw (the target's alpha) is near the pixel's, so the haze marched past a near avatar to the sky does not
-        // step over her outline. far: where every distance marches the same air. Where that program did not build,
-        // bloom's plain tent. The projector beams keep bloom's tent: their target sums several draws, so it holds no one
-        // distance, and a distance read back from the depth missed the march's own by a texel at an edge (blocky).
-        void addHalfAir(LLRenderTarget& half_target, F32 far)
-        {
-            static LLStaticHashedString s_half_size("luminous_half_size");
-            static LLStaticHashedString s_far("luminous_far");
-            static LLStaticHashedString s_texel("luminous_texel");
-            static LLStaticHashedString s_weight("luminous_weight");
-            const bool edges = gLuminousAirUpProgram.isComplete();
-            LLGLSLShader& up = edges ? gLuminousAirUpProgram : gLuminousBloomUpProgram;
-            up.bind();
-            S32 channel = up.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &half_target, false,
-                                         edges ? LLTexUnit::TFO_POINT : LLTexUnit::TFO_BILINEAR);
-            if (channel > -1)
-            {
-                gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-            }
-            if (edges)
-            {
-                up.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
-                up.uniform2f(s_half_size, (F32)half_target.getWidth(), (F32)half_target.getHeight());
-                up.uniform1f(s_far, far);
-                // The world camera's, as the pass drawn into half_target had it, for the pixel's own distance. Set
-                // here, not left to LLRender::syncMatrices, which sets inv_proj only where its location tests true
-                // (not at location 0).
-                const glm::mat4 inv_proj = glm::inverse(gGL.getProjectionMatrix());
-                up.uniformMatrix4fv(LLShaderMgr::INVERSE_PROJECTION_MATRIX, 1, false, glm::value_ptr(inv_proj));
-            }
-            else
-            {
-                up.uniform2f(s_texel, 0.5f / (F32)half_target.getWidth(), 0.5f / (F32)half_target.getHeight());
-                up.uniform1f(s_weight, 1.f);
-            }
-            drawScreenTriangle();
-            up.unbind();
-        }
-
-        // A copy of an HDR frame as it is. LLPipeline::copyRenderTarget goes
-        // through postDeferredNoDoFF.glsl, whose clampHDRRange caps every
-        // channel at 11.2: a bright light would lose its gradation and shift
-        // hue before tonemapping. Linden's plain copy program does not clamp.
-        void copyFrame(LLRenderTarget* src, LLRenderTarget* dst)
-        {
-            LLGLDisable blend(GL_BLEND);
-            dst->bindTarget();
-            gCopyProgram.bind();
-            gGL.getTexUnit(0)->bind(src);
-            drawScreenTriangle();
-            gGL.getTexUnit(0)->unbind(src->getUsage());
-            gCopyProgram.unbind();
-            dst->flush();
-        }
-
-        // Shared by both effects: no sun shadows means no shadow map to march
-        // through, and a snapshot taken without post-processing gets none of
-        // photo mode either.
-        const char* skippedBecause(const LLGLSLShader& shader, bool needs_shadows)
-        {
-            static LLCachedControl<S32> shadow_detail(gSavedSettings, "RenderShadowDetail", 0);
-            if (needs_shadows && shadow_detail() < 1) return "off, no sun shadows";
-            if (gSnapshotNoPost) return "off, snapshot without post-processing";
-            if (!shader.isComplete()) return "off, its shader did not build";
-            return nullptr;
-        }
-
         void renderVolumetricLight(LLRenderTarget* hdr_screen)
         {
             LuminousMetal::PassTargets targets;
             targets.frame = hdr_screen;
-            if (LuminousMetal::replaces(LuminousMetal::Pass::VolumetricLight, targets))
-            {
-                return;
-            }
-            static const char* last = nullptr;
-            LLGLSLShader& shader = gLuminousVolumetricLightProgram;
-            if (const char* off = skippedBecause(shader, true))
-            {
-                logState("Volumetric light", last, off);
-                return;
-            }
-            logState("Volumetric light", last, "drawing");
-
-            LL_PROFILE_GPU_ZONE("luminous volumetric light");
-
-            static LLCachedControl<U32> samples(gSavedSettings, "LuminousPhotoVolumetricSamples", 64);
-            static LLCachedControl<F32> density(gSavedSettings, "LuminousPhotoVolumetricDensity", 0.005f);
-            static LLCachedControl<F32> anisotropy(gSavedSettings, "LuminousPhotoVolumetricAnisotropy", 0.6f);
-            static LLCachedControl<F32> distance(gSavedSettings, "LuminousPhotoVolumetricDistance", 128.f);
-
-            static LLStaticHashedString s_samples("luminous_vol_samples");
-            static LLStaticHashedString s_density("luminous_vol_density");
-            static LLStaticHashedString s_anisotropy("luminous_vol_anisotropy");
-            static LLStaticHashedString s_distance("luminous_vol_distance");
-
-            // Added on top of the frame: the shader writes only the scattered
-            // light, never reads the frame, and leaves alpha alone. It marches
-            // the shadow map for every pixel, the costliest of photo mode's
-            // passes (29 ms of 70 at 3332x2316), so with low quality live
-            // for it, it is drawn at half size outside pictures -- haze is
-            // soft -- and added with bloom's tent filter, kept to its side
-            // of an edge (addHalfAir): four times less work.
-            // Half of the window, that is, and never more than a budget of
-            // pixels (volumetricLiveSize): a live view already rendered at
-            // half or less draws it at its own size unless that is larger.
-            U32 w = 0;
-            U32 h = 0;
-            const bool half = volumetricLiveSize(hdr_screen->getWidth(), hdr_screen->getHeight(), w, h)
-                && gLuminousBloomUpProgram.isComplete();
-            if (half)
-            {
-                // alpha: the distance each texel's march saw, for the edge (addHalfAir)
-                if (sVolumetric.getWidth() != w || sVolumetric.getHeight() != h)
-                {
-                    sVolumetric.allocate(w, h, GL_RGBA16F);
-                }
-                sVolumetric.bindTarget();
-                sVolumetric.clear();
-            }
-            else
-            {
-                hdr_screen->bindTarget();
-            }
-            // At half size the one draw fills its own target, alpha included (the distance); on the frame it is added
-            // and alpha left alone.
-            LLGLEnable blend(GL_BLEND);
-            gGL.setColorMask(true, half);
-            gGL.blendFunc(LLRender::BF_ONE, half ? LLRender::BF_ZERO : LLRender::BF_ONE);
-
-            gPipeline.bindDeferredShader(shader);
-            bindFrame(shader);
-
-            LLEnvironment& environment = LLEnvironment::instance();
-            shader.uniform1i(s_samples, llclamp((S32)samples(), 4, 512));
-            shader.uniform1f(s_density, llclamp(density(), 0.f, 1.f));
-            shader.uniform1f(s_anisotropy, llclamp(anisotropy(), 0.f, 0.95f));
-            shader.uniform1f(s_distance, llmax(distance(), 1.f));
-            shader.uniform1i(LLShaderMgr::SUN_UP_FACTOR, environment.getIsSunUp() ? 1 : 0);
-            shader.uniform3fv(LLShaderMgr::LIGHTNORM, 1, environment.getClampedLightNorm().mV);
-
-            drawScreenTriangle();
-
-            gPipeline.unbindDeferredShader(shader);
-
-            if (half)
-            {
-                sVolumetric.flush();
-                hdr_screen->bindTarget();
-                gGL.setColorMask(true, false);
-                gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
-                // As far as the shader marches: its distance, never past the last cascade (it needs sun shadows).
-                addHalfAir(sVolumetric, llmax(llmin(distance(), gPipeline.mSunClipPlanes.mV[3]), 1.f));
-            }
-
-            gGL.setSceneBlendType(LLRender::BT_ALPHA);
-            gGL.setColorMask(true, true);
-            hdr_screen->flush();
+            LuminousMetal::drawReplaced(LuminousMetal::Pass::VolumetricLight, targets);
         }
 
         // A render widened to take in a sun its picture's shape cuts off
@@ -396,176 +180,29 @@ namespace LuminousPhotoMode
         // Sun shafts, first half: the sky around the sun, from the frame as it
         // stands -- taken before anything is added on top, so the shafts come
         // from the sky alone and not from the volumetric light as well.
-        // False if the shafts are not drawn this frame, and why is logged.
-        bool takeSunShaftMask(LLRenderTarget* hdr_screen, LLVector2& sun_uv, F32& fade)
+        // False if the shafts are not drawn this frame.
+        bool takeSunShaftMask(LLRenderTarget* hdr_screen)
         {
-            if (LuminousMetal::metal())
-            {
-                // The native passes find the sun themselves (fillAirParams);
-                // softening and adding go on when the mask was drawn.
-                LuminousMetal::PassTargets targets;
-                targets.frame = hdr_screen;
-                return LuminousMetal::drawNative(LuminousMetal::Pass::SunShaftMask, targets);
-            }
-            static const char* last = nullptr;
-            LLGLSLShader& mask = gLuminousSunShaftMaskProgram;
-            const char* off = skippedBecause(mask, false);
-            if (!off && !gLuminousSunShaftsProgram.isComplete()) off = "off, its shader did not build";
-            if (!off && !sShaftMask.isComplete()) off = "off, its buffer is not allocated";
-            if (!off && !sunOnScreen(sun_uv, fade)) off = "off, the sun is behind the camera";
-            logState("Sun shafts", last, off ? off : "drawing");
-            if (off)
-            {
-                return false;
-            }
-
-            LL_PROFILE_GPU_ZONE("luminous sun shaft mask");
-
-            static LLCachedControl<F32> radius(gSavedSettings, "LuminousPhotoSunShaftsRadius", 0.6f);
-            static LLStaticHashedString s_sun_uv("luminous_sun_uv");
-            static LLStaticHashedString s_aspect("luminous_aspect");
-            static LLStaticHashedString s_radius("luminous_shaft_radius");
-
-            sShaftMask.bindTarget();
-            mask.bind();
-            mask.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, hdr_screen, false, LLTexUnit::TFO_BILINEAR);
-            mask.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
-            mask.uniform2f(s_sun_uv, sun_uv.mV[VX], sun_uv.mV[VY]);
-            mask.uniform1f(s_aspect, (F32)hdr_screen->getWidth() / (F32)llmax(hdr_screen->getHeight(), 1U));
-            mask.uniform1f(s_radius, llmax(radius(), 0.05f) / sSunWidening);
-            // The frame's pixels, which the live view may render fewer of: the
-            // grid stays the same share of the frame.
-            static LLStaticHashedString s_src_texel("luminous_src_texel");
-            const F32 scale = liveRenderScale();
-            mask.uniform2f(s_src_texel, scale / (F32)llmax(hdr_screen->getWidth(), 1U),
-                                        scale / (F32)llmax(hdr_screen->getHeight(), 1U));
-            drawScreenTriangle();
-            mask.unbind();
-            sShaftMask.flush();
-            return true;
+            // The native passes find the sun themselves (fillAirParams);
+            // softening and adding go on when the mask was drawn.
+            LuminousMetal::PassTargets targets;
+            targets.frame = hdr_screen;
+            return LuminousMetal::drawNative(LuminousMetal::Pass::SunShaftMask, targets);
         }
 
-        // Softens the mask, so the rays soften. Returns the mask to read.
-        LLRenderTarget* softenSunShaftMask()
+        // Softens the mask, so the rays soften.
+        void softenSunShaftMask()
         {
             LuminousMetal::PassTargets targets;
-            if (LuminousMetal::replaces(LuminousMetal::Pass::SunShaftSoften, targets))
-            {
-                return &sShaftMask; // not read on Metal: the native passes keep their own mask
-            }
-            static LLCachedControl<F32> softness(gSavedSettings, "LuminousPhotoSunShaftsSoftness", 0.3f);
-            LLGLSLShader& blur = gLuminousSunShaftBlurProgram;
-            if (softness() <= 0.f || !blur.isComplete() || !sShaftMaskSoft.isComplete())
-            {
-                return &sShaftMask;
-            }
-
-            LL_PROFILE_GPU_ZONE("luminous sun shaft softness");
-
-            static LLStaticHashedString s_blur_step("luminous_blur_step");
-            // Up to four mask texels between taps: a blur up to sixteen of the
-            // frame's pixels either side at full Softness.
-            // In the full frame's terms, which the live view may render fewer
-            // pixels of.
-            F32 spread = llclamp(softness(), 0.f, 1.f) * 4.f * liveRenderScale();
-
-            sShaftMaskSoft.bindTarget();
-            blur.bind();
-            blur.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sShaftMask, false, LLTexUnit::TFO_BILINEAR);
-            blur.uniform2f(s_blur_step, spread / (F32)llmax(sShaftMask.getWidth(), 1U),
-                                        spread / (F32)llmax(sShaftMask.getHeight(), 1U));
-            drawScreenTriangle();
-            blur.unbind();
-            sShaftMaskSoft.flush();
-            return &sShaftMaskSoft;
+            LuminousMetal::drawReplaced(LuminousMetal::Pass::SunShaftSoften, targets);
         }
 
         // Second half: the mask blurred toward the sun, added to the frame.
-        void addSunShafts(LLRenderTarget* hdr_screen, LLRenderTarget* shaft_mask, const LLVector2& sun_uv, F32 fade)
+        void addSunShafts(LLRenderTarget* hdr_screen)
         {
             LuminousMetal::PassTargets targets;
             targets.frame = hdr_screen;
-            if (LuminousMetal::replaces(LuminousMetal::Pass::SunShafts, targets))
-            {
-                return;
-            }
-            LL_PROFILE_GPU_ZONE("luminous sun shafts");
-
-            static LLCachedControl<F32> strength(gSavedSettings, "LuminousPhotoSunShaftsStrength", 1.f);
-            static LLCachedControl<F32> length(gSavedSettings, "LuminousPhotoSunShaftsLength", 0.9f);
-            static LLStaticHashedString s_sun_uv("luminous_sun_uv");
-            static LLStaticHashedString s_length("luminous_shaft_length");
-            static LLStaticHashedString s_strength("luminous_shaft_strength");
-            static LLStaticHashedString s_samples("luminous_shaft_samples");
-
-            LLGLSLShader& shafts = gLuminousSunShaftsProgram;
-            // With low quality live for the volumetric light, gathered live at
-            // the mask's own size -- half the frame's -- into whichever of
-            // the two mask targets is now free, then spread onto the frame
-            // with bloom's tent filter, as the volumetric light is: 2-4 ms
-            // at 5K for rays a pixel softer along silhouettes. Pictures
-            // gather at full size.
-            LLRenderTarget* gathered = (shaft_mask == &sShaftMask) ? &sShaftMaskSoft : &sShaftMask;
-            const bool half = !fullQuality(LiveQuality::Volumetric) && gathered->isComplete()
-                && gLuminousBloomUpProgram.isComplete();
-            if (half)
-            {
-                gathered->bindTarget();
-                gathered->clear();
-            }
-            else
-            {
-                hdr_screen->bindTarget();
-            }
-            LLGLEnable blend(GL_BLEND);
-            gGL.setColorMask(true, false);
-            gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
-
-            // How far from the sun the mask can be above zero, in the
-            // shader's units (the frame's height): its radius, plus the
-            // softening blur's two taps of reach and a texel for each
-            // bilinear read on the way. The gather skips what lies further.
-            static LLCachedControl<F32> radius(gSavedSettings, "LuminousPhotoSunShaftsRadius", 0.6f);
-            static LLCachedControl<F32> softness(gSavedSettings, "LuminousPhotoSunShaftsSoftness", 0.3f);
-            static LLStaticHashedString s_reach("luminous_shaft_reach");
-            static LLStaticHashedString s_aspect("luminous_aspect");
-            const F32 spread = (shaft_mask == &sShaftMaskSoft) ? llclamp(softness(), 0.f, 1.f) * 4.f * liveRenderScale() : 0.f;
-            const F32 reach = llmax(radius(), 0.05f) / sSunWidening + (2.f * spread + 4.f) / (F32)llmax(shaft_mask->getHeight(), 1U);
-
-            shafts.bind();
-            bindFrame(shafts);
-            shafts.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, shaft_mask, false, LLTexUnit::TFO_BILINEAR);
-            shafts.uniform2f(s_sun_uv, sun_uv.mV[VX], sun_uv.mV[VY]);
-            shafts.uniform1f(s_length, llclamp(length(), 0.f, 1.f));
-            shafts.uniform1f(s_strength, llmax(strength(), 0.f) * fade);
-            shafts.uniform1i(s_samples, 96);
-            shafts.uniform1f(s_reach, reach);
-            shafts.uniform1f(s_aspect, (F32)hdr_screen->getWidth() / (F32)llmax(hdr_screen->getHeight(), 1U));
-            drawScreenTriangle();
-            shafts.unbind();
-
-            if (half)
-            {
-                gathered->flush();
-                static LLStaticHashedString s_texel("luminous_texel");
-                static LLStaticHashedString s_weight("luminous_weight");
-                LLGLSLShader& up = gLuminousBloomUpProgram;
-                hdr_screen->bindTarget();
-                up.bind();
-                S32 channel = up.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, gathered, false, LLTexUnit::TFO_BILINEAR);
-                if (channel > -1)
-                {
-                    gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-                }
-                up.uniform2f(s_texel, 0.5f / (F32)gathered->getWidth(), 0.5f / (F32)gathered->getHeight());
-                up.uniform1f(s_weight, 1.f);
-                drawScreenTriangle();
-                up.unbind();
-            }
-
-            gGL.setSceneBlendType(LLRender::BT_ALPHA);
-            gGL.setColorMask(true, true);
-            hdr_screen->flush();
+            LuminousMetal::drawReplaced(LuminousMetal::Pass::SunShafts, targets);
         }
     }
 
@@ -575,271 +212,26 @@ namespace LuminousPhotoMode
         // the fudge every deferred light's falloff is taken with.
         constexpr F32 LUMINOUS_DEFERRED_LIGHT_FALLOFF = 0.5f;
 
-        // Where on target a light's range can show: the corners of the box
-        // round its sphere (eye space), projected. False when a corner lies
-        // behind the eye -- the camera within reach -- and the whole target
-        // is wanted.
-        bool beamRect(const glm::vec3& center, F32 radius, const LLRenderTarget* target, LLRect& rect)
-        {
-            const glm::mat4 proj = get_current_projection();
-            F32 x0 = 1.f, y0 = 1.f, x1 = -1.f, y1 = -1.f;
-            for (S32 i = 0; i < 8; ++i)
-            {
-                const glm::vec4 corner(center.x + ((i & 1) ? radius : -radius),
-                                       center.y + ((i & 2) ? radius : -radius),
-                                       center.z + ((i & 4) ? radius : -radius), 1.f);
-                const glm::vec4 clip = proj * corner;
-                if (clip.w <= 0.01f)
-                {
-                    return false;
-                }
-                x0 = llmin(x0, clip.x / clip.w);
-                x1 = llmax(x1, clip.x / clip.w);
-                y0 = llmin(y0, clip.y / clip.w);
-                y1 = llmax(y1, clip.y / clip.w);
-            }
-            const F32 w = (F32)target->getWidth();
-            const F32 h = (F32)target->getHeight();
-            const S32 left = (S32)floorf((llclamp(x0, -1.f, 1.f) * 0.5f + 0.5f) * w);
-            const S32 right = (S32)ceilf((llclamp(x1, -1.f, 1.f) * 0.5f + 0.5f) * w);
-            const S32 bottom = (S32)floorf((llclamp(y0, -1.f, 1.f) * 0.5f + 0.5f) * h);
-            const S32 top = (S32)ceilf((llclamp(y1, -1.f, 1.f) * 0.5f + 0.5f) * h);
-            rect.set(left, top, right, bottom);
-            return true;
-        }
-
-        // One projector's beam, added to the frame. The projector's frustum is
-        // set up as LLPipeline::setupSpotLight does it -- same matrices, same
-        // texture lookups -- but without its side effect of re-ranking which
-        // projectors get the two spot shadow maps.
-        void addProjectorBeam(LLDrawable* drawablep, const LLRenderTarget* target)
-        {
-            LLVOVolume* volume = drawablep->getVOVolume();
-            LLGLSLShader& shader = gLuminousProjectorBeamsProgram;
-
-            const LLVector3& params = volume->getSpotLightParams();
-            F32 fov = params.mV[0];
-            F32 focus = params.mV[1];
-
-            LLVector3 pos = drawablep->getPositionAgent();
-            LLQuaternion quat = volume->getRenderRotation();
-            LLVector3 scale = volume->getScale();
-
-            LLVector3 at_axis(0, 0, -scale.mV[2] * 0.5f);
-            at_axis *= quat;
-            LLVector3 np = pos + at_axis;
-            at_axis.normVec();
-            F32 dist = (scale.mV[1] * 0.5f) / tanf(fov * 0.5f);
-            LLVector3 origin = np - at_axis * dist;
-
-            LLMatrix4 light_mat(quat, LLVector4(origin, 1.f));
-            glm::mat4 light_to_agent(glm::make_mat4((F32*)light_mat.mMatrix));
-            glm::mat4 modelview = get_current_modelview();
-            glm::mat4 light_to_screen = modelview * light_to_agent;
-            glm::mat4 screen_to_light = glm::inverse(light_to_screen);
-
-            F32 size = volume->getLightRadius() * 1.5f;
-            F32 near_clip = dist;
-            F32 far_clip = size + dist - scale.mV[VZ];
-            F32 aspect = scale.mV[VX] / scale.mV[VY];
-
-            glm::mat4 trans(0.5f, 0.0f, 0.0f, 0.0f,
-                            0.0f, 0.5f, 0.0f, 0.0f,
-                            0.0f, 0.0f, 0.5f, 0.0f,
-                            0.5f, 0.5f, 0.5f, 1.0f);
-            glm::vec3 p1 = mul_mat4_vec3(light_to_screen, glm::vec3(0, 0, -(near_clip + 0.01f)));
-            glm::vec3 p2 = mul_mat4_vec3(light_to_screen, glm::vec3(0, 0, -(near_clip + 1.f)));
-            glm::vec3 screen_origin = mul_mat4_vec3(light_to_screen, glm::vec3(0, 0, 0));
-            glm::vec3 n = glm::normalize(p2 - p1);
-            F32 proj_range = far_clip - near_clip;
-            glm::mat4 light_proj = glm::perspective(fov, aspect, near_clip, far_clip);
-            screen_to_light = trans * light_proj * screen_to_light;
-
-            glm::vec3 center = mul_mat4_vec3(modelview, glm::vec3(pos.mV[VX], pos.mV[VY], pos.mV[VZ]));
-            LLColor3 color = volume->getLightLinearColor();
-
-            S32 shadow_idx = -1;
-            F32 shadow_fade = 1.f;
-            for (U32 i = 0; i < 2; i++)
-            {
-                if (gPipeline.mShadowSpotLight[i] == drawablep)
-                {
-                    shadow_idx = i;
-                    shadow_fade = 1.f - gPipeline.mSpotLightFade[i];
-                }
-            }
-
-            static LLStaticHashedString s_center("luminous_pb_center");
-            static LLStaticHashedString s_size("luminous_pb_size");
-            static LLStaticHashedString s_color("luminous_pb_color");
-            static LLStaticHashedString s_falloff("luminous_pb_falloff");
-            static LLStaticHashedString s_proj_mat("luminous_pb_proj_mat");
-            static LLStaticHashedString s_proj_n("luminous_pb_proj_n");
-            static LLStaticHashedString s_proj_origin("luminous_pb_proj_origin");
-            static LLStaticHashedString s_proj_focus("luminous_pb_proj_focus");
-            static LLStaticHashedString s_proj_range("luminous_pb_proj_range");
-            static LLStaticHashedString s_proj_lod("luminous_pb_proj_lod");
-            static LLStaticHashedString s_shadow_idx("luminous_pb_shadow_idx");
-            static LLStaticHashedString s_shadow_fade("luminous_pb_shadow_fade");
-
-            shader.uniform3fv(s_center, 1, glm::value_ptr(center));
-            shader.uniform1f(s_size, size);
-            shader.uniform3fv(s_color, 1, color.mV);
-            shader.uniform1f(s_falloff, volume->getLightFalloff(LUMINOUS_DEFERRED_LIGHT_FALLOFF));
-            shader.uniformMatrix4fv(s_proj_mat, 1, false, glm::value_ptr(screen_to_light));
-            shader.uniform3fv(s_proj_n, 1, glm::value_ptr(n));
-            shader.uniform3fv(s_proj_origin, 1, glm::value_ptr(screen_origin));
-            shader.uniform1f(s_proj_focus, focus);
-            shader.uniform1f(s_proj_range, proj_range);
-            shader.uniform1i(s_shadow_idx, shadow_idx);
-            shader.uniform1f(s_shadow_fade, shadow_fade);
-
-            LLViewerTexture* img = volume->getLightTexture();
-            if (!img)
-            {
-                img = LLViewerFetchedTexture::sWhiteImagep;
-            }
-            S32 channel = shader.enableTexture(LLShaderMgr::DEFERRED_PROJECTION);
-            if (channel > -1 && img)
-            {
-                gGL.getTexUnit(channel)->bind(img);
-                shader.uniform1f(s_proj_lod, logf((F32)img->getWidth()) / logf(2.f));
-            }
-
-            // Only where its range can show: over the whole target, each
-            // projector would run the shader everywhere, if only to find that
-            // the line of sight misses it.
-            LLRect rect;
-            if (beamRect(center, size, target, rect))
-            {
-                if (rect.getWidth() <= 0 || rect.getHeight() <= 0)
-                {
-                    return; // off screen
-                }
-                LLGLEnable scissor(GL_SCISSOR_TEST);
-                glScissor(rect.mLeft, rect.mBottom, rect.getWidth(), rect.getHeight());
-                drawScreenTriangle();
-            }
-            else
-            {
-                drawScreenTriangle();
-            }
-        }
-
         void renderProjectorBeams(LLRenderTarget* hdr_screen)
         {
             LuminousMetal::PassTargets targets;
             targets.frame = hdr_screen;
-            if (LuminousMetal::replaces(LuminousMetal::Pass::ProjectorBeams, targets))
-            {
-                return;
-            }
-            static const char* last = nullptr;
-            LLGLSLShader& shader = gLuminousProjectorBeamsProgram;
-            const char* off = skippedBecause(shader, false);
-            static LLCachedControl<U32> max_beams(gSavedSettings, "LuminousPhotoProjectorBeamsMax", 4);
-            std::vector<LLDrawable*> projectors;
-            if (!off)
-            {
-                gPipeline.getNearbySpotLights(projectors, llclamp((U32)max_beams(), 1U, 16U));
-                if (projectors.empty()) off = "off, no projector in view";
-            }
-            logState("Projector beams", last, off ? off : "drawing");
-            if (off)
-            {
-                return;
-            }
-
-            LL_PROFILE_GPU_ZONE("luminous projector beams");
-
-            static LLCachedControl<U32> samples(gSavedSettings, "LuminousPhotoVolumetricSamples", 64);
-            static LLCachedControl<F32> density(gSavedSettings, "LuminousPhotoProjectorBeamsDensity", 0.4f);
-            static LLCachedControl<F32> anisotropy(gSavedSettings, "LuminousPhotoProjectorBeamsAnisotropy", 0.3f);
-            static LLStaticHashedString s_samples("luminous_pb_samples");
-            static LLStaticHashedString s_density("luminous_pb_density");
-            static LLStaticHashedString s_anisotropy("luminous_pb_anisotropy");
-
-            // With low quality live, drawn at half size outside pictures and
-            // added with bloom's tent filter, as the volumetric light is: at
-            // full size a worn projector's beam can cost 19 ms a frame live
-            // on an M4 Mac. The shader places itself by vary_fragcoord, so
-            // the smaller target needs nothing else.
-            const F32 live_scale = liveRenderScale();
-            const bool half = !fullQuality(LiveQuality::Beams) && live_scale > 0.5f && gLuminousBloomUpProgram.isComplete();
-            if (half)
-            {
-                const U32 w = llmax((U32)((F32)hdr_screen->getWidth() * 0.5f / live_scale), 1U);
-                const U32 h = llmax((U32)((F32)hdr_screen->getHeight() * 0.5f / live_scale), 1U);
-                if (sBeams.getWidth() != w || sBeams.getHeight() != h)
-                {
-                    sBeams.allocate(w, h, GL_RGB16F);
-                }
-                sBeams.bindTarget();
-                sBeams.clear();
-            }
-            else
-            {
-                hdr_screen->bindTarget();
-            }
-            LLGLEnable blend(GL_BLEND);
-            gGL.setColorMask(true, false);
-            gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
-
-            gPipeline.bindDeferredShader(shader);
-            bindFrame(shader);
-            shader.uniform1i(s_samples, llclamp((S32)samples(), 4, 512));
-            shader.uniform1f(s_density, llclamp(density(), 0.f, 4.f));
-            shader.uniform1f(s_anisotropy, llclamp(anisotropy(), 0.f, 0.95f));
-
-            for (LLDrawable* drawablep : projectors)
-            {
-                addProjectorBeam(drawablep, half ? &sBeams : hdr_screen);
-            }
-
-            shader.disableTexture(LLShaderMgr::DEFERRED_PROJECTION);
-            gPipeline.unbindDeferredShader(shader);
-
-            if (half)
-            {
-                sBeams.flush();
-                static LLStaticHashedString s_texel("luminous_texel");
-                static LLStaticHashedString s_weight("luminous_weight");
-                LLGLSLShader& up = gLuminousBloomUpProgram;
-                hdr_screen->bindTarget();
-                up.bind();
-                S32 channel = up.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sBeams, false, LLTexUnit::TFO_BILINEAR);
-                if (channel > -1)
-                {
-                    gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-                }
-                up.uniform2f(s_texel, 0.5f / (F32)sBeams.getWidth(), 0.5f / (F32)sBeams.getHeight());
-                up.uniform1f(s_weight, 1.f);
-                drawScreenTriangle();
-                up.unbind();
-            }
-
-            gGL.setSceneBlendType(LLRender::BT_ALPHA);
-            gGL.setColorMask(true, true);
-            hdr_screen->flush();
+            LuminousMetal::drawReplaced(LuminousMetal::Pass::ProjectorBeams, targets);
         }
     }
 
-    // Photo mode is always on with the OpenGL renderer: the live view stays
-    // quick by keeping the costly effects for the rendered picture. Its hooks
-    // in Firestorm's files still ask, so that they stay marked as photo
-    // mode's. With the Metal renderer it runs while LuminousMetalPhotoModeDev
-    // is on, each effect by its own switch (LuminousMetal::on): those inside
-    // Firestorm's programs translated with them, Luminous's own passes only
-    // as native passes.
+    // Photo mode runs while LuminousMetalPhotoModeDev is on, each effect by
+    // its own switch (LuminousMetal::on): those inside Firestorm's programs
+    // translated with them, Luminous's own passes as native passes. Its hooks
+    // in Firestorm's files ask, so that they stay marked as photo mode's.
     bool isOn()
     {
-        return LL::RHI::viewerBackend() == LL::RHI::BackendType::GL || LuminousMetal::photoModeOnMetal();
+        return LuminousMetal::photoModeOnMetal();
     }
 
     bool rendersAvailable()
     {
-        // Renders read back and average frames with OpenGL's own calls; on
-        // Metal they wait for the render group's native passes.
+        // Renders wait for the render group's native passes.
         return isOn() && LuminousMetal::on(LuminousMetal::Effect::HDRSnapshot)
             && LuminousMetal::on(LuminousMetal::Effect::Accumulation);
     }
@@ -850,13 +242,13 @@ namespace LuminousPhotoMode
         {
             return true;
         }
-        LLNotificationsUtil::add("LuminousPhotoModeNeedsOpenGL", LLSD().with("MESSAGE", needsOpenGLText()));
+        LLNotificationsUtil::add("LuminousPhotoModeUnavailable", LLSD().with("MESSAGE", unavailableText()));
         return false;
     }
 
-    std::string needsOpenGLText()
+    std::string unavailableText()
     {
-        return LLTrans::getString("LuminousPhotoModeNeedsOpenGL");
+        return LLTrans::getString("LuminousPhotoModeUnavailable");
     }
 
     bool availableOrSay()
@@ -865,7 +257,7 @@ namespace LuminousPhotoMode
         {
             return true;
         }
-        LLNotificationsUtil::add("LuminousPhotoModeNeedsOpenGL", LLSD().with("MESSAGE", needsOpenGLText()));
+        LLNotificationsUtil::add("LuminousPhotoModeUnavailable", LLSD().with("MESSAGE", unavailableText()));
         return false;
     }
 
@@ -947,7 +339,7 @@ namespace LuminousPhotoMode
         bool lowQualityLive(LiveQuality effect)
         {
             static LLCachedControl<bool> volumetric(gSavedSettings, "LuminousPhotoLowQualityLiveVolumetric", true);
-            static LLCachedControl<bool> shadows(gSavedSettings, "LuminousPhotoLowQualityLiveShadows", false);
+            static LLCachedControl<bool> shadows(gSavedSettings, "LuminousPhotoLowQualityLiveShadows", true);
             static LLCachedControl<bool> beams(gSavedSettings, "LuminousPhotoLowQualityLiveBeams", true);
             static LLCachedControl<bool> ao(gSavedSettings, "LuminousPhotoLowQualityLiveAO", true);
             switch (effect)
@@ -1121,75 +513,13 @@ namespace LuminousPhotoMode
         }
         LuminousMetal::PassTargets targets;
         targets.frame = hdr_screen;
-        if (LuminousMetal::replaces(LuminousMetal::Pass::Vignette, targets))
-        {
-            return;
-        }
-        static const char* last = nullptr;
-        LLGLSLShader& shader = gLuminousVignetteProgram;
-        const char* off = gSnapshotNoPost ? "off, snapshot without post-processing"
-                        : !shader.isComplete() ? "off, its shader did not build"
-                        : nullptr;
-        logState("Vignette", last, off ? off : "drawing");
-        if (off)
-        {
-            return;
-        }
-
-        LL_PROFILE_GPU_ZONE("luminous vignette");
-
-        LuminousLensParams params;
-        fillLensParams(params, hdr_screen->getWidth(), hdr_screen->getHeight());
-        static LLStaticHashedString s_amount("luminous_vig_amount");
-        static LLStaticHashedString s_size("luminous_vig_size");
-        static LLStaticHashedString s_softness("luminous_vig_softness");
-        static LLStaticHashedString s_roundness("luminous_vig_roundness");
-        static LLStaticHashedString s_aspect("luminous_aspect");
-
-        // The frame times the factor the shader writes: it never reads the
-        // frame, and alpha is left alone.
-        hdr_screen->bindTarget();
-        LLGLEnable blend(GL_BLEND);
-        gGL.setColorMask(true, false);
-        gGL.blendFunc(LLRender::BF_ZERO, LLRender::BF_SOURCE_COLOR);
-
-        shader.bind();
-        shader.uniform1f(s_amount, params.vignetteAmount);
-        shader.uniform1f(s_size, params.vignetteSize);
-        shader.uniform1f(s_softness, params.vignetteSoftness);
-        shader.uniform1f(s_roundness, params.vignetteRoundness);
-        shader.uniform1f(s_aspect, params.aspect);
-        bindFrameScale(shader);
-        drawScreenTriangle();
-        shader.unbind();
-
-        gGL.setSceneBlendType(LLRender::BT_ALPHA);
-        gGL.setColorMask(true, true);
-        hdr_screen->flush();
+        LuminousMetal::drawReplaced(LuminousMetal::Pass::Vignette, targets);
     }
 
     bool sunShafts()
     {
         static LLCachedControl<bool> shafts(gSavedSettings, "LuminousPhotoSunShafts", true);
         return isOn() && LuminousMetal::on(LuminousMetal::Effect::SunShafts) && shafts;
-    }
-
-    void allocateBuffers(U32 resX, U32 resY)
-    {
-        if (!isOn())
-        {
-            return;
-        }
-        if (sunShafts() && LuminousMetal::translatedPasses())
-        {
-            sShaftMask.allocate(llmax(resX / 2, 1U), llmax(resY / 2, 1U), GL_RGB16F);
-            sShaftMaskSoft.allocate(llmax(resX / 2, 1U), llmax(resY / 2, 1U), GL_RGB16F);
-        }
-        else
-        {
-            sShaftMask.release();
-            sShaftMaskSoft.release();
-        }
     }
 
     namespace
@@ -1205,34 +535,17 @@ namespace LuminousPhotoMode
         {
             return;
         }
-        if (LuminousMetal::metal())
-        {
-            // Metal makes a projector map only when a projector casts into its slot
-            // (LLPipeline::allocateShadowBuffer), so a slot without one reads this, a depth texture
-            // as its shadow sampler wants: a colour texture bound there spoils the sun's light pass.
-            if (!sNoSpotShadow.allocate(1, 1, 0, true))
-            {
-                return;
-            }
-            gGL.getTexUnit(0)->bind(&sNoSpotShadow, true);
-            gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_ANISOTROPIC);
-            gGL.getTexUnit(0)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-            LLTexUnit::setActiveTextureCompare(LLTexUnit::TT_TEXTURE, GL_COMPARE_REF_TO_TEXTURE, GL_LEQUAL);
-            gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
-            return;
-        }
-        // OpenGL: its comparison is set on the texture by hand
-        if (!LuminousMetal::translatedPasses() || !sNoSpotShadow.allocate(1, 1, 0, true))
+        // A projector map is made only when a projector casts into its slot
+        // (LLPipeline::allocateShadowBuffer), so a slot without one reads this, a depth texture
+        // as its shadow sampler wants: a colour texture bound there spoils the sun's light pass.
+        if (!sNoSpotShadow.allocate(1, 1, 0, true))
         {
             return;
         }
-        // as the projectors' own maps (LLPipeline::allocateShadowBuffer):
-        // a shadow sampler must read a texture that compares
         gGL.getTexUnit(0)->bind(&sNoSpotShadow, true);
         gGL.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_ANISOTROPIC);
         gGL.getTexUnit(0)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+        LLTexUnit::setActiveTextureCompare(LLTexUnit::TT_TEXTURE, GL_COMPARE_REF_TO_TEXTURE, GL_LEQUAL);
         gGL.getTexUnit(0)->unbind(LLTexUnit::TT_TEXTURE);
     }
 
@@ -1248,22 +561,7 @@ namespace LuminousPhotoMode
             return; // nothing was allocated
         }
         sNoSpotShadow.release();
-        sShaftMask.release();
-        sShaftMaskSoft.release();
         sDoFSource.release();
-        sDoFTiles.release();
-        sDoFReach.release();
-        if (sMcMapfaceLut)
-        {
-            glDeleteTextures(1, &sMcMapfaceLut);
-            sMcMapfaceLut = 0;
-        }
-        if (sLookLut)
-        {
-            glDeleteTextures(1, &sLookLut);
-            sLookLut = 0;
-            sLookLutName.clear();
-        }
         if (sMcMapfaceLutMetal.notNull())
         {
             LLTexUnit::releaseTexture(sMcMapfaceLutMetal.get());
@@ -1275,19 +573,6 @@ namespace LuminousPhotoMode
             sLookLutMetal = nullptr;
             sLookLutName.clear();
         }
-        for (LLRenderTarget& level : sBloom)
-        {
-            level.release();
-        }
-        sStreak.release();
-        sStreak2.release();
-        sFlareBright.release();
-        sFlareSoft.release();
-        sFlare.release();
-        sVolumetric.release();
-        sBeams.release();
-        sGTAOHalf.release();
-        sPassBreak.release();
     }
 
     void warnIfLowMemory()
@@ -1316,23 +601,8 @@ namespace LuminousPhotoMode
         // Each is made at the size it is next used at, so one drawn live is
         // made again at the live view's size in the next frame, and one kept
         // for renders does not hold a render's size, and its memory, for the
-        // rest of the session. The sun shafts' masks are sized with the
-        // screen's targets, and the pass break is 4 x 4.
+        // rest of the session.
         sDoFSource.release();
-        sDoFTiles.release();
-        sDoFReach.release();
-        for (LLRenderTarget& level : sBloom)
-        {
-            level.release();
-        }
-        sStreak.release();
-        sStreak2.release();
-        sFlareBright.release();
-        sFlareSoft.release();
-        sFlare.release();
-        sVolumetric.release();
-        sBeams.release();
-        sGTAOHalf.release();
         // Metal: the native groups' own textures, sized the same way.
         LuminousMetal::releaseRenderSizedTargets();
     }
@@ -1497,15 +767,6 @@ namespace LuminousPhotoMode
 
     namespace
     {
-        void bindClamped(LLGLSLShader& shader, LLRenderTarget* target)
-        {
-            S32 channel = shader.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, target, false, LLTexUnit::TFO_BILINEAR);
-            if (channel > -1)
-            {
-                gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-            }
-        }
-
         // The lens effects that draw the whole frame anew -- clarity,
         // halation, bloom's glow, aberration, distortion -- read it from the
         // target that holds it and draw into the other, which then holds it,
@@ -1519,15 +780,10 @@ namespace LuminousPhotoMode
             LLRenderTarget* other;
         };
 
-        // A lens pass's hook: true on Metal, where the native pass drew it
-        // (drew) or nothing does; a native pass that drew the frame anew into
-        // the other target has swapped them.
-        bool lensReplaced(LuminousMetal::Pass pass, LensFrame& lens, bool* drew = nullptr)
+        // Draws a lens pass with its native pass: true when it drew. A native pass that drew the frame anew into the
+        // other target has swapped them.
+        bool drawLensPass(LuminousMetal::Pass pass, LensFrame& lens)
         {
-            if (!LuminousMetal::metal())
-            {
-                return false;
-            }
             LuminousMetal::PassTargets targets;
             targets.frame = lens.frame;
             targets.other = lens.other;
@@ -1536,91 +792,8 @@ namespace LuminousPhotoMode
             {
                 std::swap(lens.frame, lens.other);
             }
-            if (drew)
-            {
-                *drew = drawn;
-            }
-            return true;
+            return drawn;
         }
-
-        void beginRewrite(LensFrame& lens, LLGLSLShader& shader)
-        {
-            lens.other->bindTarget();
-            shader.bind();
-            bindClamped(shader, lens.frame);
-        }
-
-        void endRewrite(LensFrame& lens, LLGLSLShader& shader)
-        {
-            shader.unbind();
-            lens.other->flush();
-            std::swap(lens.frame, lens.other);
-        }
-
-        // The bloom chain: the frame halved six times and back up, each level
-        // a share (weight) of the coarser ones, leaving a wide soft blur of it
-        // in sBloom[0], at half size. Bloom spreads it onto the frame; clarity
-        // compares the frame with it.
-        bool blurChain(LLRenderTarget* hdr_screen, F32 weight)
-        {
-            LLGLSLShader& down = gLuminousBloomDownProgram;
-            LLGLSLShader& up = gLuminousBloomUpProgram;
-            if (!down.isComplete() || !up.isComplete())
-            {
-                return false;
-            }
-            static LLStaticHashedString s_texel("luminous_texel");
-            static LLStaticHashedString s_weight("luminous_weight");
-
-            // Sized from the full frame, so that the blur covers the same
-            // share of it when the live view renders smaller: then the first
-            // level is the frame's own size, or a little smaller.
-            const F32 scale = liveRenderScale();
-            const U32 width = (U32)((F32)hdr_screen->getWidth() / scale + 0.5f);
-            const U32 height = (U32)((F32)hdr_screen->getHeight() / scale + 0.5f);
-            if (sBloom[0].getWidth() != llmax(width / 2, 1U) || sBloom[0].getHeight() != llmax(height / 2, 1U))
-            {
-                for (S32 i = 0; i < BLOOM_LEVELS; ++i)
-                {
-                    sBloom[i].allocate(llmax(width >> (i + 1), 1U), llmax(height >> (i + 1), 1U), GL_RGB16F);
-                }
-            }
-
-            {
-                LLGLDisable blend(GL_BLEND);
-                down.bind();
-                LLRenderTarget* src = hdr_screen;
-                for (S32 i = 0; i < BLOOM_LEVELS; ++i)
-                {
-                    sBloom[i].bindTarget();
-                    bindClamped(down, src);
-                    down.uniform2f(s_texel, 1.f / (F32)src->getWidth(), 1.f / (F32)src->getHeight());
-                    drawScreenTriangle();
-                    sBloom[i].flush();
-                    src = &sBloom[i];
-                }
-                down.unbind();
-            }
-            {
-                LLGLEnable blend(GL_BLEND);
-                gGL.blendFunc(LLRender::BF_SOURCE_ALPHA, LLRender::BF_ONE_MINUS_SOURCE_ALPHA);
-                up.bind();
-                for (S32 i = BLOOM_LEVELS - 2; i >= 0; --i)
-                {
-                    sBloom[i].bindTarget();
-                    bindClamped(up, &sBloom[i + 1]);
-                    up.uniform2f(s_texel, 1.f / (F32)sBloom[i + 1].getWidth(), 1.f / (F32)sBloom[i + 1].getHeight());
-                    up.uniform1f(s_weight, llclamp(weight, 0.f, 0.95f));
-                    drawScreenTriangle();
-                    sBloom[i].flush();
-                }
-                up.unbind();
-                gGL.setSceneBlendType(LLRender::BT_ALPHA);
-            }
-            return true;
-        }
-
-        void bindBlur(LLGLSLShader& shader);
 
         // Bloom: up to 0.3, light spread from where it is into a wide glow
         // (blended, so none is added); above, a glow round bright things on
@@ -1628,52 +801,7 @@ namespace LuminousPhotoMode
         // surroundings, added, up to two and a half times at 1.
         void renderBloom(LensFrame& lens)
         {
-            if (lensReplaced(LuminousMetal::Pass::Bloom, lens))
-            {
-                return;
-            }
-            LLRenderTarget* hdr_screen = lens.frame;
-            static const char* last = nullptr;
-            LuminousLensParams params;
-            fillLensParams(params, hdr_screen->getWidth(), hdr_screen->getHeight());
-            LL_PROFILE_GPU_ZONE("luminous bloom");
-            const bool built = blurChain(hdr_screen, params.bloomSize);
-            logState("Bloom", last, built ? "drawing" : "off, its shaders did not build");
-            if (!built)
-            {
-                return;
-            }
-            static LLStaticHashedString s_texel("luminous_texel");
-            static LLStaticHashedString s_weight("luminous_weight");
-            LLGLSLShader& up = gLuminousBloomUpProgram;
-            LLGLEnable blend(GL_BLEND);
-            gGL.blendFunc(LLRender::BF_SOURCE_ALPHA, LLRender::BF_ONE_MINUS_SOURCE_ALPHA);
-            up.bind();
-            hdr_screen->bindTarget();
-            gGL.setColorMask(true, false);
-            bindClamped(up, &sBloom[0]);
-            up.uniform2f(s_texel, 1.f / (F32)sBloom[0].getWidth(), 1.f / (F32)sBloom[0].getHeight());
-            up.uniform1f(s_weight, params.bloomStrength);
-            drawScreenTriangle();
-            gGL.setColorMask(true, true);
-            hdr_screen->flush();
-            up.unbind();
-            gGL.setSceneBlendType(LLRender::BT_ALPHA);
-
-            const F32 glow = params.bloomGlow;
-            LLGLSLShader& spill = gLuminousDiffusionProgram;
-            if (glow > 0.001f && spill.isComplete())
-            {
-                static LLStaticHashedString s_diffusion("luminous_diffusion");
-                static LLStaticHashedString s_halation("luminous_halation");
-                LLGLDisable no_blend(GL_BLEND);
-                beginRewrite(lens, spill);
-                bindBlur(spill); // bloom's own wide blur
-                spill.uniform1f(s_diffusion, glow * 3.f);
-                spill.uniform1f(s_halation, 0.f);
-                drawScreenTriangle();
-                endRewrite(lens, spill);
-            }
+            drawLensPass(LuminousMetal::Pass::Bloom, lens);
         }
 
         // Clarity: local contrast on the luminance, in stops against the
@@ -1692,76 +820,17 @@ namespace LuminousPhotoMode
             {
                 return; // kept for renders
             }
-            if (lensReplaced(LuminousMetal::Pass::Clarity, lens))
-            {
-                return;
-            }
-            LLGLSLShader& shader = gLuminousClarityProgram;
-            if (!shader.isComplete() || !blurChain(lens.frame, 0.5f))
-            {
-                logState("Clarity", last, "off, its shaders did not build");
-                return;
-            }
-            logState("Clarity", last, "drawing");
-            LL_PROFILE_GPU_ZONE("luminous clarity");
-            static LLStaticHashedString s_clarity("luminous_clarity");
-
-            LLGLDisable blend(GL_BLEND);
-            beginRewrite(lens, shader);
-            S32 channel = shader.bindTexture(LLShaderMgr::DEFERRED_BLOOM, &sBloom[0], false, LLTexUnit::TFO_BILINEAR);
-            if (channel > -1)
-            {
-                gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-            }
-            LuminousLensParams params;
-            fillLensParams(params, lens.frame->getWidth(), lens.frame->getHeight());
-            shader.uniform1f(s_clarity, params.clarity);
-            drawScreenTriangle();
-            endRewrite(lens, shader);
+            drawLensPass(LuminousMetal::Pass::Clarity, lens);
         }
 
         void renderChromaticAberration(LensFrame& lens)
         {
-            if (lensReplaced(LuminousMetal::Pass::ChromaticAberration, lens))
-            {
-                return;
-            }
-            static const char* last = nullptr;
-            LLGLSLShader& shader = gLuminousChromaticAberrationProgram;
-            logState("Chromatic aberration", last, shader.isComplete() ? "drawing" : "off, its shader did not build");
-            if (!shader.isComplete())
-            {
-                return;
-            }
-            LL_PROFILE_GPU_ZONE("luminous chromatic aberration");
-
-            static LLStaticHashedString s_amount("luminous_ca_amount");
-
-            LLGLDisable blend(GL_BLEND);
-            const F32 width = (F32)lens.frame->getWidth();
-            const F32 height = (F32)lens.frame->getHeight();
-            LuminousLensParams params;
-            fillLensParams(params, lens.frame->getWidth(), lens.frame->getHeight());
-            beginRewrite(lens, shader);
-            shader.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, width, height);
-            shader.uniform1f(s_amount, params.aberration);
-            bindFrameScale(shader);
-            drawScreenTriangle();
-            endRewrite(lens, shader);
+            drawLensPass(LuminousMetal::Pass::ChromaticAberration, lens);
         }
     }
 
     namespace
     {
-        void bindBlur(LLGLSLShader& shader)
-        {
-            S32 channel = shader.bindTexture(LLShaderMgr::DEFERRED_BLOOM, &sBloom[0], false, LLTexUnit::TFO_BILINEAR);
-            if (channel > -1)
-            {
-                gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-            }
-        }
-
         // Halation, over a smaller blur than bloom's: the frame drawn anew
         // into the other target. The shader's diffusion term is bloom's
         // glow above 0.3, so it is 0 here.
@@ -1776,34 +845,12 @@ namespace LuminousPhotoMode
             {
                 return;
             }
-            if (lensReplaced(LuminousMetal::Pass::Halation, lens))
-            {
-                return;
-            }
-            LLGLSLShader& shader = gLuminousDiffusionProgram;
-            const F32 reach = params.halationReach;
-
-            if (!shader.isComplete() || !blurChain(lens.frame, reach))
-            {
-                return;
-            }
-            LL_PROFILE_GPU_ZONE("luminous halation");
-            static LLStaticHashedString s_diffusion("luminous_diffusion");
-            static LLStaticHashedString s_halation("luminous_halation");
-            LLGLDisable blend(GL_BLEND);
-            beginRewrite(lens, shader);
-            bindBlur(shader);
-            shader.bindTexture(LLShaderMgr::EXPOSURE_MAP, &gPipeline.mExposureMap);
-            shader.uniform1f(s_diffusion, 0.f);
-            shader.uniform1f(s_halation, params.halation);
-            drawScreenTriangle();
-            endRewrite(lens, shader);
+            drawLensPass(LuminousMetal::Pass::Halation, lens);
         }
 
         // Anamorphic streaks: the light over the threshold at a quarter
         // width, spread along the rows in passes whose taps grow four times
         // apart each time, then added to the frame with bloom's up-filter.
-        // luminousStreakF.glsl says why.
         void renderStreaks(LensFrame& lens)
         {
             LLRenderTarget* hdr_screen = lens.frame;
@@ -1813,99 +860,14 @@ namespace LuminousPhotoMode
             {
                 return;
             }
-            if (lensReplaced(LuminousMetal::Pass::Anamorphic, lens))
-            {
-                return;
-            }
-            LLGLSLShader& shader = gLuminousStreakProgram;
-            LLGLSLShader& up = gLuminousBloomUpProgram;
-            if (!shader.isComplete() || !up.isComplete())
-            {
-                return;
-            }
-            LL_PROFILE_GPU_ZONE("luminous streaks");
-            static LLStaticHashedString s_pass("luminous_streak_pass");
-            static LLStaticHashedString s_spacing("luminous_streak_spacing");
-            static LLStaticHashedString s_decay("luminous_streak_decay");
-            static LLStaticHashedString s_erode("luminous_streak_erode");
-            static LLStaticHashedString s_texel("luminous_texel");
-            static LLStaticHashedString s_weight("luminous_weight");
-            static LLStaticHashedString s_tint("luminous_streak_tint");
-            static LLStaticHashedString s_gain("luminous_streak_gain");
-            // The tint, strength and gain: fillLensParams.
-            const F32 strength = params.streak;
-            // A quarter of the width, all of the height: the streak is a
-            // thin line, and only blurs along it.
-            const U32 w = llmax(hdr_screen->getWidth() / 4, 1U);
-            const U32 h = hdr_screen->getHeight();
-            for (LLRenderTarget* target : { &sStreak, &sStreak2 })
-            {
-                if (target->getWidth() != w || target->getHeight() != h)
-                {
-                    target->allocate(w, h, GL_RGB16F);
-                }
-            }
-            // Half the streak is a quarter of the picture's width (w / 4 of
-            // these texels, less a render's margin: the frame is wider than the
-            // picture cut from it, and the streak would come out a fifth longer
-            // than live), the light falling to e^-4 over it.
-            const F32 reach = params.streakReach;
-            LLRenderTarget* src = &sStreak;
-            LLRenderTarget* dst = &sStreak2;
-            {
-                LLGLDisable blend(GL_BLEND);
-                shader.bind();
-                // the light over the threshold; stars, about two pixels in 1080, left out
-                sStreak.bindTarget();
-                shader.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, hdr_screen, false, LLTexUnit::TFO_POINT);
-                shader.bindTexture(LLShaderMgr::EXPOSURE_MAP, &gPipeline.mExposureMap);
-                shader.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
-                shader.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (F32)hdr_screen->getWidth(), (F32)hdr_screen->getHeight());
-                shader.uniform1i(s_pass, 0);
-                shader.uniform1f(s_erode, params.streakErode);
-                shader.uniform3fv(s_tint, 1, (const F32*)&params.streakTint);
-                shader.uniform1f(s_gain, params.streakGain);
-                drawScreenTriangle();
-                sStreak.flush();
-                // spread along the row, the taps 1, 4, 16 ... texels apart
-                shader.uniform1i(s_pass, 1);
-                shader.uniform1f(s_decay, params.streakDecay);
-                F32 covered = 0.f;
-                for (F32 spacing = 1.f; covered < reach; spacing *= 4.f)
-                {
-                    dst->bindTarget();
-                    bindClamped(shader, src);
-                    shader.uniform1f(s_spacing, spacing);
-                    drawScreenTriangle();
-                    dst->flush();
-                    std::swap(src, dst);
-                    covered += 3.f * spacing;
-                }
-                shader.unbind();
-            }
-            LLGLEnable blend(GL_BLEND);
-            gGL.blendFunc(LLRender::BF_SOURCE_ALPHA, LLRender::BF_ONE);
-            hdr_screen->bindTarget();
-            gGL.setColorMask(true, false);
-            up.bind();
-            bindClamped(up, src);
-            up.uniform2f(s_texel, 1.f / (F32)w, 1.f / (F32)h);
-            up.uniform1f(s_weight, strength);
-            drawScreenTriangle();
-            up.unbind();
-            gGL.setColorMask(true, true);
-            hdr_screen->flush();
-            gGL.setSceneBlendType(LLRender::BT_ALPHA);
+            drawLensPass(LuminousMetal::Pass::Anamorphic, lens);
         }
 
         // Lens flare, made from the frame's own bright light, not sprites:
         // ghosts mirrored through the centre, a halo, a starburst with as
         // many spikes as the depth of field's blades give, and dirt on the
         // lens. It is added before tonemapping, so it is exposed like any
-        // light.
-        // luminousFlareF.glsl says how. Half size throughout but the last
-        // step: a flare is soft, and a render of 16384 wide needs no full-size
-        // copies of it. Off as Luminous ships; subtle at 0.1 to 0.2.
+        // light. Off as Luminous ships; subtle at 0.1 to 0.2.
         void renderLensFlare(LensFrame& lens)
         {
             LLRenderTarget* hdr_screen = lens.frame;
@@ -1920,171 +882,7 @@ namespace LuminousPhotoMode
             {
                 return; // kept for renders
             }
-            if (lensReplaced(LuminousMetal::Pass::LensFlare, lens))
-            {
-                return;
-            }
-            LLGLSLShader& bright = gLuminousFlareBrightProgram;
-            LLGLSLShader& flare = gLuminousFlareProgram;
-            LLGLSLShader& composite = gLuminousFlareCompositeProgram;
-            LLGLSLShader& down = gLuminousBloomDownProgram;
-            if (!bright.isComplete() || !flare.isComplete() || !composite.isComplete() || !down.isComplete())
-            {
-                logState("Lens flare", last, "off, its shaders did not build");
-                return;
-            }
-            logState("Lens flare", last, "drawing");
-            LL_PROFILE_GPU_ZONE("luminous lens flare");
-
-            // Every value the passes bind: fillLensParams.
-            LuminousLensParams params;
-            fillLensParams(params, hdr_screen->getWidth(), hdr_screen->getHeight());
-            static LLStaticHashedString s_texel("luminous_texel");
-            static LLStaticHashedString s_aspect("luminous_aspect");
-            static LLStaticHashedString s_ghosts("luminous_flare_ghosts");
-            static LLStaticHashedString s_halo("luminous_flare_halo");
-            static LLStaticHashedString s_star("luminous_flare_star");
-            static LLStaticHashedString s_lines("luminous_flare_lines");
-            static LLStaticHashedString s_angle("luminous_flare_angle");
-            static LLStaticHashedString s_star_len("luminous_flare_star_len");
-            static LLStaticHashedString s_star_taps("luminous_flare_star_taps");
-            static LLStaticHashedString s_star_blur("luminous_flare_star_blur");
-            static LLStaticHashedString s_flare("luminous_flare");
-            static LLStaticHashedString s_sun_uv("luminous_sun_uv");
-            static LLStaticHashedString s_sun_weight("luminous_sun_weight");
-            static LLStaticHashedString s_variation("luminous_flare_variation");
-            static LLStaticHashedString s_blades("luminous_flare_blades");
-            static LLStaticHashedString s_threshold("luminous_flare_threshold");
-            static LLStaticHashedString s_sun_colour("luminous_sun_colour");
-            static LLStaticHashedString s_dirt("luminous_flare_dirt");
-
-            const U32 half_w = llmax(hdr_screen->getWidth() / 2, 1U);
-            const U32 half_h = llmax(hdr_screen->getHeight() / 2, 1U);
-            const U32 quarter_w = llmax(half_w / 2, 1U);
-            const U32 quarter_h = llmax(half_h / 2, 1U);
-            // Star blur reads the starburst's light from coarser mip levels
-            const bool mips = params.flareStarBlur > 0.f;
-            if (sFlareBright.getWidth() != half_w || sFlareBright.getHeight() != half_h || sFlareMips != mips)
-            {
-                // alpha: the brightest, for the starburst
-                sFlareBright.allocate(half_w, half_h, GL_RGBA16F, false, LLTexUnit::TT_TEXTURE,
-                                      mips ? LLTexUnit::TMG_AUTO : LLTexUnit::TMG_NONE);
-                sFlareMips = mips;
-                sFlare.allocate(half_w, half_h, GL_RGB16F);
-                sFlareSoft.allocate(quarter_w, quarter_h, GL_RGB16F);
-            }
-            const F32 aspect = params.aspect;
-
-            LLGLDisable blend(GL_BLEND);
-            gGL.setColorMask(true, true); // the starburst's light is in alpha
-            // the light bright enough to flare
-            sFlareBright.bindTarget();
-            bright.bind();
-            bindClamped(bright, hdr_screen);
-            bright.bindTexture(LLShaderMgr::EXPOSURE_MAP, &gPipeline.mExposureMap);
-            bright.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
-            bright.uniform1f(s_threshold, params.flareThreshold);
-            static LLStaticHashedString s_erode("luminous_flare_erode");
-            bright.uniform1f(s_erode, params.flareErode); // stars: about two pixels in 1080
-            drawScreenTriangle();
-            bright.unbind();
-            sFlareBright.flush();
-            // With mip levels, a unit that still holds sFlareBright keeps the
-            // mip filtering it was bound with (LLTexUnit::bindManual sets it
-            // only for a new texture), and the copy below would read level 1:
-            // each bind starts from an empty unit.
-            auto bindBright = [](LLGLSLShader& shader, LLTexUnit::eTextureFilterOptions filter)
-            {
-                S32 channel = shader.getTextureChannel(LLShaderMgr::DEFERRED_DIFFUSE);
-                if (channel > -1)
-                {
-                    gGL.getTexUnit(channel)->unbind(LLTexUnit::TT_TEXTURE);
-                }
-                channel = shader.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sFlareBright, false, filter);
-                if (channel > -1)
-                {
-                    gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-                }
-            };
-            // a softer quarter-size copy
-            sFlareSoft.bindTarget();
-            down.bind();
-            if (mips)
-            {
-                bindBright(down, LLTexUnit::TFO_BILINEAR);
-            }
-            else
-            {
-                bindClamped(down, &sFlareBright);
-            }
-            down.uniform2f(s_texel, 1.f / (F32)half_w, 1.f / (F32)half_h);
-            drawScreenTriangle();
-            down.unbind();
-            sFlareSoft.flush();
-            // ghosts, halo and starburst
-            sFlare.bindTarget();
-            flare.bind();
-            if (mips)
-            {
-                bindBright(flare, LLTexUnit::TFO_TRILINEAR); // Star blur reads coarser levels
-            }
-            else
-            {
-                bindClamped(flare, &sFlareBright);
-            }
-            S32 channel = flare.bindTexture(LLShaderMgr::DEFERRED_BLOOM, &sFlareSoft, false, LLTexUnit::TFO_BILINEAR);
-            if (channel > -1)
-            {
-                gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-            }
-            flare.bindTexture(LLShaderMgr::EXPOSURE_MAP, &gPipeline.mExposureMap);
-            flare.uniform1f(s_aspect, aspect);
-            bindFrameScale(flare); // laid out in the picture's measure, as live
-            flare.uniform1f(s_ghosts, params.flareGhosts);
-            flare.uniform1f(s_halo, params.flareHalo);
-            flare.uniform1f(s_star, params.flareStar);
-            flare.uniform1i(s_lines, params.flareLines);
-            flare.uniform1f(s_angle, params.flareAngle);
-            flare.uniform1f(s_star_len, params.flareStarLength);
-            // The small lights' spikes, gathered: most of the flare's cost (6 of
-            // 9 ms at 5K), so the live view takes half the samples; the sun's,
-            // drawn, are the same in both.
-            flare.uniform1i(s_star_taps, params.flareStarTaps);
-            flare.uniform1f(s_star_blur, params.flareStarBlur);
-            flare.uniform1f(s_variation, params.flareVariation);
-            flare.uniform2f(s_sun_uv, params.sunUV.x, params.sunUV.y);
-            flare.uniform1f(s_sun_weight, params.sunWeight);
-            flare.uniform1i(s_blades, params.flareBlades);
-            // The sky's sunlight colour (moonlight at night), brightest
-            // channel 1: the drawn sun's flare is in it.
-            flare.uniform3fv(s_sun_colour, 1, (const F32*)&params.sunColour);
-            // whether the sun's place is sky
-            flare.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
-            drawScreenTriangle();
-            flare.unbind();
-            sFlare.flush();
-
-            // added to the frame, with the dirt on the lens
-            LLGLEnable add(GL_BLEND);
-            gGL.blendFunc(LLRender::BF_ONE, LLRender::BF_ONE);
-            hdr_screen->bindTarget();
-            gGL.setColorMask(true, false);
-            composite.bind();
-            bindClamped(composite, &sFlare);
-            channel = composite.bindTexture(LLShaderMgr::DEFERRED_BLOOM, &sFlareSoft, false, LLTexUnit::TFO_BILINEAR);
-            if (channel > -1)
-            {
-                gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-            }
-            composite.uniform1f(s_aspect, aspect);
-            bindFrameScale(composite);
-            composite.uniform1f(s_flare, params.flare);
-            composite.uniform1f(s_dirt, params.flareDirt);
-            drawScreenTriangle();
-            composite.unbind();
-            gGL.setColorMask(true, true);
-            hdr_screen->flush();
-            gGL.setSceneBlendType(LLRender::BT_ALPHA);
+            drawLensPass(LuminousMetal::Pass::LensFlare, lens);
         }
 
         // Lens distortion, last: it moves the picture, not its light.
@@ -2096,29 +894,8 @@ namespace LuminousPhotoMode
             {
                 return;
             }
-            bool drew = false;
-            if (lensReplaced(LuminousMetal::Pass::Distortion, lens, &drew))
-            {
-                sDistortionDrawn = drew ? params.distortion : 0.f; // Second Life's depth of field follows it
-                return;
-            }
-            LLGLSLShader& shader = gLuminousDistortionProgram;
-            if (!shader.isComplete())
-            {
-                return;
-            }
-            LL_PROFILE_GPU_ZONE("luminous distortion");
-            static LLStaticHashedString s_distortion("luminous_distortion");
-            LLGLDisable blend(GL_BLEND);
-            const F32 width = (F32)lens.frame->getWidth();
-            const F32 height = (F32)lens.frame->getHeight();
-            beginRewrite(lens, shader);
-            shader.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, width, height);
-            shader.uniform1f(s_distortion, params.distortion);
-            bindFrameScale(shader);
-            drawScreenTriangle();
-            endRewrite(lens, shader);
-            sDistortionDrawn = params.distortion;
+            // Second Life's depth of field follows the distortion drawn
+            sDistortionDrawn = drawLensPass(LuminousMetal::Pass::Distortion, lens) ? params.distortion : 0.f;
         }
 
         // Glitch, after everything else the lens does: it breaks up the
@@ -2131,30 +908,7 @@ namespace LuminousPhotoMode
             {
                 return;
             }
-            if (lensReplaced(LuminousMetal::Pass::Glitch, lens))
-            {
-                return;
-            }
-            LLGLSLShader& shader = gLuminousGlitchProgram;
-            if (!shader.isComplete())
-            {
-                return;
-            }
-            LL_PROFILE_GPU_ZONE("luminous glitch");
-            static LLStaticHashedString s_glitch("luminous_glitch");
-            static LLStaticHashedString s_parts("luminous_glitch_parts");
-            static LLStaticHashedString s_seed("luminous_glitch_seed");
-            static LLStaticHashedString s_line_size("luminous_glitch_line_size");
-            LLGLDisable blend(GL_BLEND);
-            beginRewrite(lens, shader);
-            shader.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (F32)lens.frame->getWidth(), (F32)lens.frame->getHeight());
-            shader.uniform1f(s_glitch, params.glitch);
-            shader.uniform4f(s_parts, params.glitchParts.x, params.glitchParts.y, params.glitchParts.z, params.glitchParts.w);
-            shader.uniform1f(s_line_size, params.glitchLineSize);
-            shader.uniform1f(s_seed, params.glitchSeed);
-            bindFrameScale(shader);
-            drawScreenTriangle();
-            endRewrite(lens, shader);
+            drawLensPass(LuminousMetal::Pass::Glitch, lens);
         }
     }
 
@@ -2163,7 +917,7 @@ namespace LuminousPhotoMode
         // The picture's frame is drawn into the live frame (renderPictureFrame): a shape chosen on the Render tab,
         // its pass on, the UI shown and the frame not turned off (Show shape frame, on the Render and Portraits
         // tabs). Off, the live view shows whole; the shape still decides the render, which never has the frame.
-        // The OpenGL pass, the Metal pass and MetalFX temporal's overlay all ask here.
+        // The Metal pass and MetalFX temporal's overlay ask here.
         bool pictureFrameDrawnLive()
         {
             static LLCachedControl<bool> show_frame(gSavedSettings, "LuminousPhotoShowPictureFrame", true);
@@ -2195,34 +949,10 @@ namespace LuminousPhotoMode
         {
             return false;
         }
-        if (LuminousMetal::metal())
-        {
-            LuminousMetal::PassTargets targets;
-            targets.frame = src;
-            targets.other = dst;
-            return LuminousMetal::drawNative(LuminousMetal::Pass::PictureFrame, targets);
-        }
-        LLGLSLShader& shader = gLuminousFrameProgram;
-        if (!shader.isComplete())
-        {
-            return false;
-        }
-        // the centred part in the picture's shape, as rawSnapshot keeps it
-        const F32 frame_aspect = (F32)src->getWidth() / (F32)llmax(src->getHeight(), 1U);
-        const F32 w = picture_aspect < frame_aspect ? picture_aspect / frame_aspect : 1.f;
-        const F32 h = picture_aspect < frame_aspect ? 1.f : frame_aspect / picture_aspect;
-        LL_PROFILE_GPU_ZONE("luminous frame");
-        static LLStaticHashedString s_rect("luminous_frame_rect");
-        LLGLDisable blend(GL_BLEND);
-        dst->bindTarget();
-        shader.bind();
-        bindClamped(shader, src);
-        shader.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (F32)dst->getWidth(), (F32)dst->getHeight());
-        shader.uniform4f(s_rect, 0.5f - 0.5f * w, 0.5f - 0.5f * h, 0.5f + 0.5f * w, 0.5f + 0.5f * h);
-        drawScreenTriangle();
-        shader.unbind();
-        dst->flush();
-        return true;
+        LuminousMetal::PassTargets targets;
+        targets.frame = src;
+        targets.other = dst;
+        return LuminousMetal::drawNative(LuminousMetal::Pass::PictureFrame, targets);
     }
 
     LLRenderTarget* renderLens(LLRenderTarget* hdr_screen, LLRenderTarget* scratch)
@@ -2482,8 +1212,10 @@ namespace LuminousPhotoMode
 
     U32 shadowMapSize()
     {
-        // The chosen size, except while the shot is set up with low quality
-        // shadow maps in live preview: then Firestorm's, which follows the window.
+        // The chosen size in a render. In the live view only with full quality
+        // shadow maps (LuminousPhotoLowQualityLiveShadows off) and, on Metal,
+        // while soft shadows or volumetric light is drawn there; else
+        // Firestorm's, which follows the window.
         static LLCachedControl<U32> size(gSavedSettings, "LuminousPhotoShadowMapSize", 8192);
         U32 chosen = llmin((U32)size(), 16384U);
         if (sSnapshotShadows && sSnapshotShadowSize)
@@ -2492,7 +1224,9 @@ namespace LuminousPhotoMode
         }
         // On Metal only for the effects that read photo mode's maps.
         const bool wanted = LuminousMetal::on(LuminousMetal::Effect::SoftShadows) || LuminousMetal::on(LuminousMetal::Effect::VolumetricLight);
-        return isOn() && wanted && (sSnapshotShadows || !lowQualityLive(LiveQuality::Shadows)) ? chosen : 0;
+        // Live, only while one of them is drawn: switched on and not kept for renders.
+        const bool read_live = !LuminousMetal::metal() || volumetricLightNow() || softShadowsNow();
+        return isOn() && wanted && (sSnapshotShadows || (read_live && !lowQualityLive(LiveQuality::Shadows))) ? chosen : 0;
     }
 
     namespace
@@ -2745,11 +1479,6 @@ namespace LuminousPhotoMode
         return chosenLiveScale();
     }
 
-    bool upscaling()
-    {
-        return isOn() && gLuminousPresentProgram.isComplete() && liveViewSmaller();
-    }
-
     bool liveViewSmaller()
     {
         return gPipeline.mRT == &gPipeline.mMainRT
@@ -2855,7 +1584,7 @@ namespace LuminousPhotoMode
 
     bool holdBufferRebuild()
     {
-        if (sShaderHolds > 0 && LuminousMetal::metal())
+        if (sShaderHolds > 0)
         {
             sBufferRebuildAsked = true;
             return true;
@@ -2959,6 +1688,12 @@ namespace LuminousPhotoMode
         return isOn() && (sAccumulationFrame > 0 || LuminousHDRSnapshot::finishingPieces());
     }
 
+    bool exposureLocked()
+    {
+        static LLCachedControl<bool> locked(gSavedSettings, "LuminousExposureLock", false);
+        return locked();
+    }
+
     void setFrameMargin(F32 scale)
     {
         sFrameScale = llmax(scale, 1.f);
@@ -3046,7 +1781,7 @@ namespace LuminousPhotoMode
         {
             static LLCachedControl<bool> sampled(gSavedSettings, "LuminousSnapshotSampledDoF", true);
             return sampled && sampling() && !LuminousHDRSnapshot::previewing() && LLPipeline::sRenderDeferred && gPipeline.RenderDepthOfField
-                && depthOfField() && (LuminousMetal::metal() || gLuminousDepthOfFieldProgram.isComplete())
+                && depthOfField()
                 && sLensFocus > 0.f && sLensAperture > 0.f;
         }
 
@@ -3332,39 +2067,6 @@ namespace LuminousPhotoMode
             }
         }
 
-        GLuint mcMapfaceLut()
-        {
-            static bool missing = false; // said once, not tried every frame
-            if (sMcMapfaceLut || missing)
-            {
-                return sMcMapfaceLut;
-            }
-            const std::string path = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "luminous_tonemap", "tony_mc_mapface.rgb9e5");
-            const size_t size = 48 * 48 * 48 * 4;
-            std::vector<U8> data(size);
-            LLFILE* file = LLFile::fopen(path, "rb");
-            const bool read = file && fread(data.data(), 1, size, file) == size;
-            if (file)
-            {
-                fclose(file);
-            }
-            if (!read)
-            {
-                LL_WARNS("LuminousPhotoMode") << "Tony McMapface's table missing: " << path << LL_ENDL;
-                missing = true;
-                return 0;
-            }
-            glGenTextures(1, &sMcMapfaceLut);
-            glBindTexture(GL_TEXTURE_3D, sMcMapfaceLut);
-            glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB9_E5, 48, 48, 48, 0, GL_RGB, GL_UNSIGNED_INT_5_9_9_9_REV, data.data());
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-            return sMcMapfaceLut;
-        }
-
         // A 3D table on Metal: an RGBA16F texture of size^3 from RGB floats, red
         // changing fastest, then green, then blue (GL's order), uploaded one
         // slice of blue at a time; alpha is 1. Null when there is no device or
@@ -3379,10 +2081,7 @@ namespace LuminousPhotoMode
                 LL::RHI::onViewerDeviceRelease([] {
                     sMcMapfaceLutMetal = nullptr;
                     sLookLutMetal = nullptr;
-                    if (!LuminousMetal::translatedPasses())
-                    {
-                        sLookLutName.clear();
-                    }
+                    sLookLutName.clear();
                 });
             }
             LL::RHI::Device* device = LL::RHI::viewerDevice();
@@ -3456,7 +2155,7 @@ namespace LuminousPhotoMode
         // Whether Tony McMapface's table is there, loading it the first time.
         bool hasMcMapfaceLut()
         {
-            return LuminousMetal::translatedPasses() ? mcMapfaceLut() != 0 : mcMapfaceLutMetal() != nullptr;
+            return mcMapfaceLutMetal() != nullptr;
         }
 
         std::string lutFolder(bool user)
@@ -3544,42 +2243,7 @@ namespace LuminousPhotoMode
             return true;
         }
 
-        // The table named in LuminousPhotoLUT, loaded when the name changes.
-        GLuint lookLut(const std::string& name)
-        {
-            if (name == sLookLutName)
-            {
-                return sLookLut;
-            }
-            sLookLutName = name;
-            if (sLookLut)
-            {
-                glDeleteTextures(1, &sLookLut);
-                sLookLut = 0;
-            }
-            std::vector<F32> rgb;
-            S32 size = 0;
-            std::string error;
-            const std::string path = lutPath(name);
-            if (path.empty() || !readCube(path, rgb, size, error))
-            {
-                LL_WARNS("LuminousPhotoMode") << "Look's table " << name << " not used: " << (path.empty() ? "not found" : error) << LL_ENDL;
-                return 0;
-            }
-            glGenTextures(1, &sLookLut);
-            glBindTexture(GL_TEXTURE_3D, sLookLut);
-            glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB16F, size, size, size, 0, GL_RGB, GL_FLOAT, rgb.data());
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-            sLookLutSize = (F32)size;
-            LL_INFOS("LuminousPhotoMode") << "Look's table " << name << ": " << size << "^3" << LL_ENDL;
-            return sLookLut;
-        }
-
-        // The same table on Metal, an RHI 3D texture, loaded when the name changes.
+        // The table named in LuminousPhotoLUT, an RHI 3D texture, loaded when the name changes.
         LL::RHI::Texture* lookLutMetal(const std::string& name)
         {
             if (name == sLookLutName)
@@ -3894,9 +2558,7 @@ namespace LuminousPhotoMode
 
     void bindLookUniforms(LLGLSLShader& shader)
     {
-        // On OpenGL the tables are bound with OpenGL's own calls; on Metal
-        // they are RHI 3D textures bound through LLTexUnit on the same channels.
-        const bool gl = LuminousMetal::translatedPasses();
+        // The tables are RHI 3D textures bound through LLTexUnit.
         LuminousToneParams params;
         fillToneParams(params);
         static LLStaticHashedString s_type("tonemap_type");
@@ -3942,39 +2604,22 @@ namespace LuminousPhotoMode
         // last channel by hand; the tonemap programs' own samplers sit low.
         static LLStaticHashedString s_lut("luminous_tonemap_lut");
         GLint lut_location = shader.getUniformLocation(s_lut);
-        if (lut_location >= 0 && !gl)
+        if (lut_location >= 0)
         {
             bindMetalLut(shader, s_lut, 15, mcMapfaceLutMetal());
-        }
-        else if (lut_location >= 0)
-        {
-            const GLint channel = 15;
-            glActiveTexture(GL_TEXTURE0 + channel);
-            glBindTexture(GL_TEXTURE_3D, mcMapfaceLut());
-            glActiveTexture(GL_TEXTURE0 + gGL.getCurrentTexUnitIndex());
-            glUniform1i(lut_location, channel);
         }
         // The .cube table, on channel 14, likewise by hand.
         static LLCachedControl<std::string> lut_name(gSavedSettings, "LuminousPhotoLUT", "");
         static LLStaticHashedString s_lut_map("luminous_lut");
         static LLStaticHashedString s_lut_strength("luminous_lut_strength");
         static LLStaticHashedString s_lut_size("luminous_lut_size");
-        GLuint look_lut = lut_name().empty() || !gl ? 0 : lookLut(lut_name());
-        LL::RHI::Texture* look_lut_metal = lut_name().empty() || gl ? nullptr : lookLutMetal(lut_name());
+        LL::RHI::Texture* look_lut_metal = lut_name().empty() ? nullptr : lookLutMetal(lut_name());
         GLint lut_map = shader.getUniformLocation(s_lut_map);
-        if (lut_map >= 0 && !gl)
+        if (lut_map >= 0)
         {
             bindMetalLut(shader, s_lut_map, 14, look_lut_metal);
         }
-        else if (lut_map >= 0)
-        {
-            const GLint channel = 14;
-            glActiveTexture(GL_TEXTURE0 + channel);
-            glBindTexture(GL_TEXTURE_3D, look_lut);
-            glActiveTexture(GL_TEXTURE0 + gGL.getCurrentTexUnitIndex());
-            glUniform1i(lut_map, channel);
-        }
-        shader.uniform1f(s_lut_strength, look_lut || look_lut_metal ? params.lutStrength : 0.f);
+        shader.uniform1f(s_lut_strength, look_lut_metal ? params.lutStrength : 0.f);
         shader.uniform1f(s_lut_size, llmax(sLookLutSize, 2.f));
         // HSL by colour range: hue, saturation, lightness for each of eight.
         static LLStaticHashedString s_hsl("luminous_hsl");
@@ -3995,14 +2640,9 @@ namespace LuminousPhotoMode
                 balance[r * 3 + c] = params.balance.columns[c][r];
             }
         }
-        GLint location = shader.getUniformLocation(s_balance);
-        if (location >= 0 && !gl)
+        if (shader.getUniformLocation(s_balance) >= 0)
         {
             shader.uniformMatrix3fv(s_balance, 1, GL_TRUE, balance); // the facade transposes it for Metal
-        }
-        else if (location >= 0)
-        {
-            glUniformMatrix3fv(location, 1, GL_TRUE, balance);
         }
         shader.uniform1f(s_ev, params.ev);
         shader.uniform1f(s_contrast, params.contrast);
@@ -7190,16 +5830,12 @@ namespace LuminousPhotoMode
     namespace
     {
         // GTAO drawn at half size this frame: live, with its low quality on,
-        // in the sun pass's AO (Firestorm's ambient occlusion on), both
-        // programs built.
+        // in the sun pass's AO (Firestorm's ambient occlusion on), its native
+        // pass ready. Without it GTAO is drawn at full size in the sun pass.
         bool gtaoHalfNow()
         {
-            // On Metal the half-size pass is native or not drawn: GTAO is then
-            // drawn at full size in the sun pass.
             return ambientOcclusionNow() && !fullQuality(LiveQuality::AO) && LLPipeline::RenderDeferredSSAO
-                && !gCubeSnapshot
-                && (LuminousMetal::metal() ? LuminousMetal::passReady(LuminousMetal::Pass::HalfGTAO)
-                                           : gLuminousGTAOProgram.isComplete() && gLuminousGTAOUpProgram.isComplete());
+                && !gCubeSnapshot && LuminousMetal::passReady(LuminousMetal::Pass::HalfGTAO);
         }
     }
 
@@ -7290,52 +5926,7 @@ namespace LuminousPhotoMode
         }
         LuminousMetal::PassTargets targets;
         targets.light = light_target;
-        if (LuminousMetal::replaces(LuminousMetal::Pass::HalfGTAO, targets))
-        {
-            return;
-        }
-        LL_PROFILE_GPU_ZONE("luminous gtao half");
-        // GTAO is the costliest pass in a close-up (22 ms live at 5K):
-        // its radius on screen grows as the camera nears, and the samples
-        // spread with it. A quarter of the pixels live; Firestorm's softening
-        // blurs it after anyway. Pictures draw it at full size in the sun pass.
-        const U32 w = llmax(light_target->getWidth() / 2, 1U);
-        const U32 h = llmax(light_target->getHeight() / 2, 1U);
-        if (sGTAOHalf.getWidth() != w || sGTAOHalf.getHeight() != h)
-        {
-            sGTAOHalf.allocate(w, h, GL_RG16F);
-        }
-
-        LLGLDepthTest depth(GL_FALSE, GL_FALSE);
-        {
-            LLGLDisable blend(GL_BLEND);
-            sGTAOHalf.bindTarget();
-            gPipeline.bindDeferredShader(gLuminousGTAOProgram);
-            drawScreenTriangle();
-            gPipeline.unbindDeferredShader(gLuminousGTAOProgram);
-            sGTAOHalf.flush();
-        }
-
-        // Into the light map's green, which the sun pass left at 1.
-        static LLStaticHashedString s_half_size("luminous_half_size");
-        LLGLSLShader& up = gLuminousGTAOUpProgram;
-        LLGLEnable blend(GL_BLEND);
-        gGL.blendFunc(LLRender::BF_ZERO, LLRender::BF_SOURCE_COLOR);
-        light_target->bindTarget();
-        gGL.setColorMask(true, false);
-        up.bind();
-        S32 channel = up.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sGTAOHalf, false, LLTexUnit::TFO_POINT);
-        if (channel > -1)
-        {
-            gGL.getTexUnit(channel)->setTextureAddressMode(LLTexUnit::TAM_CLAMP);
-        }
-        up.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &gPipeline.mRT->deferredScreen, true, LLTexUnit::TFO_POINT);
-        up.uniform2f(s_half_size, (F32)w, (F32)h);
-        drawScreenTriangle();
-        up.unbind();
-        gGL.setColorMask(true, true);
-        light_target->flush();
-        gGL.setSceneBlendType(LLRender::BT_ALPHA);
+        LuminousMetal::drawReplaced(LuminousMetal::Pass::HalfGTAO, targets);
     }
 
     bool reflections()
@@ -7432,18 +6023,16 @@ namespace LuminousPhotoMode
             return false; // Firestorm's blur, if its depth of field is on and drawn now
         }
         static const char* last = nullptr;
-        // On Metal depthOfField() is on only with the native passes ready.
-        bool built = LuminousMetal::metal() || gLuminousDepthOfFieldProgram.isComplete();
-        logState("Depth of field", last, built ? "drawing" : "Firestorm's, its shader did not build");
-        return built;
+        // depthOfField() is on only with the native passes ready.
+        logState("Depth of field", last, "drawing");
+        return true;
     }
 
     LLRenderTarget* depthOfFieldSource(U32 width, U32 height)
     {
         if (sDoFSource.getWidth() != width || sDoFSource.getHeight() != height)
         {
-            sDoFSource.allocate(width, height, GL_RGBA16F, false, LLTexUnit::TT_TEXTURE,
-                                LuminousMetal::metal() ? LLTexUnit::TMG_NONE : LLTexUnit::TMG_AUTO);
+            sDoFSource.allocate(width, height, GL_RGBA16F, false, LLTexUnit::TT_TEXTURE, LLTexUnit::TMG_NONE);
         }
         return &sDoFSource;
     }
@@ -7485,114 +6074,18 @@ namespace LuminousPhotoMode
         targets.frame = hdr_screen;
         targets.cof = cof;
         targets.maxCoF = max_cof;
-        // On Metal the gather is asked for whether the tiles drew or not, so a native gather works without tiles,
-        // as the gather below does with tile 0. targets.cof is the circle-of-confusion target renderDoF gave, which
-        // need not be sDoFSource with its mip levels: a native gather makes the levels it reads itself.
-        if (LuminousMetal::replaces(LuminousMetal::Pass::DoFTiles, targets))
-        {
-            LuminousMetal::replaces(LuminousMetal::Pass::DoFGather, targets);
-            return;
-        }
-        LL_PROFILE_GPU_ZONE("luminous depth of field");
-
-        LuminousDoFParams params;
-        fillDoFParams(params, cof->getWidth(), cof->getHeight(), max_cof);
-        static LLStaticHashedString s_samples("luminous_dof_samples");
-        static LLStaticHashedString s_lod("luminous_dof_lod");
-        static LLStaticHashedString s_budget("luminous_dof_budget");
-        static LLStaticHashedString s_tile("luminous_dof_tile");
-        static LLStaticHashedString s_pass("luminous_dof_pass");
-        static LLStaticHashedString s_reach("luminous_dof_reach");
-        static LLStaticHashedString s_front("luminous_dof_front");
-        static LLStaticHashedString s_blades("luminous_dof_blades");
-
-        const U32 width = cof->getWidth();
-        const U32 height = cof->getHeight();
-        // Drawn straight into sDoFSource by renderDoF (its flush made the mip
-        // levels); a copy only for another target, as the copy's flush does.
-        if (cof != depthOfFieldSource(width, height))
-        {
-            copyFrame(cof, &sDoFSource);
-        }
-
-        LLGLDisable blend(GL_BLEND);
-
-        // The samples, their mip level and the tiles' reach: fillDoFParams.
-
-        // The tiles, so that each pixel stops at the last sample a blur near
-        // it can reach: in focus, none. Without them, the whole spiral.
-        S32 tile = 0;
-        if (gLuminousDoFTileProgram.isComplete())
-        {
-            const U32 tiles_x = params.tiles.x;
-            const U32 tiles_y = params.tiles.y;
-            bool ready = sDoFTiles.getWidth() == tiles_x && sDoFTiles.getHeight() == tiles_y
-                         && sDoFReach.getWidth() == tiles_x && sDoFReach.getHeight() == tiles_y;
-            if (!ready)
-            {
-                ready = sDoFTiles.allocate(tiles_x, tiles_y, GL_R16F) && sDoFReach.allocate(tiles_x, tiles_y, GL_R16F);
-                if (!ready)
-                {
-                    sDoFTiles.release();
-                    sDoFReach.release();
-                }
-            }
-            if (ready)
-            {
-                LLGLSLShader& tiles = gLuminousDoFTileProgram;
-                tiles.bind();
-                tiles.uniform1f(LLShaderMgr::DOF_MAX_COF, params.maxCoF);
-                tiles.uniform1f(s_front, params.front);
-                tiles.uniform1i(s_tile, (S32)DOF_TILE);
-                tiles.uniform1i(s_reach, params.reach);
-
-                tiles.uniform1i(s_pass, 0);
-                sDoFTiles.bindTarget();
-                tiles.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sDoFSource, false, LLTexUnit::TFO_POINT);
-                drawScreenTriangle();
-                sDoFTiles.flush();
-
-                tiles.uniform1i(s_pass, 1);
-                sDoFReach.bindTarget();
-                tiles.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sDoFTiles, false, LLTexUnit::TFO_POINT);
-                drawScreenTriangle();
-                sDoFReach.flush();
-                tiles.unbind();
-                tile = (S32)DOF_TILE;
-            }
-        }
-
-        // Writes colour only: hdr_screen's alpha is left as it was.
-        hdr_screen->bindTarget();
-        gGL.setColorMask(true, false);
-
-        LLGLSLShader& shader = gLuminousDepthOfFieldProgram;
-        shader.bind();
-        shader.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &sDoFSource, false, LLTexUnit::TFO_TRILINEAR);
-        if (tile)
-        {
-            shader.bindTexture(LLShaderMgr::DEFERRED_LIGHT, &sDoFReach, false, LLTexUnit::TFO_POINT);
-        }
-        shader.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, params.screenRes.x, params.screenRes.y);
-        shader.uniform1f(LLShaderMgr::DOF_MAX_COF, params.maxCoF);
-        shader.uniform1i(s_samples, params.samples);
-        shader.uniform1f(s_lod, params.lod);
-        shader.uniform1i(s_budget, params.budget);
-        shader.uniform1i(s_tile, tile);
-        shader.uniform1f(s_front, params.front);
-        shader.uniform1f(s_blades, params.blades);
-        drawScreenTriangle();
-        shader.unbind();
-
-        gGL.setColorMask(true, true);
-        hdr_screen->flush();
+        // The gather is asked for whether the tiles drew or not, so a native gather works without tiles.
+        // targets.cof is the circle-of-confusion target renderDoF gave, which need not be sDoFSource with its mip
+        // levels: a native gather makes the levels it reads itself.
+        LuminousMetal::drawReplaced(LuminousMetal::Pass::DoFTiles, targets);
+        LuminousMetal::drawReplaced(LuminousMetal::Pass::DoFGather, targets);
     }
 
     void fillAirParams(LuminousAirParams& p, U32 width, U32 height)
     {
-        // As takeSunShaftMask, softenSunShaftMask, addSunShafts and
-        // renderVolumetricLight compute them, and the projector beams' values
-        // all projectors share; fillAirBeams gives each projector's.
+        // The sun shafts' and the volumetric light's values, and the
+        // projector beams' values all projectors share; fillAirBeams gives
+        // each projector's.
         static LLCachedControl<F32> radius(gSavedSettings, "LuminousPhotoSunShaftsRadius", 0.6f);
         static LLCachedControl<F32> softness(gSavedSettings, "LuminousPhotoSunShaftsSoftness", 0.3f);
         static LLCachedControl<F32> length(gSavedSettings, "LuminousPhotoSunShaftsLength", 0.9f);
@@ -7696,7 +6189,7 @@ namespace LuminousPhotoMode
         }
         p.sunlit = simd_make_float4(sunlit.mV[0], sunlit.mV[1], sunlit.mV[2], 0.f);
 
-        // When each is drawn at half size, and what stops them (skippedBecause).
+        // When each is drawn at half size, and what stops them.
         static LLCachedControl<S32> shadow_detail(gSavedSettings, "RenderShadowDetail", 0);
         static LLCachedControl<U32> max_beams(gSavedSettings, "LuminousPhotoProjectorBeamsMax", 4);
         p.liveScale = scale;
@@ -7732,7 +6225,7 @@ namespace LuminousPhotoMode
             {
                 continue;
             }
-            // As addProjectorBeam: setupSpotLight's frustum without its re-ranking of the spot shadows.
+            // setupSpotLight's frustum without its re-ranking of the spot shadows.
             const LLVector3& spot = volume->getSpotLightParams();
             const F32 fov = spot.mV[0];
             const F32 focus = spot.mV[1];
@@ -7768,7 +6261,7 @@ namespace LuminousPhotoMode
             const glm::mat4 screen_to_light = trans * light_proj * glm::inverse(light_to_screen);
             const glm::vec3 center = mul_mat4_vec3(modelview, glm::vec3(pos.mV[VX], pos.mV[VY], pos.mV[VZ]));
 
-            // beamRect, in GL uv: the box round its range projected; all of the frame with a corner
+            // In GL uv: the box round its range projected; all of the frame with a corner
             // behind the eye, and none of it when its range is off screen.
             F32 x0 = 1.f, y0 = 1.f, x1 = -1.f, y1 = -1.f;
             bool whole = false;
@@ -7847,20 +6340,17 @@ namespace LuminousPhotoMode
 
     void render(LLRenderTarget* hdr_screen)
     {
-        LLVector2 sun_uv;
-        F32 fade = 0.f;
         // A render's piece has no sun shafts: they reach across the whole
         // picture, and are drawn once on it after the last piece.
-        bool shafts = sunShafts() && drawnNow(Kept::SunShafts) && !LuminousHDRSnapshot::piece().active
-            && takeSunShaftMask(hdr_screen, sun_uv, fade);
-        LLRenderTarget* shaft_mask = shafts ? softenSunShaftMask() : nullptr;
+        const bool shafts = sunShafts() && drawnNow(Kept::SunShafts) && !LuminousHDRSnapshot::piece().active
+            && takeSunShaftMask(hdr_screen);
+        if (shafts)
+        {
+            softenSunShaftMask();
+        }
         // The whole picture of a render in pieces has its volumetric light
         // and beams from the pieces already.
         const bool finishing = LuminousHDRSnapshot::finishingPieces();
-        if ((volumetricLightNow() || projectorBeamsNow()) && !finishing && LuminousMetal::translatedPasses())
-        {
-            storeFrameDepth(); // OpenGL's tile memory; Metal's passes store their depth explicitly
-        }
         if (volumetricLightNow() && !finishing)
         {
             renderVolumetricLight(hdr_screen);
@@ -7871,7 +6361,7 @@ namespace LuminousPhotoMode
         }
         if (shafts)
         {
-            addSunShafts(hdr_screen, shaft_mask, sun_uv, fade);
+            addSunShafts(hdr_screen);
         }
     }
 }

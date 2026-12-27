@@ -649,7 +649,7 @@ MTLSamplerDescriptor* metalSamplerDescriptor(const SamplerDesc& desc, bool aniso
     metal.mipFilter = !desc.mipmapped                    ? MTLSamplerMipFilterNotMipmapped
                       : desc.filter >= Filter::Trilinear ? MTLSamplerMipFilterLinear
                                                          : MTLSamplerMipFilterNearest;
-    // sampler2DShadow's comparing sampler (GL_TEXTURE_COMPARE_MODE with its function, llrhigl.cpp:2380-2384) is
+    // sampler2DShadow's comparing sampler (GL_TEXTURE_COMPARE_MODE with its function) is
     // Metal's compareFunction, which MSL's sample_compare uses (MTLSampler.h); a linear filter is Metal's own PCF, not
     // GL's weights (GL's weights are not emulated).
     if (desc.compare)

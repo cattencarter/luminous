@@ -87,6 +87,9 @@ LLApp* LLApp::sApplication = NULL;
 // Allows the generation of core files for post mortem under gdb
 // and disables crashlogger
 bool LLApp::sDisableCrashlogger = false;
+#if !LL_WINDOWS
+std::atomic<LLApp::fatal_signal_hook_t> LLApp::sFatalSignalHook{ nullptr }; // [Viewer Lab]
+#endif
 
 // static
 // Keeps track of application status
@@ -592,7 +595,7 @@ void clear_signals()
 
 
 
-void default_unix_signal_handler(int signum, siginfo_t *info, void *)
+void default_unix_signal_handler(int signum, siginfo_t *info, void *context) // [Viewer Lab] context, for the hook
 {
     // Unix implementation of synchronous signal handler
     // This runs in the thread that threw the signal.
@@ -625,6 +628,11 @@ void default_unix_signal_handler(int signum, siginfo_t *info, void *)
         if (LLApp::sLogInSignal)
         {
             LL_WARNS() << "Signal handler - Got SIGABRT, terminating" << LL_ENDL;
+        }
+        // [Viewer Lab] the fatal signal's hook, once (taken, so a second signal finds none)
+        if (LLApp::fatal_signal_hook_t hook = LLApp::sFatalSignalHook.exchange(nullptr))
+        {
+            hook(signum, context);
         }
         clear_signals();
         raise(signum);
@@ -698,6 +706,16 @@ void default_unix_signal_handler(int signum, siginfo_t *info, void *)
             if (LLApp::sLogInSignal)
             {
                 LL_WARNS() << "Signal handler - Flagging error status and waiting for shutdown" << LL_ENDL;
+            }
+
+            // [Viewer Lab] the fatal signal's hook, once (taken, so a second signal finds none); not for SIGQUIT
+            // or the smackdown signal, which are sent to the process
+            if (signum == SIGBUS || signum == SIGILL || signum == SIGFPE || signum == SIGSEGV)
+            {
+                if (LLApp::fatal_signal_hook_t hook = LLApp::sFatalSignalHook.exchange(nullptr))
+                {
+                    hook(signum, context);
+                }
             }
 
             if (LLApp::isCrashloggerDisabled()) // Don't gracefully handle any signal, crash and core for a gdb post mortem

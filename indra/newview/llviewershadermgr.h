@@ -318,31 +318,6 @@ extern LLGLSLShader         gCASProgram;
 extern LLGLSLShader         gCASLegacyGammaProgram;
 extern LLGLSLShader         gDeferredPostNoDoFProgram;
 extern LLGLSLShader         gDeferredPostNoDoFNoiseProgram;
-extern LLGLSLShader         gLuminousVolumetricLightProgram; // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousSunShaftMaskProgram;    // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousSunShaftsProgram;       // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousSunShaftBlurProgram;    // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousProjectorBeamsProgram;  // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousVignetteProgram;        // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousDepthOfFieldProgram;    // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousDoFTileProgram;         // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousPresentProgram;         // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousBloomDownProgram;       // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousBloomUpProgram;         // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousAirUpProgram;           // <Luminous/> Photo mode: half-size air onto the frame
-extern LLGLSLShader         gLuminousChromaticAberrationProgram; // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousClarityProgram;         // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousDiffusionProgram;       // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousStreakProgram;          // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousAverageProgram;         // <Luminous/> renders averaged as light
-extern LLGLSLShader         gLuminousGTAOProgram;            // <Luminous/> Photo mode: GTAO at half size live
-extern LLGLSLShader         gLuminousGTAOUpProgram;          // <Luminous/> Photo mode: and upsampled
-extern LLGLSLShader         gLuminousFlareBrightProgram;     // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousFlareProgram;           // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousFlareCompositeProgram;  // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousDistortionProgram;      // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousGlitchProgram;          // <Luminous/> Photo mode
-extern LLGLSLShader         gLuminousFrameProgram;           // <Luminous/> Photo mode
 extern LLGLSLShader         gLuminousMotionProgram;          // <Luminous/> MetalFX temporal's object motion (Metal)
 extern LLGLSLShader         gLuminousSkinnedMotionProgram;   // <Luminous/> its rigged variant
 extern LLGLSLShader         gLuminousAvatarMotionProgram;    // <Luminous/> its system avatar variant

@@ -43,9 +43,20 @@
 ///       "notes": "What is new, a line or two.",
 ///       "prerelease": { "version": "0.9.1",
 ///                       "url": "https://luminousviewer.com/download.php#pre-release",
-///                       "notes": "What the pre-release changes." } }
+///                       "notes": "What the pre-release changes." },
+///       "metal": { "version": "0.9.7.1",
+///                  "url": "https://luminousviewer.com/download.php#metal",
+///                  "notes": "What it changes.",
+///                  "minimum_macos": "26.0" } }
 ///
 /// `version` is the release; `prerelease`, optional, the newest pre-release.
+/// `metal`, optional, is the newest version of the line that draws with Metal
+/// only (0.9.7 and later) and the lowest macOS it runs on, while `version`
+/// stays the release for older systems. This viewer is of that line, so it
+/// reads `metal` first: when the Mac's macOS is at least `minimum_macos` and
+/// `metal`'s version is newer than this one, that is the version it tells of;
+/// otherwise `version` and `prerelease` as below. Viewers of the other line
+/// pass `metal` by.
 /// When the release is newer than this one (`LUMEN_VERSION`), or this one is
 /// newer than the release -- a pre-release itself -- and the pre-release is
 /// newer still (`offerFor`), a window over the login screen with that
@@ -93,7 +104,7 @@ namespace LuminousUpdateCheck
         return a > b;
     }
 
-    enum class Offer { None, Release, Prerelease };
+    enum class Offer { None, Release, Prerelease, Metal };
 
     /// Which version a viewer of version `own` is told of: the release when
     /// it is newer; otherwise the pre-release (empty: none) when the viewer is
@@ -110,6 +121,20 @@ namespace LuminousUpdateCheck
             return Offer::Prerelease;
         }
         return Offer::None;
+    }
+
+    /// The same with the file's `metal` line (empty `metal`: the file has
+    /// none): its version when the Mac can run it -- `macos`, the Mac's
+    /// macOS version, is at least `minimum_macos`; an empty minimum asks
+    /// nothing -- and it is newer than `own`; otherwise as above.
+    inline Offer offerFor(const std::string& own, const std::string& release, const std::string& prerelease,
+                          const std::string& metal, const std::string& minimum_macos, const std::string& macos)
+    {
+        if (!metal.empty() && !isNewer(minimum_macos, macos) && isNewer(metal, own))
+        {
+            return Offer::Metal;
+        }
+        return offerFor(own, release, prerelease);
     }
 }
 

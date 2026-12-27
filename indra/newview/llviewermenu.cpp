@@ -32,6 +32,7 @@
 #endif
 
 #include "llviewermenu.h"
+#include "luminousai.h"   // <Luminous>
 
 // linden library includes
 #include "llavatarnamecache.h"  // IDEVO (I Are Not Men!)
@@ -726,6 +727,7 @@ void init_menus()
     }
 
     gMenuBarView = LLUICtrlFactory::getInstance()->createFromFile<LLMenuBarGL>("menu_viewer.xml", gMenuHolder, LLViewerMenuHolderGL::child_registry_t::instance());
+    LuminousAI::removeMenuItems(gMenuBarView);   // <Luminous> the assistant's items, while it is off
     gMenuBarView->setRect(LLRect(0, menu_bar_holder->getRect().mTop, 0, menu_bar_holder->getRect().mTop - MENU_BAR_HEIGHT));
     // <FS> Changed for grid manager
     //gMenuBarView->setBackgroundColor( color );
